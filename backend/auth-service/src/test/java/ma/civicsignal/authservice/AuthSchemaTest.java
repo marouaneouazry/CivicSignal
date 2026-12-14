@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -19,7 +20,7 @@ import ma.civicsignal.authservice.repository.AccountRepository;
 import ma.civicsignal.authservice.repository.RefreshTokenRepository;
 import ma.civicsignal.authservice.repository.RoleRepository;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataAccessException;
@@ -41,13 +42,14 @@ class AuthSchemaTest {
             .withPassword(UUID.randomUUID().toString());
 
     @Test
-    void migratesEmptyPostgresAndPreservesAccountsAndSessionsOnRestart() throws Exception {
+    void migratesEmptyPostgresAndPreservesAccountsAndSessionsOnRestart(@TempDir Path directory) throws Exception {
+        var signingKey = AuthTestSupport.createSigningKey(directory);
         UUID accountId;
         UUID refreshId;
         UUID familyId = UUID.randomUUID();
         Instant createdAt = Instant.now().truncatedTo(ChronoUnit.SECONDS);
         Instant expiresAt = createdAt.plus(7, ChronoUnit.DAYS);
-        try (var app = startAuth()) {
+        try (var app = AuthTestSupport.startAuth(POSTGRES, signingKey)) {
             var db = app.getBean(JdbcTemplate.class);
             assertMigrationsAndRoles(db);
             assertHealth(app);
@@ -102,7 +104,7 @@ class AuthSchemaTest {
                     """, refreshId);
         }
 
-        try (var app = startAuth()) {
+        try (var app = AuthTestSupport.startAuth(POSTGRES, signingKey)) {
             assertMigrationsAndRoles(app.getBean(JdbcTemplate.class));
             assertHealth(app);
 
@@ -123,19 +125,6 @@ class AuthSchemaTest {
                                 .extracting(RefreshToken::getId).containsExactly(refreshId);
                     });
         }
-    }
-
-    private ConfigurableApplicationContext startAuth() {
-        return new SpringApplicationBuilder(AuthServiceApplication.class).run(
-                "--spring.config.location=classpath:/application.yml",
-                "--spring.config.import=",
-                "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
-                "--spring.datasource.username=" + POSTGRES.getUsername(),
-                "--spring.datasource.password=" + POSTGRES.getPassword(),
-                "--server.port=0",
-                "--server.address=127.0.0.1",
-                "--eureka.client.enabled=false",
-                "--spring.cloud.discovery.enabled=false");
     }
 
     private void assertMigrationsAndRoles(JdbcTemplate db) {

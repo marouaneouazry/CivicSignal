@@ -1,0 +1,53 @@
+package ma.civicsignal.authservice.config;
+
+import java.time.Clock;
+import java.util.HashMap;
+import java.util.Map;
+import ma.civicsignal.authservice.exception.AuthFailure;
+import org.springframework.stereotype.Component;
+
+@Component
+public class AuthRequestGuard {
+    public enum Operation {
+        REGISTER(5), LOGIN(10);
+
+        private final int limit;
+
+        Operation(int limit) {
+            this.limit = limit;
+        }
+    }
+
+    private static final int MAX_BUCKETS = 10_000;
+
+    private final AuthProperties properties;
+    private final Clock clock;
+    private final Map<RequestBucket, Integer> attempts = new HashMap<>();
+    private long window = Long.MIN_VALUE;
+
+    public AuthRequestGuard(AuthProperties properties, Clock clock) {
+        this.properties = properties;
+        this.clock = clock;
+    }
+
+    public synchronized void check(Operation operation, String address, String origin) {
+        if (origin != null && !properties.allowedOrigins().contains(origin)) {
+            throw new AuthFailure(AuthFailure.Reason.ORIGIN_FORBIDDEN);
+        }
+        long currentWindow = clock.instant().getEpochSecond() / 60;
+        if (window != currentWindow) {
+            attempts.clear();
+            window = currentWindow;
+        }
+
+        var bucket = new RequestBucket(operation, address);
+        Integer count = attempts.get(bucket);
+        if ((count == null && attempts.size() >= MAX_BUCKETS) || (count != null && count >= operation.limit)) {
+            throw new AuthFailure(AuthFailure.Reason.RATE_LIMITED);
+        }
+        attempts.put(bucket, count == null ? 1 : count + 1);
+    }
+
+    private record RequestBucket(Operation operation, String address) {
+    }
+}

@@ -62,10 +62,15 @@ public class Account {
     }
 
     public Account(String email, String passwordHash, String firstName, String lastName, Set<Role> roles) {
+        this(email, passwordHash, firstName, lastName, null, roles);
+    }
+
+    public Account(String email, String passwordHash, String firstName, String lastName, String phone, Set<Role> roles) {
         this.email = email;
         this.passwordHash = passwordHash;
         this.firstName = firstName;
         this.lastName = lastName;
+        this.phone = phone;
         this.roles.addAll(roles);
     }
 
@@ -79,6 +84,18 @@ public class Account {
 
     public String getPasswordHash() {
         return passwordHash;
+    }
+
+    public String getFirstName() {
+        return firstName;
+    }
+
+    public String getLastName() {
+        return lastName;
+    }
+
+    public String getPhone() {
+        return phone;
     }
 
     public boolean isEnabled() {
