@@ -35,5 +35,24 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: backend/${{ matrix.service }}/pom.xml
-      - name: Compile, test and package without infrastructure
+      - name: Compile, test and package
         run: ./mvnw --batch-mode --no-transfer-progress verify
+      - name: Require the Auth PostgreSQL integration test
+        if: matrix.service == 'auth-service'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          report = Path("target/surefire-reports/TEST-ma.civicsignal.authservice.AuthSchemaTest.xml")
+          if not report.is_file():
+              raise SystemExit(f"Missing PostgreSQL integration test report: {report}")
+
+          suite = ElementTree.parse(report).getroot()
+          tests = int(suite.attrib["tests"])
+          skipped = int(suite.attrib["skipped"])
+          if tests < 1 or skipped:
+              raise SystemExit(f"PostgreSQL integration test did not run fully: {tests} reported, {skipped} skipped")
+
+          print(f"Verified {tests} PostgreSQL integration test(s) ran without skips.")
+          PY
