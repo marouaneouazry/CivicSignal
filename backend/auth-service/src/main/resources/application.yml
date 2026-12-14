@@ -17,6 +17,16 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+civicsignal:
+  auth:
+    private-key: ${AUTH_JWT_PRIVATE_KEY_LOCATION}
+    issuer: ${AUTH_JWT_ISSUER:http://localhost:8080/api/auth}
+    audience: ${AUTH_JWT_AUDIENCE:civicsignal-api}
+    allowed-origins: ${AUTH_ALLOWED_ORIGINS:http://localhost:4200,http://localhost:4201}
+    secure-cookie: ${AUTH_REFRESH_COOKIE_SECURE:true}
 eureka:
   client:
     service-url:

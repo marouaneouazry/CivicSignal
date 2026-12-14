@@ -1,4 +1,4 @@
-# Auth Service persistence
+# Auth Service
 
 Auth uses its configured `auth_db` datasource for Flyway and JPA. Start PostgreSQL with the repository Compose configuration and configure the local environment as described in the [root README](../../README.md). Flyway applies migrations on startup and Hibernate validates the result.
 
@@ -7,6 +7,40 @@ Auth uses its configured `auth_db` datasource for Flyway and JPA. Start PostgreS
 | `V1__create_auth_schema.sql` | Creates accounts, roles, account-role associations, and refresh tokens. A generated email key enforces uniqueness after case folding and trimming spaces. Department IDs are logical references to Workflow. |
 | `V2__seed_auth_roles.sql` | Seeds the four role names from architecture v2.1. |
 
-The database accepts BCrypt password hashes and lowercase hex SHA-256 digests for opaque refresh tokens. Session family IDs, expiration, and timestamps support rotation and revocation. The Auth application flow will enforce refresh lifetime and perform rotation, reuse detection, and account disabling in follow-up work.
+The database accepts BCrypt password hashes and lowercase hex SHA-256 digests for opaque refresh tokens. Login creates an initial seven-day refresh session. Rotation, reuse detection, logout and the account-disable API are follow-up work.
 
-Run `./mvnw verify` on Linux/macOS or `.\mvnw.cmd verify` on Windows. The integration test uses a disposable PostgreSQL 17.12 container and generated credentials, separate from the Compose volume. It exercises fresh migrations, normalized email uniqueness, role and token constraints, Actuator health, and restart persistence. The test skips if Docker is unavailable. Run with Docker to verify the migration before shipping schema changes.
+## Local signing configuration
+
+Auth requires an RSA private key in unencrypted PKCS#8 PEM format, at least 2048 bits. Mount it from a secret store in production or keep it in a private location outside the repository for local development. Keep the same key across restarts. The access token uses RS256 and a key ID derived from the public key thumbprint.
+
+| Variable | Local configuration |
+| --- | --- |
+| `AUTH_DB_USER`, `AUTH_DB_PASSWORD` | Existing Auth database credentials from the root local `.env`. |
+| `AUTH_JWT_PRIVATE_KEY_LOCATION` | Required Spring resource URI, for example `file:///C:/Users/you/.civicsignal/auth-private.pem`. |
+| `AUTH_JWT_ISSUER` | Defaults to `http://localhost:8080/api/auth`. Configure a stable issuer per environment. |
+| `AUTH_JWT_AUDIENCE` | Defaults to `civicsignal-api`. |
+| `AUTH_ALLOWED_ORIGINS` | Comma-separated browser origins. Defaults to the local portal and dashboard origins on ports 4200 and 4201. |
+| `AUTH_REFRESH_COOKIE_SECURE` | Defaults to `true`. Use `false` only for local HTTP browser testing. |
+
+Generate a development key once with OpenSSL from PowerShell. Restrict access to the directory to your account.
+
+```powershell
+$keyDir = Join-Path $env:USERPROFILE '.civicsignal'
+$keyFile = Join-Path $keyDir 'auth-private.pem'
+New-Item -ItemType Directory -Force $keyDir | Out-Null
+if (-not (Test-Path $keyFile)) {
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out $keyFile
+}
+$env:AUTH_JWT_PRIVATE_KEY_LOCATION = ([uri](Resolve-Path $keyFile).Path).AbsoluteUri
+.\mvnw.cmd spring-boot:run
+```
+
+## Endpoints
+
+Use `/api/auth/register` and `/api/auth/login` through the Gateway. Direct local Auth paths omit `/api`. Send JSON with `Content-Type: application/json`.
+
+- **Register** takes `email`, `password`, `firstName`, `lastName`, and optional `phone`. Passwords require at least 12 characters and at most 72 UTF-8 bytes. Success returns `201` with the normalized account email and the `CITIZEN` role. A duplicate returns `409`.
+- **Login** takes `email` and `password`. Success returns `200` with `accessToken`, `tokenType: "Bearer"`, and `expiresIn: 900`. The refresh value is delivered only through an HttpOnly, SameSite=Lax cookie scoped to `/api/auth`, with the Secure setting above. Wrong passwords, unknown emails and disabled accounts share the same `401` response.
+- Validation and authentication errors use `application/problem+json`. The service enforces an Origin allowlist when an Origin header is present. A per-process guard limits each direct peer to five registration and ten login attempts per minute. It ignores forwarding headers. Trusted client-level throttling and browser CORS through the Gateway are follow-up integration work.
+
+Run `./mvnw verify` on Linux/macOS or `.\mvnw.cmd verify` on Windows. Integration tests use disposable PostgreSQL 17.12 containers and temporary test keys. They cover migrations, Auth HTTP behavior, token verification after restart, and health. CI fails if either integration test is missing or skipped.
