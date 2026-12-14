@@ -162,7 +162,7 @@ Check [GET /ai/health](http://localhost:8000/ai/health) or open [FastAPI docs](h
 
 - [UML and architecture v2.1](docs/CivicSignal_Conception_UML_Architecture_PFA_EMSI.pdf) governs the architecture, service contracts and Angular workspace.
 - [Cahier des charges v2.0](docs/CivicSignal_Cahier_des_charges_PFA_EMSI%20%281%29.pdf) provides functional background.
-- [Progress and roadmap](docs/PROGRESS.md)
+- [Verified development history](docs/PROGRESS.md) and [roadmap](docs/ROADMAP.md)
 - [Contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md)
 - [Angular workspace](frontend/README.md) and [AI service](ai-service/README.md)
 
