@@ -25,6 +25,9 @@ Apply these instructions throughout the repository. The [UML and architecture do
 ## Coordination and verification
 
 - Inspect Git status and existing edits before writing. Preserve other developers' changes and keep task scope focused.
-- Follow [CONTRIBUTING.md](CONTRIBUTING.md). Work on a dedicated branch for subsequent changes. Coordinate shared files, route contracts, schemas and event formats before changing them.
+- Follow [CONTRIBUTING.md](CONTRIBUTING.md). Keep `main` for stable releases and `develop` for integration. Branch every task from remote `develop` using a feature, fix, chore, docs or test branch. Integrate changes through pull requests. Never push directly to `main` or force-push.
+- Respect assigned service owners. Coordinate shared files, route contracts, schemas and event formats with affected owners before editing. Use the [roadmap](docs/ROADMAP.md) as the proposed ownership map until the students confirm assignments.
 - Keep persistence and contract changes compatible across services and coordinate release order when a breaking change is approved.
-- Run the relevant Maven, Angular, Python or Compose checks and report outcomes. Update documentation when a change affects setup, routes or verification. Commit or push only when requested.
+- Run the relevant Maven, Angular, Python or Compose checks before committing. Report modified files, tests, limitations and integration risks. Distinguish standalone checks from smoke tests that start or depend on services.
+- Use Conventional Commits. Commit or push only when requested. Never automatically merge pull requests.
+- Keep credentials, local environment files, generated builds and datasets out of Git. Update documentation when a change affects setup, routes or verification.

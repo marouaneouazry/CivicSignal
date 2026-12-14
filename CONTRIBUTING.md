@@ -2,18 +2,19 @@
 
 ## Development workflow
 
-1. Coordinate in an issue or draft pull request. State the component, expected behavior and any shared contracts, schema changes or infrastructure files involved.
-2. Start from the latest `origin/main`. Create a short-lived branch such as `feat/report-photo-validation`, `fix/postgres-bootstrap`, `docs/quick-start` or `chore/frontend-dependencies`. Codex branches may use a `codex/` prefix followed by the same descriptive naming.
-3. Keep each change focused. Coordinate changes to the Gateway, shared Angular library, database schema or event contracts with the developers who own the affected components before editing those files.
+1. Coordinate in an issue or draft pull request. Record the assigned owner, expected behavior and affected contracts. Use the [roadmap](docs/ROADMAP.md) to discuss ownership and dependencies.
+2. Keep stable releases on `main` and integrate work on `develop`. Fetch `origin` and create a dedicated branch from `origin/develop` for every task. Use `feature/report-photo-validation`, `fix/postgres-bootstrap`, `chore/frontend-dependencies`, `docs/quick-start` or `test/workflow-transitions`. A `codex/` prefix may precede a task branch type.
+3. Respect assigned service ownership. Agree on changes to API DTOs, Gateway routes, shared Angular types, database schemas and event contracts with affected owners before editing them. Record the agreement in the issue or PR.
 4. Commit with [Conventional Commits](https://www.conventionalcommits.org/), for example `feat(report): validate photo uploads` or `docs(setup): clarify MinIO build requirements`. Use `fix`, `test`, `refactor`, `docs`, `build` or `chore` for the appropriate change.
-5. Push your branch and open a pull request against `main`. Describe the purpose, relevant specification, checks run, and any limitations. Include screenshots for UI changes and migration or compatibility notes for schema and contract changes.
-6. Ask a teammate to review before merging. Resolve conflicts by preserving the intended behavior from both branches. Coordinate shared-branch updates with collaborators and avoid rewriting shared history.
+5. Run the relevant checks before committing. Push your task branch and open a pull request against `develop`. Promote approved releases from `develop` to `main` through a separate pull request. Direct pushes to shared branches and force-pushes are prohibited.
+6. Ask the other student to review before a maintainer merges. Codex must never merge PRs automatically. Codex reports modified files, test results, limitations and integration risks. Include screenshots for UI changes and migration or compatibility notes for schema and contract changes.
 
 ## Code quality
 
 - Keep Java services independently buildable. Run the Maven wrapper from each affected service directory. Keep API DTOs separate from persistence entities and preserve per-service data ownership.
 - Keep Angular components standalone, UI text in French and fixture data under the shared library's `mock/` directory. Build the workspace with `npm run build` and run `npm test -- shared --watch=false`. Check affected routes and responsive layouts.
-- Keep AI serving and training separate. Run the health smoke test with `python -m unittest discover -s tests` against a running FastAPI instance. Use `AI_TEST_URL` to select a different address.
+- Keep AI serving and training separate. Run standalone dependency and syntax checks with `python -m pip check` and `python -m compileall -q app tests` from `ai-service`. For the HTTP smoke test, start Uvicorn and run `python -m unittest discover -s tests -p test_health.py`. Set `AI_TEST_URL` if using a different port. The Python workflow starts and stops its own local Uvicorn process.
+- Java CI runs the wrapper's `verify` phase for each service without Compose. It currently verifies build and packaging because Java test cases are pending. Angular CI uses the lockfile and runs the shared library's standalone unit tests. Compose and cross-service checks require local infrastructure.
 - Validate Compose changes with `docker compose config --quiet`. Verify startup and affected health checks with an existing local environment. Preserve named volumes and coordinate any changes to persistent data.
 - Commit dependency locks and wrapper files alongside changes to their dependencies. Keep credentials, local configuration, generated artifacts, data and trained models outside Git.
 - Describe actual checks in the pull request. Record any skipped or blocked verification.
