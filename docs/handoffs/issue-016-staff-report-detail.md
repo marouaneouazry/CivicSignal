@@ -1,7 +1,7 @@
 # Issue 016 — Staff report detail and private photos
 
 - Issue [#16](https://github.com/marouaneouazry/CivicSignal/issues/16).
-- PR [compare feature/staff-report-detail](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/staff-report-detail).
+- PR [#43](https://github.com/marouaneouazry/CivicSignal/pull/43) is open against `develop` with Yazid's review requested.
 - Responsible developer Marouane. Reviewer Yazid (@yazidixon).
 - Branch `feature/staff-report-detail` from `8f16104de14019ec187daaa300cddad636acfea8`. PR #42 and the Issue #9, #15, and #16 dependencies are on develop.
 
@@ -17,7 +17,9 @@ Report detail service, Workflow client, storage signing, Problem Details codes, 
 
 ## Tests and CI
 
-Local `mvnw.cmd -B -ntp -o verify` passed with 10 Report tests and five Workflow tests, zero skips. Report exercises real PostGIS and MinIO via HTTP with signed staff and citizen JWTs and a controlled Workflow HTTP peer. The Workflow suite exercises the real lookup and database with synthetic Auth directory responses. Starting Docker Desktop resolved the initial unavailable-engine error. The staged audit found no exposed secrets and verified both original PDF hashes. Hosted results follow PR creation.
+Local `mvnw.cmd -B -ntp -o verify` passed with 10 Report tests and five Workflow tests, zero skips. Report exercises real PostGIS and MinIO via HTTP with signed staff and citizen JWTs and a controlled Workflow HTTP peer. The Workflow suite exercises the real lookup and database with synthetic Auth directory responses. Starting Docker Desktop resolved the initial unavailable-engine error. The staged audit found no exposed secrets and verified both original PDF hashes.
+
+All ten hosted checks passed for implementation commit `8d18556`, including the [Report job](https://github.com/marouaneouazry/CivicSignal/actions/runs/49655863725/job/152940939355) and [Workflow job](https://github.com/marouaneouazry/CivicSignal/actions/runs/49655863725/job/152940939139). See the [PR checks](https://github.com/marouaneouazry/CivicSignal/pull/43/checks) for the current head.
 
 ## Security and privacy
 
