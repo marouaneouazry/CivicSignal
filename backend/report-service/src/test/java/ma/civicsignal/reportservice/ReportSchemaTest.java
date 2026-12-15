@@ -79,6 +79,10 @@ class ReportSchemaTest {
             reportId = report.getId();
             attachmentId = app.getBean(AttachmentRepository.class).saveAndFlush(
                     new Attachment(report, "reports/test/photo.webp", "photo.webp", "image/webp", 5_242_880)).getId();
+            var attachments = app.getBean(AttachmentRepository.class);
+            assertThat(attachments.findOwnedObjectKey(attachmentId, reportId, owner)).contains("reports/test/photo.webp");
+            assertThat(attachments.findOwnedObjectKey(attachmentId, reportId, UUID.randomUUID())).isEmpty();
+            assertThat(attachments.findOwnedObjectKey(attachmentId, UUID.randomUUID(), owner)).isEmpty();
 
             assertThat(reports.findByIdAndOwnerId(reportId, UUID.randomUUID())).isEmpty();
             assertThat(db.queryForObject("""

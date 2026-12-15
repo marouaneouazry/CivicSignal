@@ -22,6 +22,15 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+civicsignal:
+  report:
+    photos:
+      enabled: ${REPORT_PHOTO_ENABLED:false}
+      endpoint: ${REPORT_PHOTO_ENDPOINT:http://127.0.0.1:9000}
+      bucket: ${REPORT_PHOTO_BUCKET:civicsignal-report-photos}
+      access-key: ${REPORT_PHOTO_ACCESS_KEY:}
+      secret-key: ${REPORT_PHOTO_SECRET_KEY:}
+      region: ${REPORT_PHOTO_REGION:us-east-1}
 eureka:
   client:
     service-url:

@@ -13,7 +13,7 @@ jobs:
   verify:
     name: Maven / ${{ matrix.service }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.service == 'report-service' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -35,9 +35,20 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: backend/${{ matrix.service }}/pom.xml
+      - uses: docker/setup-buildx-action@v4
+        if: matrix.service == 'report-service'
+      - name: Build pinned MinIO test image
+        if: matrix.service == 'report-service'
+        uses: docker/build-push-action@v7
+        with:
+          context: infrastructure/minio
+          tags: civicsignal/minio:RELEASE.2025-10-15T17-29-55Z
+          load: true
+          cache-from: type=gha,scope=report-minio
+          cache-to: type=gha,scope=report-minio,mode=min,ignore-error=true
       - name: Compile, test and package
         run: ./mvnw --batch-mode --no-transfer-progress verify
-      - name: Require PostgreSQL integration tests
+      - name: Require database and storage integration tests
         if: matrix.service == 'auth-service' || matrix.service == 'report-service'
         env:
           SERVICE: ${{ matrix.service }}
@@ -50,7 +61,7 @@ jobs:
           service = os.environ["SERVICE"]
           suites = {
               "auth-service": ("AuthSchemaTest", "AuthLoginTest", "AuthSessionTest"),
-              "report-service": ("ReportSchemaTest",),
+              "report-service": ("ReportSchemaTest", "storage.ReportPhotoStorageTest"),
           }
           package = service.replace("-", "")
           for test_class in suites[service]:
