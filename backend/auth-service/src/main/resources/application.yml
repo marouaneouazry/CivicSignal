@@ -21,6 +21,8 @@ spring:
     deserialization:
       fail-on-unknown-properties: true
 civicsignal:
+  workflow-directory:
+    enabled: ${WORKFLOW_DIRECTORY_ENABLED:false}
   auth:
     private-key: ${AUTH_JWT_PRIVATE_KEY_LOCATION}
     retired-public-keys: ${AUTH_JWT_RETIRED_PUBLIC_KEYS:}

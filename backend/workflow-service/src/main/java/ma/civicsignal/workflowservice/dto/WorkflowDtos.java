@@ -1,0 +1,30 @@
+package ma.civicsignal.workflowservice.dto;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.UUID;
+import ma.civicsignal.workflowservice.service.WorkflowStateMachine.Status;
+import tools.jackson.databind.JsonNode;
+
+public final class WorkflowDtos {
+    private WorkflowDtos() {}
+    public enum Decision { APPROVE, CORRECT, REJECT }
+    public enum Severity { LOW, MEDIUM, HIGH, CRITICAL }
+    public enum Priority { P1, P2, P3, P4 }
+    public record Validation(Decision decision, String categoryCode, Severity severity, Priority priority, String reason) {}
+    public record AssignmentInput(UUID departmentId, UUID agentId, LocalDate dueDate) {}
+    public record StatusChange(Status status, String comment) {}
+    public record CommentInput(String message) {}
+    public record DepartmentWrite(String name, String description, Boolean active) {}
+    public record PriorityRule(String categoryCode, Severity severity, Priority basePriority) {}
+    public record Analysis(JsonNode predictedCategory, JsonNode predictedSeverity, JsonNode similarReports,
+                           String modelVersion, String analysisDate) {}
+    public record Case(UUID id, UUID reportId, String categoryCode, Severity severity, Priority priority,
+                       Status status, Analysis analysis, UUID validatedBy, OffsetDateTime validatedAt) {}
+    public record Assignment(UUID id, UUID caseId, UUID reportId, UUID departmentId, UUID agentId,
+                             UUID assignedBy, OffsetDateTime assignedAt, LocalDate dueDate) {}
+    public record Department(UUID id, String name, String description, boolean active) {}
+    public record Comment(UUID id, String message, UUID authorId, OffsetDateTime createdAt) {}
+    public record Page<T>(List<T> items, int page, int size, long totalItems, long totalPages) {}
+}
