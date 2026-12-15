@@ -30,6 +30,10 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
+import com.rabbitmq.client.ConnectionFactory;
+import ma.civicsignal.reportservice.messaging.ReportOutboxDispatcher;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.utility.DockerImageName;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -62,6 +66,13 @@ class ReportApiTest {
 
     @Container
     private static final GenericContainer<?> MINIO = ReportTestFixtures.minio();
+
+    private static final String BROKER_PASSWORD = UUID.randomUUID().toString();
+    @Container
+    private static final GenericContainer<?> RABBIT = new GenericContainer<>(DockerImageName.parse(
+            "rabbitmq:4.2.9-management@sha256:ccc474914a27f60b402c0945847b4b95987968525bc608a25f91b4baab299055"))
+            .withEnv("RABBITMQ_DEFAULT_USER", "report_test").withEnv("RABBITMQ_DEFAULT_PASS", BROKER_PASSWORD)
+            .withExposedPorts(5672).waitingFor(Wait.forListeningPort());
 
     private static ConfigurableApplicationContext app;
     private static HttpServer jwks;
@@ -136,8 +147,51 @@ class ReportApiTest {
         assertThat(submission.body()).doesNotContain("objectKey", "embeddingRef");
         assertThat(objects().stream().filter(object -> object.startsWith("reports/" + id + "/"))).hasSize(2);
 
+        String body = db().queryForObject("SELECT body FROM report.event_outbox WHERE report_id = ?", String.class, UUID.fromString(id));
+        var event = JSON.readTree(body);
+        assertThat(event.get("eventType").asText()).isEqualTo("ReportCreated");
+        assertThat(event.path("data").path("userId").asText()).isEqualTo(owner.toString());
+        assertThat(event.path("data").path("reportId").asText()).isEqualTo(id);
+        assertThat(event.path("data").path("imageKeys").size()).isEqualTo(2);
+        assertThat(body).doesNotContain("downloadUrl", "expiresAt", "X-Amz");
+        var eventId = UUID.fromString(event.path("eventId").asText());
+
+        // Broker outage must leave the committed body available for a later dispatch.
+        assertThat(RABBIT.execInContainer("rabbitmqctl", "stop_app").getExitCode()).isZero();
+        try {
+            org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                    () -> app.getBean(ReportOutboxDispatcher.class).dispatchOne());
+            assertThat(db().queryForObject("SELECT published_at IS NULL FROM report.event_outbox WHERE event_id = ?",
+                    Boolean.class, eventId)).isTrue();
+        } finally {
+            assertThat(RABBIT.execInContainer("rabbitmqctl", "start_app").getExitCode()).isZero();
+        }
+
         app.close();
         app = startApplication();
+        var factory = new ConnectionFactory();
+        factory.setHost(RABBIT.getHost()); factory.setPort(RABBIT.getMappedPort(5672));
+        factory.setUsername("report_test"); factory.setPassword(BROKER_PASSWORD);
+        try (var conn = factory.newConnection(); var channel = conn.createChannel()) {
+            channel.exchangeDeclare("civicsignal.events", "topic", true);
+            // A broker confirmation without a route is NOT a successful dispatch.
+            org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                    () -> app.getBean(ReportOutboxDispatcher.class).dispatchOne());
+            assertThat(db().queryForObject("SELECT published_at IS NULL FROM report.event_outbox WHERE event_id = ?",
+                    Boolean.class, eventId)).isTrue();
+            channel.queueDeclare("test.report.created", true, false, false, java.util.Map.of("x-queue-type", "quorum"));
+            channel.queueBind("test.report.created", "civicsignal.events", "report.created");
+            assertThat(app.getBean(ReportOutboxDispatcher.class).dispatchOne()).isTrue();
+            assertThat(app.getBean(ReportOutboxDispatcher.class).dispatchOne()).isFalse();
+            var delivery = channel.basicGet("test.report.created", true);
+            assertThat(delivery).isNotNull();
+            assertThat(delivery.getProps().getMessageId()).isEqualTo(eventId.toString());
+            assertThat(delivery.getProps().getDeliveryMode()).isEqualTo(2);
+            assertThat(new String(delivery.getBody(), StandardCharsets.UTF_8)).isEqualTo(body);
+            assertThat(db().queryForObject("SELECT published_at IS NOT NULL FROM report.event_outbox WHERE event_id = ?",
+                    Boolean.class, eventId)).isTrue();
+            assertThat(channel.basicGet("test.report.created", true)).isNull();
+        }
         var reloaded = send(request("/reports/" + id, ownerToken).GET());
         assertThat(reloaded.statusCode()).isEqualTo(200);
         var fresh = JSON.readTree(reloaded.body());
@@ -209,6 +263,7 @@ class ReportApiTest {
     void rollsBackRowsAndRemovesTheUploadedBatchOnAnAttachmentWriteFailure() throws Exception {
         var before = objects();
         long baseline = countReports();
+        long eventCount = db().queryForObject("SELECT count(*) FROM report.event_outbox", Long.class);
         long attachmentCount = db().queryForObject("SELECT count(*) FROM report.attachments", Long.class);
         db().execute("""
                 CREATE FUNCTION report.reject_fixture_attachment() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -228,6 +283,7 @@ class ReportApiTest {
             problem(post(citizen, REPORT, "application/json", List.of(photo("valid.png"), photo("reject-db.png"))),
                     500, "PERSISTENCE_ERROR");
             assertThat(countReports()).isEqualTo(baseline);
+            assertThat(db().queryForObject("SELECT count(*) FROM report.event_outbox", Long.class)).isEqualTo(eventCount);
             assertThat(db().queryForObject("SELECT count(*) FROM report.attachments", Long.class)).isEqualTo(attachmentCount);
             assertThat(objects()).containsExactlyElementsOf(before);
             assertThat(page("/reports/my", citizen).get("totalItems").asInt()).isZero();
@@ -248,6 +304,8 @@ class ReportApiTest {
                 "--REPORT_PHOTO_SECRET_KEY=" + PHOTO_PASSWORD,
                 "--AUTH_JWT_ISSUER=" + ISSUER, "--AUTH_JWT_AUDIENCE=" + AUDIENCE,
                 "--AUTH_JWKS_URI=http://127.0.0.1:" + jwks.getAddress().getPort() + "/jwks",
+                "--RABBITMQ_HOST=" + RABBIT.getHost(), "--RABBITMQ_PORT=" + RABBIT.getMappedPort(5672),
+                "--RABBITMQ_USER=report_test", "--RABBITMQ_PASSWORD=" + BROKER_PASSWORD,
                 "--server.port=0", "--eureka.client.enabled=false", "--spring.cloud.discovery.enabled=false");
     }
 

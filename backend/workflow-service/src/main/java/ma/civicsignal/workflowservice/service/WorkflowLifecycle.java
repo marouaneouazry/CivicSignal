@@ -4,6 +4,9 @@ import static ma.civicsignal.workflowservice.service.WorkflowStateMachine.*;
 
 import java.time.OffsetDateTime;
 import java.util.Objects;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import tools.jackson.databind.json.JsonMapper;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,8 +22,9 @@ import org.springframework.web.server.ResponseStatusException;
 public class WorkflowLifecycle {
     public static final String CONSUMER = "workflow";
     private final JdbcTemplate db;
+    private final JsonMapper json;
 
-    public WorkflowLifecycle(JdbcTemplate db) { this.db = db; }
+    public WorkflowLifecycle(JdbcTemplate db, JsonMapper json) { this.db = db; this.json = json; }
 
     public enum EventResult { APPLIED, REPLAYED }
     public record CaseState(UUID id, UUID reportId, Status status, long revision,
@@ -29,6 +33,11 @@ public class WorkflowLifecycle {
     /** Only these three broker events currently affect the lifecycle. */
     @Transactional
     public EventResult applyEvent(UUID eventId, UUID reportId, Trigger trigger) {
+        return applyEvent(eventId, reportId, trigger, reportId);
+    }
+
+    @Transactional
+    public EventResult applyEvent(UUID eventId, UUID reportId, Trigger trigger, UUID correlationId) {
         Objects.requireNonNull(eventId);
         Objects.requireNonNull(reportId);
         if (trigger != Trigger.REPORT_CREATED && trigger != Trigger.ANALYSIS_COMPLETED
@@ -46,7 +55,7 @@ public class WorkflowLifecycle {
                     ON CONFLICT (report_id) DO NOTHING
                     """, UUID.randomUUID(), reportId);
         }
-        apply(lock(reportId), new Command(trigger, Actor.system(), null, null));
+        apply(lock(reportId), new Command(trigger, Actor.system(), null, null), correlationId, eventId);
         return EventResult.APPLIED;
     }
 
@@ -57,7 +66,7 @@ public class WorkflowLifecycle {
                 || command.trigger() == Trigger.ANALYSIS_FAILED) {
             throw new IllegalArgumentException("Inbound event requires event ID");
         }
-        return apply(lock(reportId), command);
+        return apply(lock(reportId), command, reportId, null);
     }
 
     /** Record approval before assignment. Does not change the status or emit an event. */
@@ -86,7 +95,7 @@ public class WorkflowLifecycle {
         return cases.getFirst();
     }
 
-    private CaseState apply(CaseState current, Command command) {
+    private CaseState apply(CaseState current, Command command, UUID correlationId, UUID causationId) {
         Status next;
         try {
             next = WorkflowStateMachine.next(current.status(), current.validatedBy() != null, current.assignedAgent(), command);
@@ -110,6 +119,29 @@ public class WorkflowLifecycle {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, UUID.randomUUID(), current.id(), revision, current.status().name(), next.name(),
                 command.trigger().name(), command.actor().role().name(), command.actor().id(), command.comment(), now);
+        if (next != current.status()) {
+            UUID outgoing = UUID.randomUUID();
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("reportId", current.reportId().toString());
+            data.put("oldStatus", current.status().name());
+            data.put("newStatus", next.name());
+            data.put("changedBy", command.actor().id() == null ? null : command.actor().id().toString());
+            data.put("comment", command.comment());
+            data.put("workflowRevision", revision);
+            Map<String, Object> envelope = new LinkedHashMap<>();
+            envelope.put("eventId", outgoing.toString());
+            envelope.put("eventType", "ReportStatusChanged");
+            envelope.put("schemaVersion", 1);
+            envelope.put("occurredAt", now.toInstant().toString());
+            envelope.put("producer", "workflow-service");
+            envelope.put("correlationId", correlationId.toString());
+            if (causationId != null) envelope.put("causationId", causationId.toString());
+            envelope.put("data", data);
+            db.update("""
+                    INSERT INTO workflow.event_outbox(event_id, case_id, revision, routing_key, body)
+                    VALUES (?, ?, ?, 'workflow.status.changed', ?)
+                    """, outgoing, current.id(), revision, json.writeValueAsString(envelope));
+        }
         return new CaseState(current.id(), current.reportId(), next, revision,
                 invalidate ? null : current.validatedBy(), agent);
     }
