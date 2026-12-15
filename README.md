@@ -2,13 +2,13 @@
 
 CivicSignal is an academic engineering project for reporting urban issues and coordinating municipal interventions in Casablanca. The citizen portal is designed to collect descriptions, photos and locations. The municipal dashboard is designed to help staff review reports, assign interventions and track resolution. The project also plans to evaluate AI-assisted classification, severity prediction and duplicate detection.
 
-The project includes French-language Angular interfaces, Java service discovery, local infrastructure and an AI health endpoint. Citizen identity and the municipal dashboard use Gateway APIs. Citizen report screens use demonstration data. See [development progress](docs/PROGRESS.md).
+The project includes French-language Angular interfaces, Java service discovery, local infrastructure and an AI health endpoint. Citizen identity, citizen reporting and the municipal dashboard use Gateway APIs. See [development progress](docs/PROGRESS.md).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Portal["Citizen portal · Angular"] -- "Citizen identity" --> Gateway["API Gateway · 8080"]
+    Portal["Citizen portal · Angular"] -- "Citizen identity and reports" --> Gateway["API Gateway · 8080"]
     Dashboard["Municipal dashboard · Angular"] -. "Planned API integration" .-> Gateway
     Shared["Shared Angular library"] --> Portal
     Shared --> Dashboard
@@ -97,8 +97,21 @@ Open the citizen portal at [localhost:4200](http://localhost:4200) and the munic
 
 1. Open the portal and inspect the issue categories and reporting steps.
 2. Register and sign in as a citizen. Reload the page to restore the session from the HttpOnly cookie.
-3. Open a category and add a sample photo, description and location. The citizen form and tracking page are local previews.
+3. Start Report Service with private MinIO storage enabled. Submit a description, location and photo through the portal, then reload Mes signalements to verify the saved record. See the [Report setup guide](backend/report-service/README.md#private-photo-storage).
 4. Sign in to the dashboard with a provisioned staff account to view the Workflow queue.
+
+### Citizen report browser smoke test
+
+Run the [smoke script](frontend/tests/portal-reports.smoke.cjs) against a disposable local stack with the portal at port 4200, the Gateway at port 8080, and Auth, Report, PostGIS and private MinIO available. The script creates a synthetic citizen and a report. To exercise category selection, set `CIVICSIGNAL_SMOKE_CATEGORY_LABEL` and `CIVICSIGNAL_SMOKE_CATEGORY_CODE` to the label and code of an active test category.
+
+From the repository root in PowerShell, configure a local Playwright package and a browser executable:
+
+```powershell
+npm install --prefix .verification/report-browser --no-save --no-package-lock playwright-core
+$env:CIVICSIGNAL_PLAYWRIGHT_DIR = (Resolve-Path .verification/report-browser).Path
+$env:CIVICSIGNAL_BROWSER_EXECUTABLE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+node frontend/tests/portal-reports.smoke.cjs
+```
 
 ## Run the infrastructure
 

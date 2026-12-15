@@ -36,7 +36,18 @@
 .form-footer { grid-column: 1 / -1; }
 .upload { border: 1px dashed #9db8bf; border-radius: 10px; padding: 16px; }
 .previews { display: flex; gap: 8px; flex-wrap: wrap; }
+.previews small { display: block; }
 .previews img { display: block; width: 90px; height: 76px; object-fit: cover; border-radius: 6px; }
+.report-card-meta, .report-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.report-pagination { justify-content: center; }
+.report-filters mat-form-field { width: min(100%, 16rem); }
+.report-description, .report-excerpt, .report-photo-link, .report-reference { overflow-wrap: anywhere; }
+.report-reference { display: block; margin-block: 4px; }
+.report-description { white-space: pre-wrap; }
+.report-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.report-photo { display: block; width: 100%; max-height: 20rem; object-fit: contain; border-radius: 10px; background: #e3eeee; }
+.report-history { margin: 0; padding-inline-start: 24px; }
+.report-history li + li { margin-top: 12px; }
 .location-map { min-height: 302px; border-radius: 10px; background: #e3eeee; z-index: 0; }
 @media (max-width: 820px) {
   .hero { gap: 24px; }

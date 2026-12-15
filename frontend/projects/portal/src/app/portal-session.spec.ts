@@ -114,6 +114,7 @@ describe('Citizen portal identity', () => {
     await issue('/auth/login');
     await signedIn;
     expect(TestBed.inject(Router).url).toBe('/mes-signalements');
+    (await request('/reports/my?page=0&size=10')).flush({ items: [], page: 0, size: 10, totalItems: 0, totalPages: 0 });
     expect(session.user()?.id).toBe(citizen.id);
   });
 
@@ -123,6 +124,7 @@ describe('Citizen portal identity', () => {
     const sameRestore = session.restore();
     await issue('/auth/refresh');
     await navigation;
+    (await request('/reports/my?page=0&size=10')).flush({ items: [], page: 0, size: 10, totalItems: 0, totalPages: 0 });
     expect(await sameRestore).toBe(true);
     expect(TestBed.inject(Router).url).toBe('/mes-signalements');
     expect(session.user()?.roles).toEqual(['CITIZEN']);
