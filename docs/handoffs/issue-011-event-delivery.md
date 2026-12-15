@@ -1,10 +1,10 @@
 # Issue 011 — Reliable RabbitMQ event delivery
 
 - Issue: https://github.com/marouaneouazry/CivicSignal/issues/11
-- PR: https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/event-delivery
+- PR: https://github.com/marouaneouazry/CivicSignal/pull/39
 - Developer Yazid; reviewer Marouane
 - Branch `feature/event-delivery`; develop base `5e94f2653017da0ce34fe41622912058706d2064`
-- 2026-12-15: implementation pending CI/review; dependencies #9, #10 and #14 merged.
+- 2026-12-15: implementation tested, pending review; dependencies #9, #10 and #14 merged.
 
 ## Implementation and decisions
 
@@ -19,7 +19,7 @@ Coordinated Report submission hook with Marouane in #11; no changes to public RE
 
 ## Tests and CI
 
-- Local Python AST parse and Maven XML parse passed; current workspace is not a Git checkout and Docker daemon is unavailable. Prior offline Maven lacked the Spring Boot parent; real Java/broker tests are delegated to hosted CI. Remote refs/tree and diff reviewed. Initial [Java CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49608333361) passed all six jobs, 8 Report and 4 Workflow tests, no skips. Initial [RabbitMQ CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49608333396) failed only the newly added missing-return-binding recovery test: RabbitMQ v4.2.9 broker's default internal publisher-confirm timeout is 180000 ms (upstream `deps/rabbit/Makefile`), exceeding the original test's 60 s wait. Test now allows 210 s by default and CI uses a test-only 1 s internal recovery timeout; rerun pending.
+- Local Python AST parse and Maven XML parse passed; current workspace is not a Git checkout and Docker daemon is unavailable. Prior offline Maven lacked the Spring Boot parent; real Java/broker tests are delegated to hosted CI. Remote refs/tree and diff reviewed. Initial [Java CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49608333361) passed all six jobs, 8 Report and 4 Workflow tests, no skips. Initial [RabbitMQ CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49608333396) failed only the newly added missing-return-binding recovery test: RabbitMQ v4.2.9 broker's default internal publisher-confirm timeout is 180000 ms (upstream `deps/rabbit/Makefile`), exceeding the original test's 60 s wait. Test now allows 210 s by default and CI uses a test-only 1 s internal recovery timeout; [Corrected RabbitMQ CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49608964902) passed all 5 schema and 5 broker tests, including temporary absent binding recovery; same code as the successful Java run, only test/CI/docs changed. Java rerun at f13883c pending at time of handoff update. Marouane's review requested on #39.
 - Real Report integration extends the successful HTTP/MinIO case with outbox payload, broker down/recovery, mandatory return, restart and confirmed publish; verifies no outbox row after failed attachment submission.
 - Real Workflow PostgreSQL/RabbitMQ tests cover duplicate ReportCreated, out-of-order AI failure then retry success, projected event, both tiers and max attempts, simulated crash after claim, malformed message routing.
 - RabbitMQ CI checks topology, routing, retries, DLQ and temporary return-binding outage. Non-skippable tests; verify logs/CI before claiming success.
@@ -30,4 +30,4 @@ Event payload contains private object keys, no signed links, images or credentia
 
 ## Blockers and integration
 
-#15 will implement full review and assignment, #18 notification consumer, #23 AI worker/result mapping; Report projection runtime still pending and queued projection events remain durable. No historical report backfill or environment secret modifications. Runtime defaults off until provisioned and RABBITMQ_ENABLED=true. The old classic queues cannot be re-declared in place; coordinate migration with Marouane. One-node local RabbitMQ remains a single failure domain.
+#15 will implement full review and assignment, #18 notification consumer, #23 AI worker/result mapping; Report projection runtime still pending and queued projection events remain durable. No historical report backfill or environment secret modifications. Runtime defaults off until provisioned and RABBITMQ_ENABLED=true. The old classic queues cannot be re-declared in place; coordinate migration with Marouane. One-node local RabbitMQ remains a single failure domain. Publisher mandatory confirmation proves routing to at least one queue, not that every expected binding exists: provision and verify the complete topology before enabling publishing. Monitor backlog and retain/reconcile historical reports.
