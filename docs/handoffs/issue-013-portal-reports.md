@@ -1,7 +1,7 @@
 # Issue 013 — Live citizen report submission and tracking
 
 - Issue [#13](https://github.com/marouaneouazry/CivicSignal/issues/13).
-- PR [compare feature/portal-reports](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/portal-reports).
+- PR [#45](https://github.com/marouaneouazry/CivicSignal/pull/45) is open against `develop` with Yazid's review requested.
 - Responsible developer Marouane. Reviewer Yazid (@yazidixon).
 - Branch `feature/portal-reports` from `6f9ff33dab5c7f9e09eef13c9ce89fbff5a6c3a9`. PR #44 and the Report and storage dependencies are merged into develop.
 
@@ -20,8 +20,8 @@ Portal form, photo preparation, Gateway client, list and detail pages, route gua
 ## Tests and CI
 
 - Local Angular build, 16 portal unit tests, three dashboard tests, and one shared-library test passed. Coverage includes exact multipart shape, progress and server confirmation, validation, network errors, preview removal, compression policy, filtered pagination, empty states, private photo renewal and identity regressions.
-- The [mobile browser smoke script](../../frontend/tests/portal-reports.smoke.cjs) runs against a disposable live portal and Gateway stack. It creates synthetic records. The local run uses Edge, real Auth and Report, PostgreSQL/PostGIS, and the repository's pinned MinIO image.
-- Live browser verification and hosted run links are recorded after execution.
+- The [mobile browser smoke script](../../frontend/tests/portal-reports.smoke.cjs) passed in Edge at a 390-pixel viewport against the production build and real Auth, Gateway, Report, disposable PostgreSQL/PostGIS, and the repository's pinned MinIO image. It generated a 4,200 × 3,000 test JPEG over 5 MiB, verified compression and photo removal, then exercised multipart persistence, signed retrieval, unsigned denial, reload, status filtering, network retry and expired-cookie redirection.
+- All ten hosted checks passed on implementation commit `3eb2e22`, including the [Angular build and portal tests](https://github.com/marouaneouazry/CivicSignal/actions/runs/49662985772/job/152966371490). See the [PR checks](https://github.com/marouaneouazry/CivicSignal/pull/45/checks) for the current head.
 
 ## Security and privacy
 
