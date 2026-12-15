@@ -1,10 +1,10 @@
 # Issue 015 — Workflow review, prioritization and assignment
 
 - Issue: https://github.com/marouaneouazry/CivicSignal/issues/15
-- PR: https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/workflow-review
+- PR: https://github.com/marouaneouazry/CivicSignal/pull/40
 - Yazid / reviewer Marouane
 - Branch `feature/workflow-review`, base develop `83ce6066794bf0a125b5a74e82cbb5634dcf9c26`
-- 2026-12-15: implemented, pending CI/review; dependencies #14, #6, #11 merged.
+- 2026-12-15: implemented, pending review; dependencies #14, #6, #11 merged.
 
 ## Implementation and decisions
 
@@ -21,7 +21,7 @@ Auth lacks a target lookup and JWT has no department claim; Report lacks active 
 
 ## Tests and CI
 
-Local workspace is not a Git checkout, Docker daemon unavailable; inspected remote tree/refs. Fresh offline Maven validate of the prior module checkout fails resolving uncached Spring Boot 4.1.2 parent; hosted Maven verifies actual compile and real PostgreSQL. Pending CI. Tests cover real Auth HTTP workload signature, scope, audience, TTL and disabled account; real Report HTTP catalog; Workflow PostgreSQL + signed staff JWTs and synthetic directory/catalog HTTP services (validating workload signature), priority/rules, correction, override, rejection, validation-before-assignment, role/department, repeat assignment/approval, reassignment and old agent denied, simultaneous start (one success/one conflict), status audit and event outbox. Existing #11 tests cover actual RabbitMQ dispatch. No claims of full cross-service smoke run.
+Local workspace is not a Git checkout, Docker daemon unavailable; inspected remote tree/refs. Fresh offline Maven validate of the prior module checkout fails resolving uncached Spring Boot 4.1.2 parent; hosted Maven verifies actual compile and real PostgreSQL. [Initial Java CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49612336939) passed Workflow (5 tests) and Report (9 tests) with 0 failures/skips; Auth's new security-chain bean initially collided with its configuration class name, while existing Auth tests passed. Renamed the bean in `9db515a`. [Corrected Auth job](https://github.com/marouaneouazry/CivicSignal/actions/runs/49612781446/job/152786376107) passed all 5 Auth tests, zero failures/errors/skips, including real signed workload directory HTTP test. [Corrected Java CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49612781446), [RabbitMQ CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49612781187), [Angular CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49612781133) and [Python CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49612781308) track current results. Marouane review requested on PR #40. Tests cover real Auth HTTP workload signature, scope, audience, TTL and disabled account; real Report HTTP catalog; Workflow PostgreSQL + signed staff JWTs and synthetic directory/catalog HTTP services (validating workload signature), priority/rules, correction, override, rejection, validation-before-assignment, role/department, repeat assignment/approval, reassignment and old agent denied, simultaneous start (one success/one conflict), status audit and event outbox. Existing #11 tests cover actual RabbitMQ dispatch. No claims of full cross-service smoke run.
 
 ## Security and privacy
 
