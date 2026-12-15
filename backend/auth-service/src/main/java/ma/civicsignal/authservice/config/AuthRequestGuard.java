@@ -31,9 +31,7 @@ public class AuthRequestGuard {
     }
 
     public synchronized void check(Operation operation, String address, String origin) {
-        if (origin != null && !properties.allowedOrigins().contains(origin)) {
-            throw new AuthFailure(AuthFailure.Reason.ORIGIN_FORBIDDEN);
-        }
+        checkOrigin(origin, false);
         long currentWindow = clock.instant().getEpochSecond() / 60;
         if (window != currentWindow) {
             attempts.clear();
@@ -46,6 +44,12 @@ public class AuthRequestGuard {
             throw new AuthFailure(AuthFailure.Reason.RATE_LIMITED);
         }
         attempts.put(bucket, count == null ? 1 : count + 1);
+    }
+
+    public void checkOrigin(String origin, boolean required) {
+        if (origin == null ? required : !properties.allowedOrigins().contains(origin)) {
+            throw new AuthFailure(AuthFailure.Reason.ORIGIN_FORBIDDEN);
+        }
     }
 
     private record RequestBucket(Operation operation, String address) {

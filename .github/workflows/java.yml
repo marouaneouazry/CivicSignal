@@ -44,7 +44,7 @@ jobs:
           from pathlib import Path
           from xml.etree import ElementTree
 
-          for test_class in ("AuthSchemaTest", "AuthLoginTest"):
+          for test_class in ("AuthSchemaTest", "AuthLoginTest", "AuthSessionTest"):
               report = Path(f"target/surefire-reports/TEST-ma.civicsignal.authservice.{test_class}.xml")
               if not report.is_file():
                   raise SystemExit(f"Missing PostgreSQL integration test report: {report}")

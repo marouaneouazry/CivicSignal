@@ -6,12 +6,15 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import ma.civicsignal.authservice.config.AuthProperties;
 import ma.civicsignal.authservice.dto.Credentials;
 import ma.civicsignal.authservice.dto.RegisterRequest;
@@ -31,12 +34,15 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuthService {
+    public static final String REFRESH_COOKIE_NAME = "civicsignal_refresh";
     private static final Duration REFRESH_LIFETIME = Duration.ofDays(7);
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final Pattern REFRESH_TOKEN_FORMAT = Pattern.compile("[A-Za-z0-9_-]{43}");
 
     private final AccountRepository accounts;
     private final RoleRepository roles;
@@ -81,7 +87,7 @@ public class AuthService {
     }
 
     @Transactional
-    public LoginResult login(Credentials request) {
+    public SessionResult login(Credentials request) {
         Account account = accounts.findByNormalizedEmail(request.email()).orElse(null);
         String hash = account == null ? missingAccountHash : account.getPasswordHash();
         boolean passwordMatches = passwords.matches(request.password(), hash);
@@ -89,19 +95,74 @@ public class AuthService {
             throw new AuthFailure(AuthFailure.Reason.INVALID_CREDENTIALS);
         }
 
-        var issuedAt = clock.instant().truncatedTo(ChronoUnit.SECONDS);
-        String refreshValue = randomToken();
-        refreshTokens.save(new RefreshToken(account, UUID.randomUUID(), digest(refreshValue),
-                issuedAt, issuedAt.plus(REFRESH_LIFETIME)));
+        var issuedAt = now();
+        return issueSession(account, UUID.randomUUID(), issuedAt, issuedAt.plus(REFRESH_LIFETIME));
+    }
 
-        var refreshCookie = ResponseCookie.from("civicsignal_refresh", refreshValue)
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Optional<SessionResult> refresh(String refreshValue) {
+        var found = lockSession(refreshValue);
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+
+        var session = found.get();
+        var token = session.token();
+        Instant issuedAt = now();
+        if (token.wasUsed()) {
+            refreshTokens.revokeFamily(session.account().getId(), token.getFamilyId(), issuedAt);
+            // Let the transaction commit before the controller turns rejection into a 401.
+            return Optional.empty();
+        }
+        if (token.isRevoked() || !token.getExpiresAt().isAfter(issuedAt) || !session.account().isEnabled()) {
+            return Optional.empty();
+        }
+
+        token.markUsed(issuedAt);
+        return Optional.of(issueSession(session.account(), token.getFamilyId(), issuedAt, token.getExpiresAt()));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void logout(String refreshValue) {
+        lockSession(refreshValue).ifPresent(session ->
+                refreshTokens.revokeFamily(session.account().getId(), session.token().getFamilyId(), now()));
+    }
+
+    public ResponseCookie expiredRefreshCookie() {
+        return refreshCookie("", Duration.ZERO);
+    }
+
+    private Optional<LockedSession> lockSession(String refreshValue) {
+        if (refreshValue == null || !REFRESH_TOKEN_FORMAT.matcher(refreshValue).matches()) {
+            return Optional.empty();
+        }
+        String tokenDigest = digest(refreshValue);
+        // Read only the ID before locking so the token entity is loaded after any competing transaction commits.
+        return refreshTokens.findAccountIdByDigest(tokenDigest)
+                .flatMap(accounts::findLockedById)
+                .flatMap(account -> refreshTokens.findByTokenDigest(tokenDigest)
+                        .map(token -> new LockedSession(account, token)));
+    }
+
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.SECONDS);
+    }
+
+    private SessionResult issueSession(Account account, UUID familyId, Instant issuedAt, Instant expiresAt) {
+        String refreshValue = randomToken();
+        refreshTokens.save(new RefreshToken(account, familyId, digest(refreshValue), issuedAt, expiresAt));
+        return new SessionResult(accessTokens.issue(account, issuedAt),
+                refreshCookie(refreshValue, Duration.between(issuedAt, expiresAt)));
+    }
+
+    private ResponseCookie refreshCookie(String refreshValue, Duration maxAge) {
+        return ResponseCookie.from(REFRESH_COOKIE_NAME, refreshValue)
                 .httpOnly(true)
                 .secure(properties.secureCookie())
                 .sameSite("Lax")
                 .path("/api/auth")
-                .maxAge(REFRESH_LIFETIME)
+                .maxAge(maxAge)
                 .build();
-        return new LoginResult(accessTokens.issue(account, issuedAt), refreshCookie);
     }
 
     private static String randomToken() {
@@ -119,10 +180,13 @@ public class AuthService {
         }
     }
 
-    public record LoginResult(SessionResponse session, ResponseCookie refreshCookie) {
+    private record LockedSession(Account account, RefreshToken token) {
+    }
+
+    public record SessionResult(SessionResponse session, ResponseCookie refreshCookie) {
         @Override
         public String toString() {
-            return "LoginResult[redacted]";
+            return "SessionResult[redacted]";
         }
     }
 }

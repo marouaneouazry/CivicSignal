@@ -7,7 +7,7 @@ Auth uses its configured `auth_db` datasource for Flyway and JPA. Start PostgreS
 | `V1__create_auth_schema.sql` | Creates accounts, roles, account-role associations, and refresh tokens. A generated email key enforces uniqueness after case folding and trimming spaces. Department IDs are logical references to Workflow. |
 | `V2__seed_auth_roles.sql` | Seeds the four role names from architecture v2.1. |
 
-The database accepts BCrypt password hashes and lowercase hex SHA-256 digests for opaque refresh tokens. Login creates an initial seven-day refresh session. Rotation, reuse detection, logout and the account-disable API are follow-up work.
+The database accepts BCrypt password hashes and lowercase hex SHA-256 digests for opaque refresh tokens. Login starts a refresh family with an absolute seven-day lifetime. Refresh rotates within that lifetime. Reuse of a rotated token and logout revoke the affected family. The account-disable API remains follow-up work.
 
 ## Local signing configuration
 
@@ -41,6 +41,8 @@ Use `/api/auth/register` and `/api/auth/login` through the Gateway. Direct local
 
 - **Register** takes `email`, `password`, `firstName`, `lastName`, and optional `phone`. Passwords require at least 12 characters and at most 72 UTF-8 bytes. Success returns `201` with the normalized account email and the `CITIZEN` role. A duplicate returns `409`.
 - **Login** takes `email` and `password`. Success returns `200` with `accessToken`, `tokenType: "Bearer"`, and `expiresIn: 900`. The refresh value is delivered only through an HttpOnly, SameSite=Lax cookie scoped to `/api/auth`, with the Secure setting above. Wrong passwords, unknown emails and disabled accounts share the same `401` response.
+- **Refresh** takes no body or bearer token. Send the refresh cookie and an Origin from `AUTH_ALLOWED_ORIGINS`. Success returns the login response shape and a replacement cookie whose lifetime ends at the original session expiry. Invalid, expired, disabled-account or replayed sessions return generic `401` Problem Details. Replay revokes the family before returning the error. Serialize browser refresh requests, including across tabs, because reusing the previous cookie revokes the newly rotated session too.
+- **Logout** takes no body or bearer token. When a refresh cookie is present, send an allowed Origin. Success returns `204`, revokes the corresponding family if known, and expires the cookie. Repeated logout, an unknown cookie and requests without a cookie are safe. Access JWTs can remain valid until their 15-minute expiry.
 - Validation and authentication errors use `application/problem+json`. The service enforces an Origin allowlist when an Origin header is present. A per-process guard limits each direct peer to five registration and ten login attempts per minute. It ignores forwarding headers. Trusted client-level throttling and browser CORS through the Gateway are follow-up integration work.
 
-Run `./mvnw verify` on Linux/macOS or `.\mvnw.cmd verify` on Windows. Integration tests use disposable PostgreSQL 17.12 containers and temporary test keys. They cover migrations, Auth HTTP behavior, token verification after restart, and health. CI fails if either integration test is missing or skipped.
+Run `./mvnw verify` on Linux/macOS or `.\mvnw.cmd verify` on Windows. Integration tests use disposable PostgreSQL 17.12 containers and temporary test keys. They cover migrations, Auth HTTP behavior, token verification after restart, health, and refresh and logout behavior. CI fails if any Auth PostgreSQL test report is missing, empty or skipped.
