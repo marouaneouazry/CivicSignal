@@ -132,6 +132,12 @@ class WorkflowReviewTest {
             assertEquals(0,expect(http,base,ag,"GET","/workflow/cases",null,200).path("totalItems").asInt());
             expect(http,base,ag,"GET","/workflow/cases?reportId="+report,null,403);
             assertEquals(id,expect(http,base,rep,"GET","/workflow/cases?reportId="+report,null,200).path("id").asText());
+            assertEquals(id,expect(http,base,adm,"GET","/workflow/cases?reportId="+report,null,200).path("id").asText());
+            staff(replacement,"AGENT",otherDepartment);
+            expect(http,base,rep,"GET","/workflow/cases?reportId="+report,null,403);
+            STAFF.put(replacement,Map.of("id",replacement,"enabled",false,"roles",List.of("AGENT"),"departmentId",department));
+            expect(http,base,rep,"GET","/workflow/cases?reportId="+report,null,403);
+            staff(replacement,"AGENT",department);
             var scoped=expect(http,base,rep,"GET","/workflow/cases?reportIdFilter="+report+"&status=ASSIGNED&categoryCode=POTHOLE&severity=LOW&priority=P1",null,200);
             assertEquals(1,scoped.path("totalItems").asInt());
             assertEquals(replacement.toString(),scoped.path("items").get(0).path("assignment").path("agentId").asText());

@@ -29,7 +29,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import com.rabbitmq.client.ConnectionFactory;
 import ma.civicsignal.reportservice.messaging.ReportOutboxDispatcher;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -60,6 +62,7 @@ class ReportApiTest {
     private static final UUID POSTGRES_PASSWORD = UUID.randomUUID();
     private static final UUID PHOTO_PASSWORD = UUID.randomUUID();
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final Map<String, WorkflowReply> WORKFLOW = new ConcurrentHashMap<>();
 
     @Container
     private static final PostgreSQLContainer POSTGRES = ReportTestFixtures.postgres();
@@ -95,6 +98,21 @@ class ReportApiTest {
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, keys.length);
                 exchange.getResponseBody().write(keys);
+            }
+        });
+        jwks.createContext("/workflow/cases", exchange -> {
+            try (exchange) {
+                var reply = WORKFLOW.getOrDefault(exchange.getRequestHeaders().getFirst("Authorization"),
+                        new WorkflowReply(403, ""));
+                if (!"GET".equals(exchange.getRequestMethod())
+                        || !exchange.getRequestURI().getRawQuery().startsWith("reportId=")) {
+                    exchange.sendResponseHeaders(400, -1);
+                    return;
+                }
+                byte[] body = reply.body().getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(reply.status(), body.length == 0 ? -1 : body.length);
+                exchange.getResponseBody().write(body);
             }
         });
         jwks.start();
@@ -227,6 +245,60 @@ class ReportApiTest {
     }
 
     @Test
+    void staffDetailRequiresLiveWorkflowAuthorizationAndKeepsPhotosPrivate() throws Exception {
+        String citizen = token(UUID.randomUUID(), "CITIZEN");
+        var submitted = post(citizen, REPORT, "application/json", List.of(photo("staff-review.png")));
+        assertThat(submitted.statusCode()).isEqualTo(201);
+        String reportId = JSON.readTree(submitted.body()).path("id").asText();
+        String path = "/reports/" + reportId;
+        String manager = token(UUID.randomUUID(), "MANAGER");
+        String admin = token(UUID.randomUUID(), "ADMIN");
+        String firstAgent = token(UUID.randomUUID(), "AGENT");
+        String replacement = token(UUID.randomUUID(), "AGENT");
+        String otherManager = token(UUID.randomUUID(), "MANAGER");
+        var allowed = new WorkflowReply(200, JSON.writeValueAsString(Map.of("id", UUID.randomUUID(),
+                "reportId", reportId, "status", "ASSIGNED")));
+        for (String staff : List.of(manager, admin, firstAgent)) {
+            WORKFLOW.put("Bearer " + staff, allowed);
+            var detail = send(request(path, staff).GET());
+            assertThat(detail.statusCode()).isEqualTo(200);
+            assertThat(detail.headers().firstValue("Cache-Control")).contains("no-store");
+            var attachment = JSON.readTree(detail.body()).path("attachments").get(0);
+            var url = URI.create(attachment.path("downloadUrl").asText());
+            var signed = http.send(HttpRequest.newBuilder(url).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(signed.statusCode()).isEqualTo(200);
+            assertThat(signed.body()).isEqualTo(png);
+            assertThat(Instant.parse(attachment.path("expiresAt").asText()))
+                    .isBetween(Instant.now(), Instant.now().plusSeconds(60));
+            var unsigned = http.send(HttpRequest.newBuilder(url.resolve(url.getRawPath())).GET().build(),
+                    HttpResponse.BodyHandlers.discarding());
+            assertThat(unsigned.statusCode()).isEqualTo(403);
+        }
+        var denied = problem(send(request(path, otherManager).GET()), 403, "FORBIDDEN");
+        assertThat(denied.has("attachments")).isFalse();
+        problem(send(request(path, replacement).GET()), 403, "FORBIDDEN");
+        WORKFLOW.remove("Bearer " + firstAgent);
+        WORKFLOW.put("Bearer " + replacement, allowed);
+        problem(send(request(path, firstAgent).GET()), 403, "FORBIDDEN");
+        assertThat(send(request(path, replacement).GET()).statusCode()).isEqualTo(200);
+        WORKFLOW.remove("Bearer " + replacement);
+        problem(send(request(path, replacement).GET()), 403, "FORBIDDEN");
+
+        WORKFLOW.put("Bearer " + manager, new WorkflowReply(404, ""));
+        problem(send(request(path, manager).GET()), 404, "REPORT_NOT_FOUND");
+        WORKFLOW.put("Bearer " + manager, new WorkflowReply(200, "{\"id\":\"wrong\",\"reportId\":\"other\"}"));
+        problem(send(request(path, manager).GET()), 503, "WORKFLOW_UNAVAILABLE");
+        WORKFLOW.put("Bearer " + manager, new WorkflowReply(200, "{malformed"));
+        problem(send(request(path, manager).GET()), 503, "WORKFLOW_UNAVAILABLE");
+        WORKFLOW.put("Bearer " + manager, new WorkflowReply(503, ""));
+        problem(send(request(path, manager).GET()), 503, "WORKFLOW_UNAVAILABLE");
+        assertThat(send(request(path, citizen).GET()).statusCode()).isEqualTo(200);
+        problem(send(request(path, token(UUID.randomUUID(), "CITIZEN")).GET()), 404, "REPORT_NOT_FOUND");
+    }
+
+    private record WorkflowReply(int status, String body) {}
+
+    @Test
     void activeCategoryCatalogIsAuthenticatedAndOmitsInactiveCategories() throws Exception {
         var citizen = token(UUID.randomUUID(), "CITIZEN");
         var response = send(request("/categories", citizen).GET());
@@ -317,6 +389,7 @@ class ReportApiTest {
                 "--REPORT_PHOTO_SECRET_KEY=" + PHOTO_PASSWORD,
                 "--AUTH_JWT_ISSUER=" + ISSUER, "--AUTH_JWT_AUDIENCE=" + AUDIENCE,
                 "--AUTH_JWKS_URI=http://127.0.0.1:" + jwks.getAddress().getPort() + "/jwks",
+                "--REPORT_WORKFLOW_URL=http://127.0.0.1:" + jwks.getAddress().getPort(),
                 "--RABBITMQ_HOST=" + RABBIT.getHost(), "--RABBITMQ_PORT=" + RABBIT.getMappedPort(5672),
                 "--RABBITMQ_USER=report_test", "--RABBITMQ_PASSWORD=" + BROKER_PASSWORD,
                 "--server.port=0", "--eureka.client.enabled=false", "--spring.cloud.discovery.enabled=false");

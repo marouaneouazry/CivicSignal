@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import ma.civicsignal.reportservice.repository.AttachmentRepository;
+import ma.civicsignal.reportservice.service.WorkflowReportAccess.Grant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
@@ -107,11 +108,22 @@ public final class ReportPhotoStorage implements AutoCloseable {
         String key = attachments.findOwnedObjectKey(attachmentId, reportId, ownerId)
                 .filter(candidate -> belongsToReport(reportId, candidate))
                 .orElseThrow(() -> new PhotoStorageException(ATTACHMENT_NOT_FOUND, "Attachment was not found"));
-        Instant expiry = clock.instant().truncatedTo(ChronoUnit.SECONDS).plus(linkLifetime);
+        return presign(reportId, key, linkLifetime);
+    }
+
+    public PhotoDownload issueStaffDownload(Grant grant, String key) {
+        if (!belongsToReport(grant.reportId(), key)) {
+            throw new PhotoStorageException(ATTACHMENT_NOT_FOUND, "Attachment was not found");
+        }
+        return presign(grant.reportId(), key, Duration.ofMinutes(1));
+    }
+
+    private PhotoDownload presign(UUID reportId, String key, Duration lifetime) {
+        Instant expiry = clock.instant().truncatedTo(ChronoUnit.SECONDS).plus(lifetime);
         try {
             String url = client.getPresignedObjectUrl(GetPresignedObjectUrlArgs.builder()
                     .method(Method.GET).bucket(bucket).object(key)
-                    .expiry(Math.toIntExact(linkLifetime.toSeconds()))
+                    .expiry(Math.toIntExact(lifetime.toSeconds()))
                     .extraQueryParams(Map.of("response-cache-control", CACHE_CONTROL,
                             "response-content-disposition", "attachment"))
                     .build());

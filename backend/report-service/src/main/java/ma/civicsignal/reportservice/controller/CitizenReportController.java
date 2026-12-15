@@ -65,7 +65,7 @@ public class CitizenReportController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(reports.list(citizen, page, size, sort, status));
     }
 
-    @Operation(summary = "Read a report belonging to the authenticated citizen")
+    @Operation(summary = "Read an owned report or a report within the authenticated staff member's scope")
     @GetMapping("/{id:[0-9a-fA-F-]{36}}")
     ResponseEntity<Detail> get(@Parameter(hidden = true) JwtAuthenticationToken citizen, @PathVariable UUID id) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(reports.get(citizen, id));
