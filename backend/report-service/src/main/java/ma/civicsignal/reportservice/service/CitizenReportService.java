@@ -15,6 +15,7 @@ import ma.civicsignal.reportservice.entity.Category;
 import ma.civicsignal.reportservice.entity.Report;
 import ma.civicsignal.reportservice.exception.ReportFailure;
 import ma.civicsignal.reportservice.repository.AttachmentRepository;
+import ma.civicsignal.reportservice.messaging.ReportOutbox;
 import ma.civicsignal.reportservice.repository.CategoryRepository;
 import ma.civicsignal.reportservice.repository.ReportRepository;
 import ma.civicsignal.reportservice.storage.PhotoStorageException;
@@ -41,13 +42,15 @@ public class CitizenReportService {
     private final CategoryRepository categories;
     private final AttachmentRepository attachments;
     private final ObjectProvider<ReportPhotoStorage> photoStorage;
+    private final ReportOutbox outbox;
 
     public CitizenReportService(ReportRepository reports, CategoryRepository categories,
-                                AttachmentRepository attachments, ObjectProvider<ReportPhotoStorage> photoStorage) {
+                                AttachmentRepository attachments, ObjectProvider<ReportPhotoStorage> photoStorage, ReportOutbox outbox) {
         this.reports = reports;
         this.categories = categories;
         this.attachments = attachments;
         this.photoStorage = photoStorage;
+        this.outbox = outbox;
     }
 
     @Transactional
@@ -67,6 +70,7 @@ public class CitizenReportService {
         cleanupAfterRollback(storage, reportId, staged);
         var saved = attachments.saveAllAndFlush(staged.stream().map(photo -> new Attachment(report, photo.objectKey(),
                 photo.fileName(), photo.contentType(), photo.sizeBytes())).toList());
+        outbox.recordCreated(report, saved);
         return detail(citizen, report, saved);
     }
 

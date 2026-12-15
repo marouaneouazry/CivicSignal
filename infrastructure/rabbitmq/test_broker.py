@@ -96,6 +96,21 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(props.headers["x-death"][0]["reason"], "rejected")
         self.ack(method)
 
+    def test_expired_retry_survives_missing_return_binding(self):
+        event = fixture("ReportCreated")
+        consumer = "workflow"
+        self.channel.queue_unbind(queue_name(consumer), "civicsignal.retry.return", consumer)
+        try:
+            self.publish(event, RETRY_EXCHANGE, retry_key(consumer, 2), 2)
+            time.sleep(RETRY_DELAYS_MS[2] / 1000 + 2)
+            self.assertEqual(self.count(queue_name(consumer)), 0)
+        finally:
+            self.channel.queue_bind(queue_name(consumer), "civicsignal.retry.return", consumer)
+        method, props, got = self.take(queue_name(consumer), timeout=int(os.environ.get("RABBITMQ_DLX_RECOVERY_TIMEOUT", "210")))
+        self.assertEqual(got, event)
+        self.assertEqual(props.message_id, event["eventId"])
+        self.ack(method)
+
     def test_two_delays_then_terminal_dlq_no_cross_consumer_replay(self):
         event = fixture("ReportCreated")
         route = EVENTS[event["eventType"]]["routingKey"]

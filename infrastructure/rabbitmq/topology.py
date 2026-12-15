@@ -44,15 +44,18 @@ def declare(channel):
     for consumer in CONSUMERS:
         # Declare DLQ/return destinations before any queues that dead-letter to them.
         channel.queue_declare(queue=dead_queue(consumer), durable=True,
-                              arguments={"x-queue-type": "classic"})
+                              arguments={"x-queue-type": "quorum", "x-delivery-limit": -1})
         channel.queue_bind(queue=dead_queue(consumer), exchange=DEAD_EXCHANGE,
                            routing_key=consumer)
         channel.queue_declare(
             queue=queue_name(consumer), durable=True,
             arguments={
-                "x-queue-type": "classic",
+                "x-queue-type": "quorum",
+                "x-dead-letter-strategy": "at-least-once",
+                "x-overflow": "reject-publish",
                 "x-dead-letter-exchange": DEAD_EXCHANGE,
                 "x-dead-letter-routing-key": consumer,
+                "x-delivery-limit": -1,
             },
         )
         channel.queue_bind(queue=queue_name(consumer), exchange=RETURN_EXCHANGE,
@@ -62,8 +65,10 @@ def declare(channel):
             channel.queue_declare(
                 queue=name, durable=True,
                 arguments={
-                    "x-queue-type": "classic",
+                    "x-queue-type": "quorum",
                     "x-message-ttl": delay,
+                    "x-dead-letter-strategy": "at-least-once",
+                    "x-overflow": "reject-publish",
                     "x-dead-letter-exchange": RETURN_EXCHANGE,
                     "x-dead-letter-routing-key": consumer,
                 },
