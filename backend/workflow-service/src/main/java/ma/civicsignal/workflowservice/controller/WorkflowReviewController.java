@@ -24,9 +24,23 @@ public class WorkflowReviewController {
             @RequestParam(required=false) Severity severity, @RequestParam(required=false) Priority priority) {
         return noStore(review.pending(jwt,page,size,sort,categoryCode,severity,priority));
     }
-    @GetMapping("/workflow/cases")
+    @GetMapping(value="/workflow/cases", params="reportId")
     public ResponseEntity<Case> lookup(@AuthenticationPrincipal Jwt jwt, @RequestParam UUID reportId) {
         return noStore(review.byReport(jwt,reportId));
+    }
+    @GetMapping(value="/workflow/cases", params="!reportId")
+    public ResponseEntity<Page<CaseRow>> cases(@AuthenticationPrincipal Jwt jwt,
+            @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="20") int size,
+            @RequestParam(required=false) String sort, @RequestParam(required=false) UUID reportIdFilter,
+            @RequestParam(required=false) Status status, @RequestParam(required=false) String categoryCode,
+            @RequestParam(required=false) Severity severity, @RequestParam(required=false) Priority priority) {
+        return noStore(review.cases(jwt,page,size,sort,reportIdFilter,status,categoryCode,severity,priority));
+    }
+    @GetMapping("/stats/dashboard")
+    public ResponseEntity<DashboardStats> dashboard(@AuthenticationPrincipal Jwt jwt,
+            @RequestParam(required=false) java.time.LocalDate from, @RequestParam(required=false) java.time.LocalDate to,
+            @RequestParam(required=false) UUID departmentId) {
+        return noStore(review.dashboard(jwt,from,to,departmentId));
     }
     @PutMapping("/workflow/cases/{id}/validate")
     public ResponseEntity<Case> validate(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,@RequestBody Validation input) {

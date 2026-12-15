@@ -43,3 +43,11 @@ dd { margin: 0; font-weight: 650; }
   .charts, .detail-grid { grid-template-columns: 1fr; }
   .card { padding: 15px; }
 }
+
+.login-card { max-width: 440px; margin: 8vh auto; }
+.workspace-content label { display:grid; gap:6px; min-width:0; font-weight:600; }
+.workspace-content input,.workspace-content select,.workspace-content textarea { width:100%; box-sizing:border-box; padding:10px; border:1px solid var(--line); border-radius:8px; font:inherit; background:white; color:var(--navy); }
+button { font:inherit; padding:9px 13px; border-radius:8px; border:1px solid #138378; background:white; color:#14584f; cursor:pointer; }
+button:disabled { opacity:.5; cursor:not-allowed; }
+.actions { flex-wrap:wrap; justify-content:flex-start; }
+dd,th { overflow-wrap:anywhere; }

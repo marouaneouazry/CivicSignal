@@ -1,0 +1,22 @@
+# Issue 016 — Dashboard live data
+
+- Issue: https://github.com/marouaneouazry/CivicSignal/issues/16
+- PR: https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/dashboard-data (update after opening)
+- Responsible: Yazid; reviewer: Marouane
+- Branch: feature/dashboard-data; base develop: 41c75ee40fb2a755ef0ec7ea491ca7bc79e2f949
+- Status: implementation submitted for review, 2026-12-15; verify CI live.
+
+## Implementation and decisions
+Architecture v2.1 EF08–11, EF14, CU-04/06–07, approved API contracts, #9 and #15. Removed dashboard mock imports and demo badge. Staff login/refresh/logout use Gateway and in-memory access token; routes require enabled staff. Live queue filtering, pagination, empty/loading/error states, report detail, AI confidence, manual approval/correction/rejection, assignment/reassignment and assigned-agent start/resolve and comments. Manager/admin KPI totals, status/category/day counts from scoped Workflow cases; agents see only assigned cases and count.
+ 
+## Affected files, contracts and migrations
+Dashboard app only plus its test configuration and Angular CI. WorkflowReviewController/Service/DTOs and integration tests; Gateway and Workflow authorization rule and Gateway HTTP test. No database migration or new events. Existing GET /workflow/cases?reportId remains Case-shaped; additive AGENT access requires current assignment and matching department. GET /workflow/cases without reportId returns Page<CaseRow>{detail:Case,assignment?:Assignment,createdAt}; filters reportIdFilter (UUID), status, categoryCode, severity, priority, sort createdAt/updatedAt/priority, page/size. Uses Workflow authoritative state, consistent snapshot, stable ID tie-breaker, same department and unassigned rules as #15. GET /stats/dashboard returns totals.total and maps byStatus, byCategory (UNCLASSIFIED for missing category), byDay (UTC YYYY-MM-DD); optional from/to inclusive creation dates and departmentId (current assignment). Counts are current states of the selected creation cohort, not resolution event counts. This additive API shape and Gateway scope require Marouane's review (coordination comment on #16). No changes to Report, Portal or shared library; deploy Gateway and Workflow together before dashboard.
+
+## Tests and CI
+Added to real PostgreSQL WorkflowReviewTest: filters, empty pages, scoped manager/agent lists, reassignment isolation, KPI totals and date filter; existing tests exercise 409 and staff actions. Gateway HTTP authorization test checks citizen/agent restrictions and agent lookup. Angular dashboard test checks authentication, filters, empty totals, conflict and role handling; CI runs dashboard tests. Local Git not checked out; remote refs and files inspected through authenticated connector, branch created from verified develop. Local node v22.20.0 (CI uses v26.13.1), no cached Angular dependencies; Docker engine inaccessible, Maven dependencies unavailable. No local build or integration test claimed. GitHub CI pending.
+
+## Security and privacy
+No secret or personal data committed. Authorization enforced in Gateway and Workflow, not just client controls. Staff directory verifies active roles and department. Agent only sees current assigned dossier; managers limited to department plus unassigned cases as #15. No localStorage tokens or bearer URLs, refresh uses HttpOnly cookie, single-flight in a tab and retry once on 401. 409 not retried. Signed Report attachments only when Report grants access; dashboard does not override Report errors or invent report content.
+
+## Blockers and integration
+Report #8/#9 detail currently uses citizen-only ownership checks; approved staff GET /reports/{id} is not implemented for staff. Dashboard calls it and explicitly shows unavailable content on 403/404, independent of Workflow case data. Marouane owns Report and must implement secure staff detail/signed photos with authoritative assignment scope; do not grant access by stale projection. Reviewers should not treat full photo-based CU-04 as end-to-end complete until that dependency is delivered. Agent UUID is entered manually because staff directory listing is not yet implemented; Workflow validates enabled agent and department. Staff accounts/departments require provisioning; no fake accounts. #17 map, duplicate decision, notifications and further integration remain separate. Full browser stack smoke test remains pending.

@@ -102,6 +102,13 @@ class WorkflowReviewTest {
             String root="/workflow/cases/"+id, review=root+"/validate", assign=root+"/assign", status=root+"/status";
             assertEquals(1,expect(http,base,mgr,"GET","/workflow/pending-validation",null,200).path("totalItems").asInt());
             expect(http,base,ag,"GET","/workflow/pending-validation",null,403);
+            assertEquals(0,expect(http,base,ag,"GET","/workflow/cases",null,200).path("totalItems").asInt());
+            expect(http,base,ag,"GET","/workflow/cases?reportId="+report,null,403);
+            expect(http,base,ag,"GET","/stats/dashboard",null,403);
+            assertEquals(1,expect(http,base,mgr,"GET","/workflow/cases?status=AWAITING_VALIDATION&size=1",null,200).path("totalItems").asInt());
+            assertEquals(0,expect(http,base,mgr,"GET","/workflow/cases?status=RESOLVED",null,200).path("totalItems").asInt());
+            expect(http,base,mgr,"GET","/workflow/cases?size=101",null,400);
+            assertEquals(1,expect(http,base,mgr,"GET","/stats/dashboard",null,200).path("byStatus").path("AWAITING_VALIDATION").asInt());
             var assignment=Map.of("departmentId",department,"agentId",agent);
             expect(http,base,mgr,"POST",assign,assignment,409);
             expect(http,base,mgr,"PUT",review,Map.of("decision","REJECT"),400);
@@ -122,6 +129,15 @@ class WorkflowReviewTest {
             expect(http,base,outsider,"GET","/workflow/cases?reportId="+report,null,403);
             var second=expect(http,base,mgr,"POST",assign,Map.of("departmentId",department,"agentId",replacement),201);
             assertNotEquals(first.path("id").asText(),second.path("id").asText());
+            assertEquals(0,expect(http,base,ag,"GET","/workflow/cases",null,200).path("totalItems").asInt());
+            expect(http,base,ag,"GET","/workflow/cases?reportId="+report,null,403);
+            assertEquals(id,expect(http,base,rep,"GET","/workflow/cases?reportId="+report,null,200).path("id").asText());
+            var scoped=expect(http,base,rep,"GET","/workflow/cases?reportIdFilter="+report+"&status=ASSIGNED&categoryCode=POTHOLE&severity=LOW&priority=P1",null,200);
+            assertEquals(1,scoped.path("totalItems").asInt());
+            assertEquals(replacement.toString(),scoped.path("items").get(0).path("assignment").path("agentId").asText());
+            assertEquals(0,expect(http,base,outsider,"GET","/workflow/cases",null,200).path("totalItems").asInt());
+            assertEquals(0,expect(http,base,outsider,"GET","/stats/dashboard",null,200).path("totals").path("total").asInt());
+            expect(http,base,outsider,"GET","/stats/dashboard?departmentId="+department,null,403);
             assertEquals(0,expect(http,base,ag,"GET","/workflow/my-assignments",null,200).path("totalItems").asInt());
             assertEquals(1,expect(http,base,rep,"GET","/workflow/my-assignments",null,200).path("totalItems").asInt());
             expect(http,base,ag,"PUT",status,Map.of("status","IN_PROGRESS"),403);
@@ -134,6 +150,11 @@ class WorkflowReviewTest {
             }
             expect(http,base,rep,"POST",root+"/comments",Map.of("message","Work done"),201);
             assertEquals("RESOLVED",expect(http,base,rep,"PUT",status,Map.of("status","RESOLVED"),200).path("status").asText());
+            var stats=expect(http,base,mgr,"GET","/stats/dashboard",null,200);
+            assertEquals(1,stats.path("totals").path("total").asInt());
+            assertEquals(1,stats.path("byStatus").path("RESOLVED").asInt());
+            assertEquals(1,stats.path("byCategory").path("POTHOLE").asInt());
+            assertEquals(0,expect(http,base,mgr,"GET","/stats/dashboard?from=2000-01-01&to=2000-01-02",null,200).path("totals").path("total").asInt());
             UUID caseId=UUID.fromString(id);
             assertEquals(1,countRoute(db,caseId,"workflow.validated"));
             assertEquals(2,countRoute(db,caseId,"workflow.assigned"));

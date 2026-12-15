@@ -1,11 +1,13 @@
-<section class="stack"><div class="section-title"><p class="eyebrow">Suivi municipal</p><h1>Signalements</h1><p class="muted">Consultez les dossiers fictifs et filtrez-les par catégorie, gravité ou statut.</p></div>
-  <div class="card stack">
-    <div class="filters">
-      <mat-form-field appearance="outline"><mat-label>Rechercher</mat-label><input matInput #query (input)="search.set(query.value)" placeholder="Titre, quartier ou référence"></mat-form-field>
-      <mat-form-field appearance="outline"><mat-label>Catégorie</mat-label><mat-select [value]="category()" (selectionChange)="category.set($event.value)"><mat-option value="">Toutes</mat-option>@for (item of categories; track item.name) {<mat-option [value]="item.name">{{ item.name }}</mat-option>}</mat-select></mat-form-field>
-      <mat-form-field appearance="outline"><mat-label>Gravité</mat-label><mat-select [value]="severity()" (selectionChange)="severity.set($event.value)"><mat-option value="">Toutes</mat-option>@for (item of severities; track item) {<mat-option [value]="item">{{ item }}</mat-option>}</mat-select></mat-form-field>
-      <mat-form-field appearance="outline"><mat-label>Statut</mat-label><mat-select [value]="status()" (selectionChange)="status.set($event.value)"><mat-option value="">Tous</mat-option>@for (item of statuses; track item) {<mat-option [value]="item">{{ item }}</mat-option>}</mat-select></mat-form-field>
-    </div>
-    <p class="muted" role="status">{{ filtered().length }} dossier(s)</p><civic-report-table [reports]="filtered()" />
-  </div>
-</section>
+<section class="stack"><div class="section-title"><h1>{{api.agent()?'Mes interventions':'Signalements'}}</h1><p class="muted">Dossiers enregistrés dans le service Workflow.</p></div>
+<div class="card stack"><form class="filters" (ngSubmit)="load(0)">
+<label>Référence UUID<input name="search" [(ngModel)]="search" placeholder="UUID du signalement"></label>
+<label>Catégorie<select name="category" [(ngModel)]="category"><option value="">Toutes</option>@for(c of categories();track c.code){<option [value]="c.code">{{c.label}}</option>}</select></label>
+<label>Gravité<select name="severity" [(ngModel)]="severity"><option value="">Toutes</option>@for(s of severities;track s){<option [value]="s">{{severityLabels[s]}}</option>}</select></label>
+<label>Statut<select name="status" [(ngModel)]="status"><option value="">Tous</option>@for(s of statuses;track s){<option [value]="s">{{labels[s]}}</option>}</select></label>
+<label>Priorité<select name="priority" [(ngModel)]="priority"><option value="">Toutes</option>@for(p of priorities;track p){<option [value]="p">{{p}}</option>}</select></label>
+<button type="submit">Filtrer</button></form>
+@if(categoryError()){<p role="alert">Catégories : {{categoryError()}}</p>}
+@if(busy()){<p role="status">Chargement…</p>}@else if(error()){<p role="alert">{{error()}}</p><button (click)="load()">Réessayer</button>}
+@else if(result();as r){<p role="status">{{r.totalItems}} dossier(s)</p><civic-report-table [reports]="r.items"/>
+<div class="row"><button [disabled]="r.page===0" (click)="load(r.page-1)">Précédent</button><span>Page {{r.totalPages===0?0:r.page+1}} / {{r.totalPages}}</span><button [disabled]="r.page+1>=r.totalPages" (click)="load(r.page+1)">Suivant</button></div>}
+</div></section>
