@@ -1,27 +1,61 @@
 <section class="container block">
   <div class="section-title"><p class="eyebrow">Portail citoyen</p><h1>Nouveau signalement</h1><p class="muted">Décrivez le problème observé et indiquez son emplacement.</p></div>
-  <p class="notice form-notice">Mode démonstration · les informations saisies restent dans cette page.</p>
-  <form class="submission-grid" (submit)="submit($event)">
+  <form class="submission-grid" (ngSubmit)="submit()" [attr.aria-busy]="uploading() || preparing()">
     <div class="card stack">
       <h2>Décrire le problème</h2>
-      <mat-form-field appearance="outline"><mat-label>Catégorie indicative</mat-label><mat-select [value]="category">@for (item of categories; track item.name) {<mat-option [value]="item.name">{{ item.name }}</mat-option>}</mat-select></mat-form-field>
-      <mat-form-field appearance="outline"><mat-label>Description</mat-label><textarea matInput rows="5" required maxlength="1000" placeholder="Que se passe-t-il ?"></textarea></mat-form-field>
+      <mat-form-field appearance="outline">
+        <mat-label>Catégorie indicative</mat-label>
+        <mat-select name="category" [ngModel]="category()" (ngModelChange)="category.set($event)" [disabled]="uploading()">
+          <mat-option value="">Sans catégorie</mat-option>
+          @for (item of categories(); track item.code) { <mat-option [value]="item.code">{{ item.label }}</mat-option> }
+        </mat-select>
+      </mat-form-field>
+      @if (categoryUnavailable()) { <p class="muted" role="status">Les catégories sont indisponibles. Vous pouvez envoyer le signalement sans catégorie.</p> }
+      <mat-form-field appearance="outline">
+        <mat-label>Description</mat-label>
+        <textarea matInput rows="5" name="description" required maxlength="1000" placeholder="Que se passe-t-il ?"
+          [ngModel]="description()" (ngModelChange)="description.set($event)" [disabled]="uploading()"></textarea>
+      </mat-form-field>
       <div class="upload stack">
-        <label for="photos"><strong>Ajouter des photos</strong><br><small>1 à 5 images · JPG, PNG ou WebP · 5 Mo par image</small></label>
-        <input id="photos" type="file" multiple accept="image/jpeg,image/png,image/webp" (change)="selectImages($event)">
+        <label for="photos"><strong>Ajouter des photos</strong><br><small>1 à 5 images · JPG, PNG ou WebP · 5 Mio par image après préparation</small></label>
+        <input id="photos" type="file" multiple accept="image/jpeg,image/png,image/webp"
+          [disabled]="preparing() || uploading()" (change)="selectImages($event)">
+        @if (preparing()) { <p role="status">Préparation des photos…</p> }
         @if (fileMessage()) { <p role="alert">{{ fileMessage() }}</p> }
+        @if (previews().length) { <p class="muted">{{ previews().length }} / 5 photos</p> }
         <div class="previews">@for (photo of previews(); track photo.url) {
-          <div><img [src]="photo.url" [alt]="photo.name"><button mat-button type="button" [attr.aria-label]="'Retirer ' + photo.name" (click)="removeImage(photo.url)">Retirer</button></div>
+          <div>
+            <img [src]="photo.url" [alt]="photo.name">
+            @if (photo.compressed) { <small>Compressée</small> }
+            <button mat-button type="button" [disabled]="uploading()" [attr.aria-label]="'Retirer ' + photo.name"
+              (click)="removeImage(photo.url)">Retirer</button>
+          </div>
         }</div>
       </div>
     </div>
     <div class="card stack">
       <h2>Localiser le problème</h2><p class="muted">Cliquez sur la carte ou déplacez-la, puis sélectionnez son centre.</p>
       <div class="location-map" #mapHost aria-label="Carte de Casablanca"></div>
-      <button mat-stroked-button type="button" (click)="selectCenter()">Sélectionner le centre de la carte</button>
+      <button mat-stroked-button type="button" [disabled]="uploading()" (click)="selectCenter()">Sélectionner le centre de la carte</button>
       @if (mapMessage()) { <p class="muted">{{ mapMessage() }}</p> }
       @if (location(); as point) { <p role="status">Position sélectionnée · {{ point.lat.toFixed(5) }}, {{ point.lng.toFixed(5) }}</p> }
     </div>
-    <div class="actions form-footer"><button mat-flat-button type="submit">Vérifier le signalement</button>@if (feedback()) { <p role="status">{{ feedback() }}</p> }</div>
+    <div class="stack form-footer">
+      <div class="actions"><button mat-flat-button type="submit" [disabled]="uploading() || preparing()">Envoyer le signalement</button></div>
+      @if (uploading()) {
+        <mat-progress-bar [mode]="progress() === null ? 'indeterminate' : 'determinate'" [value]="progress() ?? 0"
+          aria-label="Progression de l’envoi"></mat-progress-bar>
+        <p role="status">{{ progress() === 100 ? 'Enregistrement du signalement…' : 'Envoi en cours…' }}
+          @if (progress() !== null && progress() !== 100) { {{ progress() }} % }
+        </p>
+      }
+      @if (error()) { <p class="notice" role="alert">{{ error() }} <a routerLink="/mes-signalements">Mes signalements</a></p> }
+      @if (submitted(); as report) {
+        <p class="notice" role="status">Votre signalement a été enregistré.
+          <span class="report-reference">Référence {{ report.id }}</span>
+          <a [routerLink]="['/mes-signalements', report.id]">Consulter le signalement</a>
+        </p>
+      }
+    </div>
   </form>
 </section>

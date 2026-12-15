@@ -1,25 +1,55 @@
-import { Component } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
-import { demoReports, statusTone } from 'shared';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { MatSelectModule } from '@angular/material/select';
+import { Subscription } from 'rxjs';
+import { PortalReportsApi, ReportPage, ReportStatus, reportDate, reportError, reportStatuses, statusTone } from './portal-reports-api';
 
 @Component({
-  imports: [RouterLink, MatButtonModule],
-  template: `
-    <section class="container block stack">
-      <div class="page-heading"><div class="section-title"><p class="eyebrow">Espace citoyen</p><h1>Mes signalements</h1><p class="muted">Consultez les étapes de traitement de vos demandes.</p></div><a mat-flat-button routerLink="/signaler">Nouveau signalement</a></div>
-      <p class="notice">Exemples fictifs à Casablanca.</p>
-      <div class="report-grid">@for (report of reports; track report.id) {
-        <article class="card stack">
-          <div class="page-heading"><span class="eyebrow">{{ report.id }}</span><span class="pill" [attr.data-tone]="tone(report.status)">{{ report.status }}</span></div>
-          <div><h3>{{ report.title }}</h3><p class="muted">{{ report.district }} · {{ report.date }}</p></div>
-          <p>{{ report.description }}</p><small>{{ report.category }}</small>
-        </article>
-      }</div>
-    </section>
-  `,
+  imports: [RouterLink, MatButtonModule, MatFormFieldModule, MatProgressBarModule, MatSelectModule],
+  templateUrl: './my-reports.html',
 })
 export class MyReportsPage {
-  readonly reports = demoReports.slice(0, 3);
+  private readonly api = inject(PortalReportsApi);
+  private readonly destroy = inject(DestroyRef);
+  private request?: Subscription;
+  readonly status = signal<ReportStatus | ''>('');
+  readonly page = signal(0);
+  readonly result = signal<ReportPage | null>(null);
+  readonly error = signal('');
+  readonly loading = signal(true);
+  readonly labels = reportStatuses;
+  readonly statuses = Object.keys(reportStatuses) as ReportStatus[];
+  readonly date = reportDate;
   readonly tone = statusTone;
+
+  constructor() {
+    this.load();
+  }
+
+  filter(status: ReportStatus | ''): void {
+    this.status.set(status);
+    this.load(0);
+  }
+
+  load(page = this.page()): void {
+    this.request?.unsubscribe();
+    this.page.set(page);
+    this.loading.set(true);
+    this.error.set('');
+    this.result.set(null);
+    this.request = this.api.mine(page, this.status()).pipe(takeUntilDestroyed(this.destroy)).subscribe({
+      next: result => {
+        this.result.set(result);
+        this.loading.set(false);
+      },
+      error: error => {
+        this.error.set(reportError(error));
+        this.loading.set(false);
+      },
+    });
+  }
 }

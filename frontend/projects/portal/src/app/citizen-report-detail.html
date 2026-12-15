@@ -1,0 +1,55 @@
+<section class="container block stack">
+  <div><a mat-button routerLink="/mes-signalements">Retour à mes signalements</a></div>
+  <div class="section-title"><p class="eyebrow">Espace citoyen</p><h1>Détail du signalement</h1></div>
+  @if (loading()) {
+    <mat-progress-bar mode="indeterminate" aria-label="Chargement du signalement"></mat-progress-bar>
+    <p role="status">Chargement du signalement…</p>
+  } @else if (error()) {
+    <div class="card stack"><p role="alert">{{ error() }}</p><div><button mat-stroked-button (click)="refresh()">Réessayer</button></div></div>
+  } @else if (report(); as detail) {
+    <article class="card stack">
+      <div class="report-card-meta">
+        <p>Soumis le <time [attr.datetime]="detail.createdAt">{{ date(detail.createdAt) }}</time></p>
+        <span class="pill" [attr.data-tone]="tone(detail.status)">{{ labels[detail.status] }}</span>
+      </div>
+      <p class="report-description">{{ detail.description }}</p>
+      <p class="muted">Position · {{ detail.latitude.toFixed(5) }}, {{ detail.longitude.toFixed(5) }}</p>
+    </article>
+    @if (detail.attachments.length) {
+      <div class="card stack">
+        <div class="report-card-meta">
+          <h2>Photos</h2>
+          <button mat-stroked-button (click)="refresh()">Actualiser les liens</button>
+        </div>
+        <div class="report-grid">
+          @for (photo of detail.attachments; track photo.id) {
+            <div class="stack">
+              @if (failedPhotos().has(photo.id)) {
+                <p class="muted">Photo indisponible. Actualisez les liens pour réessayer.</p>
+              } @else {
+                <img class="report-photo" [src]="photo.downloadUrl" [alt]="photo.fileName"
+                  referrerpolicy="no-referrer" (error)="photoFailed(photo.id)">
+                <a class="report-photo-link" [href]="photo.downloadUrl" target="_blank" rel="noopener noreferrer">{{ photo.fileName }}</a>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    }
+    <div class="card stack">
+      <h2>Historique du statut</h2>
+      @if (!detail.statusHistory.length) {
+        <p class="muted">Aucun changement de statut enregistré.</p>
+      } @else {
+        <ol class="report-history">
+          @for (change of detail.statusHistory; track $index) {
+            <li>
+              <strong>{{ labels[change.newStatus] }}</strong> · <time [attr.datetime]="change.changedAt">{{ date(change.changedAt) }}</time>
+              @if (change.publicComment) { <p>{{ change.publicComment }}</p> }
+            </li>
+          }
+        </ol>
+      }
+    </div>
+  }
+</section>
