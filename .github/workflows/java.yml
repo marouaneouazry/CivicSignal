@@ -37,15 +37,24 @@ jobs:
           cache-dependency-path: backend/${{ matrix.service }}/pom.xml
       - name: Compile, test and package
         run: ./mvnw --batch-mode --no-transfer-progress verify
-      - name: Require the Auth PostgreSQL integration tests
-        if: matrix.service == 'auth-service'
+      - name: Require PostgreSQL integration tests
+        if: matrix.service == 'auth-service' || matrix.service == 'report-service'
+        env:
+          SERVICE: ${{ matrix.service }}
         run: |
           python3 - <<'PY'
+          import os
           from pathlib import Path
           from xml.etree import ElementTree
 
-          for test_class in ("AuthSchemaTest", "AuthLoginTest", "AuthSessionTest"):
-              report = Path(f"target/surefire-reports/TEST-ma.civicsignal.authservice.{test_class}.xml")
+          service = os.environ["SERVICE"]
+          suites = {
+              "auth-service": ("AuthSchemaTest", "AuthLoginTest", "AuthSessionTest"),
+              "report-service": ("ReportSchemaTest",),
+          }
+          package = service.replace("-", "")
+          for test_class in suites[service]:
+              report = Path(f"target/surefire-reports/TEST-ma.civicsignal.{package}.{test_class}.xml")
               if not report.is_file():
                   raise SystemExit(f"Missing PostgreSQL integration test report: {report}")
 
