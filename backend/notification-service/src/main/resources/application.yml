@@ -10,6 +10,13 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/notification_db
     username: ${NOTIFICATION_DB_USER}
     password: ${NOTIFICATION_DB_PASSWORD}
+  task:
+    scheduling:
+      pool:
+        size: 3
+  flyway:
+    default-schema: notification
+    clean-disabled: true
   jpa:
     open-in-view: false
     hibernate:
@@ -28,3 +35,9 @@ management:
     web:
       exposure:
         include: health,info
+
+civicsignal:
+  messaging:
+    enabled: ${RABBITMQ_ENABLED:false}
+  email:
+    enabled: ${NOTIFICATION_EMAIL_ENABLED:false}

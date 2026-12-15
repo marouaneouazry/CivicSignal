@@ -49,7 +49,7 @@ jobs:
       - name: Compile, test and package
         run: ./mvnw --batch-mode --no-transfer-progress verify
       - name: Require mandatory integration tests
-        if: matrix.service == 'auth-service' || matrix.service == 'report-service' || matrix.service == 'api-gateway'
+        if: matrix.service == 'auth-service' || matrix.service == 'report-service' || matrix.service == 'api-gateway' || matrix.service == 'notification-service'
         env:
           SERVICE: ${{ matrix.service }}
         run: |
@@ -63,6 +63,7 @@ jobs:
               "auth-service": ("AuthSchemaTest", "AuthLoginTest", "AuthSessionTest"),
               "report-service": ("ReportSchemaTest", "storage.ReportPhotoStorageTest", "ReportApiTest"),
               "api-gateway": ("GatewayAuthorizationTest",),
+              "notification-service": ("NotificationIntegrationTest",),
           }
           package = service.replace("-", "")
           for test_class in suites[service]:
