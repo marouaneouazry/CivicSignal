@@ -30,10 +30,35 @@ mc admin policy attach local report-photos --user "$REPORT_PHOTO_ACCESS_KEY"
 | `REPORT_PHOTO_ACCESS_KEY`, `REPORT_PHOTO_SECRET_KEY` | The dedicated Report principal. Keep credentials outside Git and avoid the MinIO root principal. |
 | `REPORT_PHOTO_REGION` | Defaults to `us-east-1`. Match the bucket's region. |
 
-`ReportPhotoStorage` accepts one to five JPEG, PNG or WebP images, each at most 5 MiB. It checks the declared type against decoded image data and limits each photo to one frame and 25 million pixels. Object names use the report UUID and a random UUID. Issue #9 will connect the storage component to submission limits and the database transaction. If the transaction fails, the caller must discard the staged batch after rollback. Batch upload failures attempt to remove every attempted key, including the last key if MinIO accepted the write before the response failed. If MinIO is unavailable during cleanup, reconcile that report prefix against persisted attachment metadata before deleting staged objects.
+`ReportPhotoStorage` accepts one to five JPEG, PNG or WebP images, each at most 5 MiB. It checks the declared type against decoded image data and limits each photo to one frame and 25 million pixels. Object names use the report UUID and a random UUID. Batch upload failures attempt to remove every attempted key, including the last key if MinIO accepted the write before the response failed.
 
 The citizen retrieval method issues a five-minute GET link after checking the authenticated subject against both the attachment and its owning report. Treat signed links as bearer credentials until expiry and omit them from logs. Staff access requires the approved resource checks in a future endpoint.
 
+## Citizen report API
+
+Send a citizen access token in the `Authorization: Bearer <token>` header. The Gateway publishes the following routes. Direct calls to the local Report service use the same paths without `/api`.
+
+| Method and path | Request and response |
+| --- | --- |
+| `POST /api/reports` | One `report` part with `Content-Type: application/json`, fields `description`, `latitude`, `longitude`, and optional `categoryCode`. Repeat the `photos` part once per image. Returns `201`, the report detail, and its `Location`. |
+| `GET /api/reports/my` | Optional `status`, zero-based `page`, `size` from 1 to 100, and `sort` of `createdAt,asc`, `createdAt,desc`, `updatedAt,asc` or `updatedAt,desc`. Defaults to page 0, size 20 and newest creation first. Returns only the citizen's reports. |
+| `GET /api/reports/{id}` | Returns the owner’s persisted report, current status, and fresh photo links. Unowned and missing reports return the same `404` response. |
+
+```sh
+curl -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -F 'report={"description":"Nid de poule","latitude":33.59,"longitude":-7.62};type=application/json' \
+  -F 'photos=@road.jpg;type=image/jpeg' \
+  http://localhost:8080/api/reports
+```
+
+The Gateway enforces the 26 MiB request limit, including chunked uploads. Report enforces the same limit and the 5 MiB file limit. The metadata may omit the category. A supplied category must be active, and the catalog is initially empty. New reports start at `SUBMITTED`. Reads reflect the stored status, and `statusHistory` remains empty until Workflow supplies its citizen-visible projection. Staff detail requires future assignment and department checks. Event publication belongs to Issue #11.
+
+### Reconciling staged objects
+
+Report and attachment rows commit in one database transaction. A confirmed rollback attempts to discard every staged photo. If cleanup fails, or the database commit outcome is unknown, logs identify the affected report UUID without exposing URLs or credentials.
+
+For reconciliation, first allow active requests and recovery to finish. List the affected `reports/<report-id>/` prefix with an authorized operator account and compare the keys against committed rows in `report.attachments` for that report. Retain every referenced key. Recheck uncertain or unreferenced keys after a grace period and remove only confirmed orphans. This procedure is manual until a later issue adds durable cleanup.
+
 ## Verification
 
-Run `docker compose build minio` once from the repository root to prepare the pinned MinIO test image. Run `./mvnw -B -ntp verify` on Linux or macOS, or `.\mvnw.cmd -B -ntp verify` on Windows, from `backend/report-service`. The suites use disposable PostgreSQL/PostGIS and MinIO containers. They check Flyway, spatial queries, private uploads, scoped credentials, signed-link expiry and rollback cleanup. CI builds the same MinIO image and requires both Surefire reports without skips.
+Run `docker compose build minio` once from the repository root to prepare the pinned MinIO test image. Run `./mvnw -B -ntp verify` on Linux or macOS, or `.\mvnw.cmd -B -ntp verify` on Windows, from `backend/report-service`. The suites use disposable PostgreSQL/PostGIS and MinIO containers. They check Flyway, spatial queries, private uploads, scoped credentials, signed-link expiry, and the citizen APIs over HTTP. CI builds the same MinIO image and requires all three Report integration reports without skips.

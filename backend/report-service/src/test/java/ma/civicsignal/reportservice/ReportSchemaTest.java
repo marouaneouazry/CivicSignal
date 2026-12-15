@@ -8,7 +8,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -32,34 +31,19 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 
 @Testcontainers
 class ReportSchemaTest {
-    private static final String REPORT_PASSWORD = UUID.randomUUID().toString();
+    private static final UUID REPORT_PASSWORD = UUID.randomUUID();
     private static final double LATITUDE = 33.59;
     private static final double LONGITUDE = -7.62;
 
     @Container
-    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse(
-            "postgis/postgis:17-3.7@sha256:0ea2759d63dae90e778f689bb65b5bc698929697ee188a1ca0aba104b3772264")
-            .asCompatibleSubstituteFor("postgres"))
-            .withDatabaseName("postgres")
-            .withUsername("bootstrap_admin")
-            .withPassword(UUID.randomUUID().toString());
+    private static final PostgreSQLContainer POSTGRES = ReportTestFixtures.postgres();
 
     @BeforeAll
     static void provisionDatabaseAsInfrastructureDoes() throws SQLException {
-        try (var admin = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
-             var ddl = admin.createStatement()) {
-            ddl.execute("CREATE ROLE report_test LOGIN NOSUPERUSER PASSWORD '" + REPORT_PASSWORD + "'");
-            ddl.execute("CREATE DATABASE report_db OWNER report_test TEMPLATE template0");
-            ddl.execute("REVOKE CONNECT, TEMPORARY ON DATABASE report_db FROM PUBLIC");
-        }
-        try (var database = DriverManager.getConnection(reportJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
-             var ddl = database.createStatement()) {
-            ddl.execute("CREATE EXTENSION postgis WITH SCHEMA public");
-        }
+        ReportTestFixtures.provisionReportDatabase(POSTGRES, REPORT_PASSWORD);
     }
 
     @Test
@@ -114,7 +98,7 @@ class ReportSchemaTest {
     }
 
     private static String reportJdbcUrl() {
-        return "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/report_db";
+        return ReportTestFixtures.reportJdbcUrl(POSTGRES);
     }
 
     private ConfigurableApplicationContext startReportService() {

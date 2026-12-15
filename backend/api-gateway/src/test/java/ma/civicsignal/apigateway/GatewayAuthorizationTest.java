@@ -11,6 +11,7 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayInputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -38,6 +39,7 @@ class GatewayAuthorizationTest {
         RSAKey attacker = new RSAKeyGenerator(2048).generate();
         HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var forwarded = new AtomicInteger();
+        var uploadBytes = new AtomicInteger();
         upstream.createContext("/jwks", exchange -> {
             byte[] keys = new JWKSet(trusted.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -48,6 +50,11 @@ class GatewayAuthorizationTest {
         });
         upstream.createContext("/", exchange -> {
             forwarded.incrementAndGet();
+            if (exchange.getRequestMethod().equals("POST") && exchange.getRequestURI().getPath().equals("/api/reports")) {
+                try (var body = exchange.getRequestBody()) {
+                    uploadBytes.set(body.readAllBytes().length);
+                }
+            }
             boolean identityStripped = exchange.getRequestHeaders().getFirst("X-User-Id") == null
                     && exchange.getRequestHeaders().getFirst("X-User-Roles") == null;
             exchange.sendResponseHeaders(identityStripped ? 204 : 500, -1);
@@ -106,9 +113,28 @@ class GatewayAuthorizationTest {
             assertThat(send(http, request(gateway, "/api/auth/refresh", expired)
                     .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
             assertThat(forwarded).hasValue(5);
+            assertReportUploadLimit(http, gateway, citizen);
+            assertThat(forwarded).hasValue(6);
+            assertThat(uploadBytes).hasValue(3);
         } finally {
             upstream.stop(0);
         }
+    }
+
+    private void assertReportUploadLimit(HttpClient http, String gateway, String citizen) throws Exception {
+        byte[] oversized = new byte[26 * 1024 * 1024 + 1];
+        for (var publisher : List.of(HttpRequest.BodyPublishers.ofByteArray(oversized),
+                HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(oversized)))) {
+            var result = send(http, request(gateway, "/api/reports", citizen)
+                    .header("Content-Type", "multipart/form-data; boundary=test").POST(publisher));
+            assertThat(result.statusCode()).isEqualTo(413);
+            assertThat(result.headers().firstValue("Content-Type")).contains("application/problem+json");
+            assertThat(result.body()).contains("PAYLOAD_TOO_LARGE");
+        }
+        var streamed = send(http, request(gateway, "/api/reports", citizen)
+                .header("Content-Type", "multipart/form-data; boundary=test")
+                .POST(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(new byte[]{1, 2, 3}))));
+        assertThat(streamed.statusCode()).isEqualTo(204);
     }
 
     private void assertCors(HttpClient http, String gateway) throws Exception {

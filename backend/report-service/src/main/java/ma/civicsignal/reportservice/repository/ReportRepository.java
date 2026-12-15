@@ -5,11 +5,20 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import ma.civicsignal.reportservice.entity.Report;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
 public interface ReportRepository extends JpaRepository<Report, UUID> {
     Optional<Report> findByIdAndOwnerId(UUID id, UUID ownerId);
+
+    @EntityGraph(attributePaths = "category")
+    Page<Report> findByOwnerId(UUID ownerId, Pageable page);
+
+    @EntityGraph(attributePaths = "category")
+    Page<Report> findByOwnerIdAndStatus(UUID ownerId, Report.Status status, Pageable page);
 
     // Internal candidate lookup. Callers must validate inputs and authorize access before use.
     @Query(value = """
