@@ -1,10 +1,10 @@
 # Issue 006 — Gateway and service authorization
 
 - Issue [#6](https://github.com/marouaneouazry/CivicSignal/issues/6).
-- PR [compare feature/authorization](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/authorization).
+- PR [#33](https://github.com/marouaneouazry/CivicSignal/pull/33).
 - Responsible developer Marouane (@marouaneouazry). Reviewer Yazid (@yazidixon).
 - Branch `feature/authorization` from develop `fdb45aa7c5bc8eb87ce3133ec0be7810897e411d`.
-- December 15, 2026. Issue #5 is integrated through merged PR #32. Hosted verification follows PR creation.
+- December 15, 2026. Issue #5 is integrated through merged PR #32. PR #33 is open with Yazid's review requested.
 
 ## Implementation and decisions
 
@@ -19,9 +19,10 @@ The Gateway and four Java business services independently verify RS256 access to
 
 ## Tests and CI
 
-- Run `mvnw.cmd -B -ntp verify` in each Maven project. Gateway HTTP integration ran one test without skips. It exercises trusted tokens, forged signatures, invalid claims or algorithm, expiry, 401/403, identity header stripping, refresh forwarding and CORS through a running Gateway with local JWKS and upstream fixtures.
+- Local `mvnw.cmd -B -ntp verify` passed in all six Java projects. Gateway HTTP integration ran one test without skips. It exercises trusted tokens, forged signatures, invalid claims or algorithm, expiry, 401/403, identity header stripping, refresh forwarding and CORS through a running Gateway with local JWKS and upstream fixtures.
 - Auth `verify` ran four tests with disposable PostgreSQL 17.12 and zero skips. The suite covers JWKS public key verification, caller-scoped profile resolution, direct service role enforcement, schema, login and refresh/logout behavior.
-- The Java workflow requires non-skipped PostgreSQL test reports. Hosted run links will be added when available.
+- Local runtime smoke checks used the Compose PostgreSQL instance and disposable signing keys. Auth and Eureka reported UP and Auth registered with Eureka. A separate smoke check verified four service health endpoints and nine direct HTTP responses across Report, Workflow and Notification using Auth's JWKS.
+- All nine hosted checks passed on implementation commit `b04d483`. The [Java run](https://github.com/marouaneouazry/CivicSignal/actions/runs/49591519742) includes the [Gateway HTTP test](https://github.com/marouaneouazry/CivicSignal/actions/runs/49591519742/job/152709929670) and the [Auth PostgreSQL job](https://github.com/marouaneouazry/CivicSignal/actions/runs/49591519742/job/152709926799). The Auth job verified all four tests across three required reports with zero skips. [Angular](https://github.com/marouaneouazry/CivicSignal/actions/runs/49591519703), [FastAPI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49591519955), and GitGuardian also passed. See the [PR checks](https://github.com/marouaneouazry/CivicSignal/pull/33/checks) for the current head.
 
 ## Security and privacy
 
