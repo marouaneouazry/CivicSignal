@@ -55,6 +55,18 @@ public class Attachment {
         return id;
     }
 
+    public String getFileName() {
+        return fileName;
+    }
+
+    public String getContentType() {
+        return contentType;
+    }
+
+    public long getSizeBytes() {
+        return sizeBytes;
+    }
+
     public String getObjectKey() {
         return objectKey;
     }

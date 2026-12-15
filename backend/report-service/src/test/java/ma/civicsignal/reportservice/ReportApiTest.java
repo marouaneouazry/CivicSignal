@@ -1,0 +1,332 @@
+package ma.civicsignal.reportservice;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
+import io.minio.ListObjectsArgs;
+import io.minio.MinioClient;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublisher;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.UUID;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@Testcontainers
+class ReportApiTest {
+    private static final String ISSUER = "https://auth.example.test";
+    private static final String AUDIENCE = "report-api-test";
+    private static final String BOUNDARY = "report-api-synthetic-multipart";
+    private static final String REPORT = """
+            {"description":"  Nid de poule à Casablanca  ","latitude":33.59,"longitude":-7.62,"categoryCode":"POTHOLE"}
+            """;
+    private static final UUID POSTGRES_PASSWORD = UUID.randomUUID();
+    private static final UUID PHOTO_PASSWORD = UUID.randomUUID();
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    @Container
+    private static final PostgreSQLContainer POSTGRES = ReportTestFixtures.postgres();
+
+    @Container
+    private static final GenericContainer<?> MINIO = ReportTestFixtures.minio();
+
+    private static ConfigurableApplicationContext app;
+    private static HttpServer jwks;
+    private static HttpClient http;
+    private static MinioClient minioRoot;
+    private static RSAKey key;
+    private static byte[] png;
+
+    @BeforeAll
+    static void start() throws Exception {
+        ReportTestFixtures.provisionReportDatabase(POSTGRES, POSTGRES_PASSWORD);
+        ReportTestFixtures.provisionPhotoBucket(MINIO, PHOTO_PASSWORD);
+        minioRoot = ReportTestFixtures.minioRoot(MINIO);
+        http = HttpClient.newHttpClient();
+        key = new RSAKeyGenerator(2048).keyIDFromThumbprint(true).generate();
+        byte[] keys = new JWKSet(key.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
+        jwks = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        jwks.createContext("/jwks", exchange -> {
+            try (exchange) {
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, keys.length);
+                exchange.getResponseBody().write(keys);
+            }
+        });
+        jwks.start();
+        try (var bytes = new ByteArrayOutputStream()) {
+            assertThat(ImageIO.write(new BufferedImage(3, 3, BufferedImage.TYPE_INT_RGB), "png", bytes)).isTrue();
+            png = bytes.toByteArray();
+        }
+        app = startApplication();
+        db().update("INSERT INTO report.categories (code, label, active) VALUES ('POTHOLE', 'Nid de poule', true), "
+                + "('INACTIVE', 'Inactive test category', false)");
+    }
+
+    @AfterAll
+    static void close() throws Exception {
+        if (app != null) {
+            app.close();
+        }
+        if (jwks != null) {
+            jwks.stop(0);
+        }
+        if (http != null) {
+            http.close();
+        }
+        if (minioRoot != null) {
+            minioRoot.close();
+        }
+    }
+
+    @Test
+    void submitsAndReloadsWithScopedPhotosAndTracking() throws Exception {
+        UUID owner = UUID.randomUUID();
+        String ownerToken = token(owner, "CITIZEN");
+        String other = token(UUID.randomUUID(), "CITIZEN");
+        var submission = send(request("/reports", ownerToken).header("X-User-Id", UUID.randomUUID().toString())
+                .header("Content-Type", "multipart/form-data; boundary=" + BOUNDARY)
+                .POST(multipart(REPORT, "application/json", List.of(photo("road.png"), photo("side.png")))));
+        assertThat(submission.statusCode()).isEqualTo(201);
+        var detail = JSON.readTree(submission.body());
+        String id = detail.get("id").asText();
+        assertThat(submission.headers().firstValue("Location")).contains("/api/reports/" + id);
+        assertThat(submission.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(detail.get("userId").asText()).isEqualTo(owner.toString());
+        assertThat(detail.get("description").asText()).isEqualTo("Nid de poule à Casablanca");
+        assertThat(detail.get("latitude").asDouble()).isEqualTo(33.59);
+        assertThat(detail.get("longitude").asDouble()).isEqualTo(-7.62);
+        assertThat(detail.get("categoryCode").asText()).isEqualTo("POTHOLE");
+        assertThat(detail.get("status").asText()).isEqualTo("SUBMITTED");
+        assertThat(detail.get("statusHistory").size()).isZero();
+        assertThat(detail.get("attachments").size()).isEqualTo(2);
+        assertThat(submission.body()).doesNotContain("objectKey", "embeddingRef");
+        assertThat(objects().stream().filter(object -> object.startsWith("reports/" + id + "/"))).hasSize(2);
+
+        app.close();
+        app = startApplication();
+        var reloaded = send(request("/reports/" + id, ownerToken).GET());
+        assertThat(reloaded.statusCode()).isEqualTo(200);
+        var fresh = JSON.readTree(reloaded.body());
+        assertThat(fresh.get("attachments").size()).isEqualTo(2);
+        var attachment = fresh.get("attachments").get(0);
+        assertThat(attachment.get("id").asText()).isNotBlank();
+        assertThat(attachment.get("contentType").asText()).isEqualTo("image/png");
+        assertThat(attachment.get("sizeBytes").asLong()).isEqualTo(png.length);
+        assertThat(Instant.parse(attachment.get("expiresAt").asText())).isAfter(Instant.now());
+        var download = http.send(HttpRequest.newBuilder(URI.create(attachment.get("downloadUrl").asText()))
+                .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(download.statusCode()).isEqualTo(200);
+        assertThat(download.body()).isEqualTo(png);
+
+        var denied = problem(send(request("/reports/" + id, other).GET()), 404, "REPORT_NOT_FOUND");
+        var missing = problem(send(request("/reports/" + UUID.randomUUID(), other).GET()), 404, "REPORT_NOT_FOUND");
+        assertThat(denied.get("detail")).isEqualTo(missing.get("detail"));
+        problem(send(request("/reports/" + id, null).GET()), 401, "UNAUTHENTICATED");
+        problem(send(request("/reports/" + id, token(owner, "MANAGER")).GET()), 403, "FORBIDDEN");
+        assertThat(page("/reports/my", other).get("totalItems").asInt()).isZero();
+
+        var page = page("/reports/my?status=SUBMITTED&sort=updatedAt,asc&page=0&size=1", ownerToken);
+        assertThat(page.get("items").get(0).get("id").asText()).isEqualTo(id);
+        assertThat(page.get("items").get(0).has("attachments")).isFalse();
+        assertThat(page.get("page").asInt()).isZero();
+        assertThat(page.get("size").asInt()).isEqualTo(1);
+        assertThat(page.get("totalItems").asInt()).isEqualTo(1);
+        assertThat(page.get("totalPages").asInt()).isEqualTo(1);
+        db().update("UPDATE report.reports SET status = 'IN_PROGRESS' WHERE id = ?", UUID.fromString(id));
+        assertThat(page("/reports/my?status=SUBMITTED", ownerToken).get("items").size()).isZero();
+        assertThat(page("/reports/my?status=IN_PROGRESS", ownerToken).get("items").get(0).get("status").asText())
+                .isEqualTo("IN_PROGRESS");
+    }
+
+    @Test
+    void rejectsInvalidMultipartMetadataFilesAndQueries() throws Exception {
+        String citizen = token(UUID.randomUUID(), "CITIZEN");
+        long baseline = countReports();
+        var before = objects();
+        var photos = List.of(photo("valid.png"));
+        problem(post(citizen, REPORT.replace("33.59", "90.001"), "application/json", photos), 400, "VALIDATION_ERROR");
+        problem(post(citizen, REPORT.replace("-7.62", "null"), "application/json", photos), 400, "VALIDATION_ERROR");
+        problem(post(citizen, REPORT.replace("33.59", "\"33.59\""), "application/json", photos), 400, "INVALID_BODY");
+        problem(post(citizen, REPORT.replace("  Nid de poule à Casablanca  ", " "), "application/json", photos),
+                400, "VALIDATION_ERROR");
+        problem(post(citizen, REPORT.replace("POTHOLE", "INACTIVE"), "application/json", photos), 400, "INVALID_CATEGORY");
+        problem(post(citizen, REPORT.replace("POTHOLE", "UNKNOWN"), "application/json", photos), 400, "INVALID_CATEGORY");
+        String spoofed = REPORT.strip().substring(1);
+        problem(post(citizen, "{\"userId\":\"" + UUID.randomUUID() + "\"," + spoofed, "application/json", photos),
+                400, "INVALID_BODY");
+        problem(post(citizen, REPORT, "text/plain", photos), 415, "UNSUPPORTED_MEDIA_TYPE");
+        problem(post(citizen, REPORT, "application/json", List.of()), 400, "INVALID_MULTIPART");
+        problem(post(citizen, REPORT, "application/json", java.util.Collections.nCopies(6, photo("valid.png"))),
+                400, "INVALID_PHOTO_COUNT");
+        problem(post(citizen, REPORT, "application/json", List.of(new Upload("wrong.jpg", "image/jpeg", png))),
+                415, "UNSUPPORTED_IMAGE");
+        problem(post(citizen, REPORT, "application/json", List.of(new Upload("huge.png", "image/png", new byte[5 * 1024 * 1024 + 1]))),
+                413, "PAYLOAD_TOO_LARGE");
+        var largePart = new Upload("large.png", "image/png", new byte[4_600_000]);
+        problem(post(citizen, REPORT, "application/json", java.util.Collections.nCopies(6, largePart)), 413, "PAYLOAD_TOO_LARGE");
+        problem(send(request("/reports/my?size=101", citizen).GET()), 400, "INVALID_QUERY");
+        problem(send(request("/reports/my?sort=description,asc", citizen).GET()), 400, "INVALID_QUERY");
+        problem(send(request("/reports/my?status=INVALID", citizen).GET()), 400, "INVALID_QUERY");
+        assertThat(countReports()).isEqualTo(baseline);
+        assertThat(objects()).containsExactlyElementsOf(before);
+    }
+
+    @Test
+    void rollsBackRowsAndRemovesTheUploadedBatchOnAnAttachmentWriteFailure() throws Exception {
+        var before = objects();
+        long baseline = countReports();
+        long attachmentCount = db().queryForObject("SELECT count(*) FROM report.attachments", Long.class);
+        db().execute("""
+                CREATE FUNCTION report.reject_fixture_attachment() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.file_name = 'reject-db.png' THEN
+                        RAISE EXCEPTION 'synthetic attachment failure' USING ERRCODE = '23514';
+                    END IF;
+                    RETURN NEW;
+                END $$;
+                """);
+        db().execute("""
+                CREATE TRIGGER reject_fixture_attachment BEFORE INSERT ON report.attachments
+                FOR EACH ROW EXECUTE FUNCTION report.reject_fixture_attachment()
+                """);
+        try {
+            var citizen = token(UUID.randomUUID(), "CITIZEN");
+            problem(post(citizen, REPORT, "application/json", List.of(photo("valid.png"), photo("reject-db.png"))),
+                    500, "PERSISTENCE_ERROR");
+            assertThat(countReports()).isEqualTo(baseline);
+            assertThat(db().queryForObject("SELECT count(*) FROM report.attachments", Long.class)).isEqualTo(attachmentCount);
+            assertThat(objects()).containsExactlyElementsOf(before);
+            assertThat(page("/reports/my", citizen).get("totalItems").asInt()).isZero();
+        } finally {
+            db().execute("DROP TRIGGER reject_fixture_attachment ON report.attachments");
+            db().execute("DROP FUNCTION report.reject_fixture_attachment()");
+        }
+    }
+
+    private static ConfigurableApplicationContext startApplication() {
+        return new SpringApplicationBuilder(ReportServiceApplication.class).run(
+                "--spring.config.location=classpath:/application.yml", "--spring.config.import=",
+                "--spring.datasource.url=" + ReportTestFixtures.reportJdbcUrl(POSTGRES),
+                "--spring.datasource.username=" + ReportTestFixtures.REPORT_USER,
+                "--spring.datasource.password=" + POSTGRES_PASSWORD,
+                "--REPORT_PHOTO_ENABLED=true", "--REPORT_PHOTO_ENDPOINT=" + ReportTestFixtures.photoEndpoint(MINIO),
+                "--REPORT_PHOTO_ACCESS_KEY=" + ReportTestFixtures.PHOTO_USER,
+                "--REPORT_PHOTO_SECRET_KEY=" + PHOTO_PASSWORD,
+                "--AUTH_JWT_ISSUER=" + ISSUER, "--AUTH_JWT_AUDIENCE=" + AUDIENCE,
+                "--AUTH_JWKS_URI=http://127.0.0.1:" + jwks.getAddress().getPort() + "/jwks",
+                "--server.port=0", "--eureka.client.enabled=false", "--spring.cloud.discovery.enabled=false");
+    }
+
+    private static JdbcTemplate db() {
+        return app.getBean(JdbcTemplate.class);
+    }
+
+    private static long countReports() {
+        return db().queryForObject("SELECT count(*) FROM report.reports", Long.class);
+    }
+
+    private List<String> objects() throws Exception {
+        var names = new ArrayList<String>();
+        for (var entry : minioRoot.listObjects(ListObjectsArgs.builder()
+                .bucket(ReportTestFixtures.PHOTO_BUCKET).recursive(true).build())) {
+            names.add(entry.get().objectName());
+        }
+        return names.stream().sorted().toList();
+    }
+
+    private static String token(UUID subject, String role) throws Exception {
+        Instant now = Instant.now();
+        var claims = new JWTClaimsSet.Builder().issuer(ISSUER).audience(AUDIENCE).subject(subject.toString())
+                .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(900)))
+                .jwtID(UUID.randomUUID().toString()).claim("roles", List.of(role)).build();
+        var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims);
+        jwt.sign(new RSASSASigner(key));
+        return jwt.serialize();
+    }
+
+    private static HttpRequest.Builder request(String path, String token) {
+        int port = ((WebServerApplicationContext) app).getWebServer().getPort();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(20));
+        return token == null ? request : request.header("Authorization", "Bearer " + token);
+    }
+
+    private HttpResponse<String> post(String token, String metadata, String type, List<Upload> uploads) throws Exception {
+        return send(request("/reports", token).header("Content-Type", "multipart/form-data; boundary=" + BOUNDARY)
+                .POST(multipart(metadata, type, uploads)));
+    }
+
+    private static BodyPublisher multipart(String metadata, String type, List<Upload> uploads) {
+        var body = new ArrayList<BodyPublisher>();
+        body.add(BodyPublishers.ofString("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"report\"\r\n"
+                + "Content-Type: " + type + "\r\n\r\n" + metadata + "\r\n"));
+        for (var photo : uploads) {
+            body.add(BodyPublishers.ofString("--" + BOUNDARY
+                    + "\r\nContent-Disposition: form-data; name=\"photos\"; filename=\"" + photo.name() + "\"\r\n"
+                    + "Content-Type: " + photo.type() + "\r\n\r\n"));
+            body.add(BodyPublishers.ofByteArray(photo.bytes()));
+            body.add(BodyPublishers.ofString("\r\n"));
+        }
+        body.add(BodyPublishers.ofString("--" + BOUNDARY + "--\r\n"));
+        return BodyPublishers.concat(body.toArray(BodyPublisher[]::new));
+    }
+
+    private HttpResponse<String> send(HttpRequest.Builder request) throws IOException, InterruptedException {
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode page(String path, String token) throws Exception {
+        var result = send(request(path, token).GET());
+        assertThat(result.statusCode()).isEqualTo(200);
+        return JSON.readTree(result.body());
+    }
+
+    private JsonNode problem(HttpResponse<String> response, int status, String code) {
+        assertThat(response.statusCode()).as("problem code %s", code).isEqualTo(status);
+        assertThat(response.headers().firstValue("Content-Type")).contains("application/problem+json");
+        var problem = JSON.readTree(response.body());
+        assertThat(problem.get("code").asText()).isEqualTo(code);
+        assertThat(problem.get("traceId").asText()).isNotBlank();
+        return problem;
+    }
+
+    private static Upload photo(String name) {
+        return new Upload(name, "image/png", png);
+    }
+
+    private record Upload(String name, String type, byte[] bytes) {
+    }
+}

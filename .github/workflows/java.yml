@@ -48,8 +48,8 @@ jobs:
           cache-to: type=gha,scope=report-minio,mode=min,ignore-error=true
       - name: Compile, test and package
         run: ./mvnw --batch-mode --no-transfer-progress verify
-      - name: Require database and storage integration tests
-        if: matrix.service == 'auth-service' || matrix.service == 'report-service'
+      - name: Require mandatory integration tests
+        if: matrix.service == 'auth-service' || matrix.service == 'report-service' || matrix.service == 'api-gateway'
         env:
           SERVICE: ${{ matrix.service }}
         run: |
@@ -61,13 +61,14 @@ jobs:
           service = os.environ["SERVICE"]
           suites = {
               "auth-service": ("AuthSchemaTest", "AuthLoginTest", "AuthSessionTest"),
-              "report-service": ("ReportSchemaTest", "storage.ReportPhotoStorageTest"),
+              "report-service": ("ReportSchemaTest", "storage.ReportPhotoStorageTest", "ReportApiTest"),
+              "api-gateway": ("GatewayAuthorizationTest",),
           }
           package = service.replace("-", "")
           for test_class in suites[service]:
               report = Path(f"target/surefire-reports/TEST-ma.civicsignal.{package}.{test_class}.xml")
               if not report.is_file():
-                  raise SystemExit(f"Missing PostgreSQL integration test report: {report}")
+                  raise SystemExit(f"Missing integration test report: {report}")
 
               suite = ElementTree.parse(report).getroot()
               tests = int(suite.attrib["tests"])

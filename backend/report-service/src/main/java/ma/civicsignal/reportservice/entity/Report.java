@@ -105,11 +105,27 @@ public class Report {
         return longitude;
     }
 
+    public Category getCategory() {
+        return category;
+    }
+
+    public Severity getSeverity() {
+        return severity;
+    }
+
+    public Priority getPriority() {
+        return priority;
+    }
+
     public Status getStatus() {
         return status;
     }
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
     }
 }

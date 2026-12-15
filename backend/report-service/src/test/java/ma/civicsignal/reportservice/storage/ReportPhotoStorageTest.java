@@ -7,12 +7,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import io.minio.ListObjectsArgs;
-import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.StatObjectArgs;
-import io.minio.admin.MinioAdminClient;
-import io.minio.admin.UserInfo;
 import io.minio.errors.ErrorResponseException;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
@@ -23,8 +20,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -36,6 +31,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
+import ma.civicsignal.reportservice.ReportTestFixtures;
 import ma.civicsignal.reportservice.repository.AttachmentRepository;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -45,42 +41,26 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.DockerImageName;
 
 @Testcontainers
 class ReportPhotoStorageTest {
-    private static final int PORT = 9000;
-    private static final String BUCKET = "civicsignal-report-photos";
-    private static final String ROOT_USER = "test-bootstrap";
-    private static final String ROOT_SECRET = UUID.randomUUID().toString();
-    private static final String SERVICE_USER = "test-report-storage";
-    private static final String SERVICE_SECRET = UUID.randomUUID().toString();
+    private static final String BUCKET = ReportTestFixtures.PHOTO_BUCKET;
+    private static final String SERVICE_USER = ReportTestFixtures.PHOTO_USER;
+    private static final UUID SERVICE_SECRET = UUID.randomUUID();
     private static final byte[] WEBP = Base64.getDecoder().decode(
             "UklGRjwAAABXRUJQVlA4IDAAAAAQAgCdASoCAAIAAUAmJaACdLoB+AH4AAPIAP7u09/+0shCuv+g1/9rP85R/8kgAAA=");
 
     @Container
-    private static final GenericContainer<?> MINIO = new GenericContainer<>(
-            DockerImageName.parse("civicsignal/minio:RELEASE.2025-10-15T17-29-55Z"))
-            .withEnv("MINIO_ROOT_USER", ROOT_USER)
-            .withEnv("MINIO_ROOT_PASSWORD", ROOT_SECRET)
-            .withCommand("server", "/data")
-            .withExposedPorts(PORT)
-            .waitingFor(Wait.forHttp("/minio/health/ready").forPort(PORT).withStartupTimeout(Duration.ofSeconds(60)));
+    private static final GenericContainer<?> MINIO = ReportTestFixtures.minio();
 
     private static MinioClient bootstrap;
 
     @BeforeAll
     static void setupPrivateBucketAndRestrictedUser() throws Exception {
-        bootstrap = client(ROOT_USER, ROOT_SECRET);
-        bootstrap.makeBucket(MakeBucketArgs.builder().bucket(BUCKET).build());
-        var admin = MinioAdminClient.builder().endpoint(endpoint()).credentials(ROOT_USER, ROOT_SECRET).build();
-        String policy = Files.readString(Path.of("../../infrastructure/minio/report-photos-policy.json"));
-        admin.addCannedPolicy("report-photos-test", policy);
-        admin.addUser(SERVICE_USER, UserInfo.Status.ENABLED, SERVICE_SECRET, null, null);
-        admin.setPolicy(SERVICE_USER, false, "report-photos-test");
+        ReportTestFixtures.provisionPhotoBucket(MINIO, SERVICE_SECRET);
+        bootstrap = ReportTestFixtures.minioRoot(MINIO);
     }
 
     @AfterAll
@@ -233,12 +213,12 @@ class ReportPhotoStorageTest {
         return new ReportPhotoStorage(client, attachments, BUCKET, Duration.ofSeconds(5), Clock.systemUTC());
     }
 
-    private static MinioClient client(String user, String secret) {
-        return MinioClient.builder().endpoint(endpoint()).credentials(user, secret).region("us-east-1").build();
+    private static MinioClient client(String user, UUID secret) {
+        return MinioClient.builder().endpoint(endpoint()).credentials(user, secret.toString()).region("us-east-1").build();
     }
 
     private static String endpoint() {
-        return "http://" + MINIO.getHost() + ":" + MINIO.getMappedPort(PORT);
+        return ReportTestFixtures.photoEndpoint(MINIO);
     }
 
     private static MockMultipartFile upload(String name, String type, byte[] bytes) {
