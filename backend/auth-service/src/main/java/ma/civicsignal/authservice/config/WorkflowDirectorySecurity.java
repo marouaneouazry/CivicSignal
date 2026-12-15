@@ -29,7 +29,7 @@ import org.springframework.security.web.SecurityFilterChain;
 public class WorkflowDirectorySecurity {
     @Bean
     @Order(1)
-    SecurityFilterChain workflowDirectorySecurity(HttpSecurity http,
+    SecurityFilterChain workflowDirectoryFilterChain(HttpSecurity http,
             @Value("${WORKFLOW_DIRECTORY_PUBLIC_JWK_FILE:}") String keyFile) throws Exception {
         var key = RSAKey.parse(Files.readString(Path.of(keyFile)));
         if (key.isPrivate() || key.getKeyID() == null || key.getKeyID().isBlank() || key.size() < 2048)
