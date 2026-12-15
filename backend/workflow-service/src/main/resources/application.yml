@@ -10,6 +10,9 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/workflow_db
     username: ${WORKFLOW_DB_USER}
     password: ${WORKFLOW_DB_PASSWORD}
+  flyway:
+    default-schema: workflow
+    clean-disabled: true
   jpa:
     open-in-view: false
     hibernate:
