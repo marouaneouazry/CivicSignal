@@ -1,7 +1,7 @@
 # Issue 009 — Persistent citizen report API
 
 - Issue [#9](https://github.com/marouaneouazry/CivicSignal/issues/9).
-- PR [compare feature/report-api](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/report-api).
+- PR [#37](https://github.com/marouaneouazry/CivicSignal/pull/37) is open against `develop` with Yazid's review requested.
 - Responsible developer Marouane (@marouaneouazry). Reviewer Yazid (@yazidixon).
 - Branch `feature/report-api` from develop `d8d6b7f9d57dafa15ea8def46b7b5297edf04db6`.
 - December 15, 2026. Authorization, Report schema, private photo storage and event contracts are integrated through PRs #33–#36.
@@ -24,7 +24,7 @@ Report and attachment rows share a transaction. When MinIO staging succeeds, con
 - Local Windows `mvnw.cmd -B -ntp -o clean verify` with the workspace Maven cache passed in Report and Gateway. Report ran eight tests with no skips, including three HTTP cases with signed JWTs, disposable PostGIS and MinIO, and dedicated service credentials. The API suite exercises photo retrieval, application restart, persisted status filtering, scope denial, invalid input and a forced database rollback after upload with MinIO cleanup.
 - The Gateway HTTP test passed with zero skips. It covers 413 Problem Details for declared and chunked oversized bodies, forwarding under the limit, and existing JWT and CORS behavior.
 - Actionlint passed. The CI guard accepted the local Gateway, Auth and Report reports and rejected missing and skipped Report API reports.
-- Hosted results and the PR link will be recorded after the run.
+- All ten hosted checks passed on implementation commit `a4ada27`. The [Report job](https://github.com/marouaneouazry/CivicSignal/actions/runs/49603703867/job/152753684418) verified eight tests across three suites with zero skips. The [Gateway job](https://github.com/marouaneouazry/CivicSignal/actions/runs/49603703867/job/152753684903) verified its single mandatory HTTP test. [Java](https://github.com/marouaneouazry/CivicSignal/actions/runs/49603703867), [Angular](https://github.com/marouaneouazry/CivicSignal/actions/runs/49603703997), [FastAPI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49603703800), [RabbitMQ](https://github.com/marouaneouazry/CivicSignal/actions/runs/49603703786) and GitGuardian passed. The [PR checks](https://github.com/marouaneouazry/CivicSignal/pull/37/checks) track the current head.
 
 ## Security and privacy
 
@@ -34,4 +34,4 @@ Owner lookup derives from the verified subject and never trusts uploaded identif
 
 - Enable private Report MinIO storage as documented in the [setup guide](../../backend/report-service/README.md#private-photo-storage). The category is optional and a supplied code must be active.
 - Tracking reads the stored status value. `statusHistory` is empty until Workflow supplies a projection. Staff detail needs authoritative resource scopes. Frontend integration remains separate.
-- Issue [#11](https://github.com/marouaneouazry/CivicSignal/issues/11) owns the durable `ReportCreated` handoff with Yazid. Its outbox write belongs in the Report transaction beside successful persistence. Use the same committed report ID, owner ID, coordinates, description, creation timestamp and attachment object keys, excluding signed links.
+- The [Issue #11 coordination note](https://github.com/marouaneouazry/CivicSignal/issues/11#issuecomment-7743920541) records the durable `ReportCreated` handoff with Yazid. Its outbox write belongs in the Report transaction beside successful persistence. Use the same committed report ID, owner ID, coordinates, description, creation timestamp and attachment object keys, excluding signed links.
