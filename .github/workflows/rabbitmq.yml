@@ -39,8 +39,12 @@ jobs:
             --env "RABBITMQ_DEFAULT_PASS=$RABBITMQ_PASSWORD" \
             rabbitmq:4.2.9-management@sha256:ccc474914a27f60b402c0945847b4b95987968525bc608a25f91b4baab299055
           for attempt in {1..30}; do
-            if docker exec "$container" rabbitmq-diagnostics -q ping && \
-               docker exec "$container" rabbitmq-diagnostics -q check_port_connectivity; then
+            if [[ "$(docker inspect -f '{{.State.Running}}' "$container")" != true ]]; then
+              break
+            fi
+            # Do not run Erlang diagnostics as root during startup; they can create
+            # a root-owned cookie before the rabbitmq user initializes.
+            if python -c 'import socket; socket.create_connection(("127.0.0.1", 5672), 1).close()' 2>/dev/null; then
               python topology.py
               python -m unittest -v test_broker
               exit 0

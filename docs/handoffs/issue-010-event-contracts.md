@@ -18,3 +18,5 @@ Synthetic fixtures only, env-supplied credentials, persistent local broker queue
 
 ## Blockers and integration
 Marouane reviews the wire convention and topology before manual merge. #11 adds reliable publisher/consumer mechanisms and durable retry enforcement; #14 not started. AI failure publication and manual fallback are future #23. CI must run against real broker. No automatic merge.
+
+- Hosted schema tests passed on initial implementation. First RabbitMQ CI run failed before AMQP testing because the readiness diagnostics raced with Erlang cookie initialization (`eacces`). Replaced early in-container diagnostics with host TCP readiness; the broker test remains mandatory. Java, Angular and Python checks on the prior PR head passed; follow live PR checks for the corrected workflow.
