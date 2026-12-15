@@ -6,14 +6,42 @@
     <p>Retrouvez vos demandes et leur état d’avancement depuis votre espace CivicSignal.</p>
   </aside>
   <div class="card account-card stack">
-    <div class="section-title"><h2>{{ register ? 'Créer un compte' : 'Se connecter' }}</h2><p class="muted">Formulaire de démonstration · utilisez des données fictives.</p></div>
-    <form class="stack" (submit)="$event.preventDefault(); submitted.set(true)">
-      @if (register) { <mat-form-field appearance="outline"><mat-label>Nom complet</mat-label><input matInput required autocomplete="name"></mat-form-field> }
-      <mat-form-field appearance="outline"><mat-label>Adresse e-mail</mat-label><input matInput required type="email" autocomplete="email"></mat-form-field>
-      <mat-form-field appearance="outline"><mat-label>Mot de passe</mat-label><input matInput required type="password" [attr.autocomplete]="register ? 'new-password' : 'current-password'"></mat-form-field>
-      <button mat-flat-button type="submit">{{ register ? 'Créer mon compte' : 'Me connecter' }}</button>
+    <div class="section-title"><h2>{{ register ? 'Créer un compte' : 'Se connecter' }}</h2></div>
+    @if (!register && registered) {
+      <p class="notice" role="status">Votre compte a été créé. Connectez-vous pour continuer.</p>
+    }
+    @if (error()) {
+      <p class="notice" role="alert">{{ error() }}</p>
+    } @else if (!register && session.notice() === 'expired') {
+      <p class="notice" role="status">Votre session a expiré. Connectez-vous à nouveau.</p>
+    } @else if (!register && session.notice() === 'unavailable') {
+      <p class="notice" role="alert">Impossible de restaurer votre session. Vérifiez votre connexion.</p>
+    }
+    <form class="stack" [formGroup]="form" (ngSubmit)="submit()" [attr.aria-busy]="submitting()">
+      @if (register) {
+        <mat-form-field appearance="outline">
+          <mat-label>Prénom</mat-label><input matInput formControlName="firstName" required autocomplete="given-name">
+          <mat-error>{{ fieldError('firstName') }}</mat-error>
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Nom</mat-label><input matInput formControlName="lastName" required autocomplete="family-name">
+          <mat-error>{{ fieldError('lastName') }}</mat-error>
+        </mat-form-field>
+      }
+      <mat-form-field appearance="outline">
+        <mat-label>Adresse e-mail</mat-label><input matInput required type="email" formControlName="email" autocomplete="email">
+        <mat-error>{{ fieldError('email') }}</mat-error>
+      </mat-form-field>
+      <mat-form-field appearance="outline">
+        <mat-label>Mot de passe</mat-label><input matInput required type="password" formControlName="password"
+          [attr.autocomplete]="register ? 'new-password' : 'current-password'">
+        @if (register) { <mat-hint>Au moins 12 caractères</mat-hint> }
+        <mat-error>{{ fieldError('password') }}</mat-error>
+      </mat-form-field>
+      <button mat-flat-button type="submit" [disabled]="submitting()">
+        {{ register ? (submitting() ? 'Création du compte…' : 'Créer mon compte') : (submitting() ? 'Connexion…' : 'Me connecter') }}
+      </button>
     </form>
-    @if (submitted()) { <p class="notice" role="status">Aperçu terminé. L’authentification sera intégrée à une prochaine étape.</p> }
-    <p><a [routerLink]="register ? '/connexion' : '/inscription'">{{ register ? 'Déjà un compte ? Se connecter' : 'Créer un compte citoyen' }}</a></p>
+    <p><a [routerLink]="register ? '/connexion' : '/inscription'" [queryParams]="{ retour: destination }">{{ register ? 'Déjà un compte ? Se connecter' : 'Créer un compte citoyen' }}</a></p>
   </div>
 </section>
