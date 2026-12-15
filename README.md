@@ -8,7 +8,7 @@ The project includes French-language Angular interfaces, Java service discovery,
 
 ```mermaid
 flowchart LR
-    Portal["Citizen portal · Angular"] -. "Planned API integration" .-> Gateway["API Gateway · 8080"]
+    Portal["Citizen portal · Angular"] -- "Citizen identity" --> Gateway["API Gateway · 8080"]
     Dashboard["Municipal dashboard · Angular"] -. "Planned API integration" .-> Gateway
     Shared["Shared Angular library"] --> Portal
     Shared --> Dashboard
