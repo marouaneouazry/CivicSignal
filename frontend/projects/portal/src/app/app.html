@@ -5,8 +5,20 @@
       <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{exact:true}">Accueil</a>
       <a routerLink="/mes-signalements" routerLinkActive="active">Mes signalements</a>
     </nav>
-    <div class="actions"><a mat-button routerLink="/connexion">Connexion</a><a mat-flat-button routerLink="/signaler">Signaler</a></div>
+    <div class="actions">
+      @if (session.user() || signingOut() || logoutFailed()) {
+        <button mat-button type="button" [disabled]="signingOut()" (click)="signOut()">
+          {{ logoutFailed() ? 'Réessayer la déconnexion' : 'Se déconnecter' }}
+        </button>
+      } @else {
+        <a mat-button routerLink="/connexion">Connexion</a>
+      }
+      <a mat-flat-button routerLink="/signaler">Signaler</a>
+    </div>
   </div>
 </header>
+@if (logoutFailed()) {
+  <p class="container notice" role="alert">La déconnexion côté serveur n’a pas pu aboutir. Réessayez.</p>
+}
 <main id="contenu"><router-outlet /></main>
 <footer class="portal-footer"><div class="container"><strong>CivicSignal</strong><span>Projet académique · Casablanca</span><a routerLink="/inscription">Créer un compte</a></div></footer>

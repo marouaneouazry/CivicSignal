@@ -31,3 +31,6 @@ jobs:
 
       - name: Dashboard unit tests
         run: npm test -- dashboard --watch=false
+
+      - name: Citizen portal unit tests
+        run: npm test -- portal --watch=false

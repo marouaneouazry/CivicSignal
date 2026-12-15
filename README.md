@@ -2,13 +2,13 @@
 
 CivicSignal is an academic engineering project for reporting urban issues and coordinating municipal interventions in Casablanca. The citizen portal is designed to collect descriptions, photos and locations. The municipal dashboard is designed to help staff review reports, assign interventions and track resolution. The project also plans to evaluate AI-assisted classification, severity prediction and duplicate detection.
 
-The current foundation includes French-language Angular prototypes, Java service discovery, local infrastructure and an AI health endpoint. The interfaces use demonstration data. The MVP is in development. See [development progress](docs/PROGRESS.md).
+The project includes French-language Angular interfaces, Java service discovery, local infrastructure and an AI health endpoint. Citizen identity and the municipal dashboard use Gateway APIs. Citizen report screens use demonstration data. See [development progress](docs/PROGRESS.md).
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Portal["Citizen portal · Angular"] -. "Planned API integration" .-> Gateway["API Gateway · 8080"]
+    Portal["Citizen portal · Angular"] -- "Citizen identity" --> Gateway["API Gateway · 8080"]
     Dashboard["Municipal dashboard · Angular"] -. "Planned API integration" .-> Gateway
     Shared["Shared Angular library"] --> Portal
     Shared --> Dashboard
@@ -78,7 +78,7 @@ git clone https://github.com/marouaneouazry/CivicSignal.git
 Set-Location CivicSignal
 ```
 
-## Run the demo interfaces
+## Run the web interfaces
 
 From the repository root in PowerShell:
 
@@ -91,16 +91,14 @@ npm run portal
 npm run dashboard
 ```
 
-Open the citizen portal at [localhost:4200](http://localhost:4200) and the municipal dashboard at [localhost:4201](http://localhost:4201). The interfaces run without Docker or Java. OpenStreetMap tiles require network access. The landing image is a generated illustration.
+Open the citizen portal at [localhost:4200](http://localhost:4200) and the municipal dashboard at [localhost:4201](http://localhost:4201). For citizen sign-in, start PostgreSQL, Eureka, Auth and Gateway. The portal uses the Gateway on port 8080 locally and a same-origin `/api` in deployment. Keep the portal origin in the Gateway and Auth allowed-origin settings. See the [Auth setup](backend/auth-service/README.md) for signing keys and cookie settings. OpenStreetMap tiles require network access.
 
 ### Supervisor walkthrough
 
 1. Open the portal and inspect the issue categories and reporting steps.
-2. Open a category and add a sample photo, description and location. The form previews the image locally and validates the inputs.
-3. Visit the account forms and sample tracking page.
-4. Open the dashboard to view the sample KPIs and charts. Filter reports by quartier, category, severity or status, then open a report's analysis preview.
-
-Casablanca reports, statistics and analysis labels are examples. Account and reporting forms display local demo feedback. Persistence, identity and model inference are pending.
+2. Register and sign in as a citizen. Reload the page to restore the session from the HttpOnly cookie.
+3. Open a category and add a sample photo, description and location. The citizen form and tracking page are local previews.
+4. Sign in to the dashboard with a provisioned staff account to view the Workflow queue.
 
 ## Run the infrastructure
 
