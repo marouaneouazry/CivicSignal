@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.Locale;
 import java.util.UUID;
 import ma.civicsignal.authservice.controller.AuthController;
+import ma.civicsignal.authservice.controller.UserIdentityController;
 import org.slf4j.MDC;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -19,7 +20,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = AuthController.class)
+@RestControllerAdvice(assignableTypes = {AuthController.class, UserIdentityController.class})
 public class AuthProblemHandler {
     @ExceptionHandler(AuthFailure.class)
     ResponseEntity<ProblemDetail> authFailure(AuthFailure error) {

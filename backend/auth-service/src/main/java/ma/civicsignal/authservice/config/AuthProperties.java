@@ -12,8 +12,12 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties("civicsignal.auth")
 public record AuthProperties(
         @NotNull Resource privateKey,
+        List<Resource> retiredPublicKeys,
         @NotBlank String issuer,
         @NotBlank String audience,
         @NotEmpty List<@NotBlank String> allowedOrigins,
         boolean secureCookie) {
+    public AuthProperties {
+        retiredPublicKeys = retiredPublicKeys == null ? List.of() : List.copyOf(retiredPublicKeys);
+    }
 }

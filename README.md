@@ -121,18 +121,18 @@ PostgreSQL is available on port 5432, RabbitMQ on 5672 and its management UI on 
 
 ## Run Java services
 
-From each service directory, run `.\mvnw.cmd spring-boot:run` in a separate terminal. On macOS or Linux use `sh ./mvnw spring-boot:run`. Start Eureka first, then the Gateway and the four database-backed services. The four services load the root `.env` when started from their project directories.
+From each service directory, run `.\mvnw.cmd spring-boot:run` in a separate terminal. On macOS or Linux use `sh ./mvnw spring-boot:run`. Start Eureka first, then Auth, the other database-backed services and the Gateway. The Gateway and database-backed services load the root `.env` when started from their project directories.
 
 | Directory under backend | Port | Local check |
 | --- | ---: | --- |
 | eureka-server | 8761 | `/` |
 | api-gateway | 8080 | `/actuator/health` |
-| auth-service | 8081 | `/swagger-ui.html` |
-| report-service | 8082 | `/swagger-ui.html` |
-| workflow-service | 8083 | `/swagger-ui.html` |
-| notification-service | 8084 | `/swagger-ui.html` |
+| auth-service | 8081 | `/actuator/health`, `/.well-known/jwks.json` |
+| report-service | 8082 | `/actuator/health` |
+| workflow-service | 8083 | `/actuator/health` |
+| notification-service | 8084 | `/actuator/health` |
 
-The Gateway reserves the v2.1 API paths for their owning services and strips `/api` when forwarding. The four OpenAPI definitions initially have no business operations. Run `.\mvnw.cmd test` from each project to compile and execute its test phase.
+The Gateway strips `/api` when forwarding to the owning service. Configure Auth's signing key before startup and keep the issuer, audience and browser origins consistent across processes. The [Auth setup guide](backend/auth-service/README.md) documents JWKS, key rollover and Angular CORS. Run `.\mvnw.cmd verify` from each project to compile, test and package it.
 
 ## Run FastAPI
 

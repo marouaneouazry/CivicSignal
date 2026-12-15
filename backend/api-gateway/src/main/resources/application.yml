@@ -4,10 +4,17 @@ server:
 spring:
   application:
     name: api-gateway
+  config:
+    import: "optional:file:../../.env[.properties]"
   cloud:
     gateway:
       server:
         webflux:
+          default-filters:
+            - RemoveRequestHeader=X-User-Id
+            - RemoveRequestHeader=X-User-Role
+            - RemoveRequestHeader=X-User-Roles
+            - RemoveRequestHeader=X-Authenticated-User
           routes:
             - id: auth-service
               uri: lb://auth-service
