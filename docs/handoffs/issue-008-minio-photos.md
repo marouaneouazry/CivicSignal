@@ -1,7 +1,7 @@
 # Issue 008 — Private MinIO photo storage
 
 - Issue [#8](https://github.com/marouaneouazry/CivicSignal/issues/8).
-- PR [compare feature/minio-photos](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/minio-photos).
+- PR [#36](https://github.com/marouaneouazry/CivicSignal/pull/36) is open against `develop` with Yazid's review requested.
 - Responsible developer Marouane (@marouaneouazry). Reviewer Yazid (@yazidixon).
 - Branch `feature/minio-photos` from develop `17587785f844c1dff0f54eef49a6d9e9af25c783`.
 - December 15, 2026. Report schema PR #35 and RabbitMQ contracts PR #34 are merged into the branch base. Approved API contracts from PR #28 are available.
@@ -22,7 +22,7 @@ The citizen link method derives the owner UUID from authenticated JWT context an
 
 - Windows `mvnw.cmd -B -ntp -o clean verify` with the local Maven cache passed. The real MinIO suite ran four tests and the real PostGIS suite ran one with no skips. MinIO ran from the repository's pinned build with disposable credentials and a restricted application user. Verified real JPEG/PNG/WebP uploads, anonymous and out-of-prefix denial, MIME/content and size rejection, authenticated ownership checks, server-enforced link expiry, idempotent deletion and cleanup after a simulated lost response following a successful upload. PostgreSQL verified the attachment lookup stays scoped to both owner and report.
 - Actionlint passed. The workflow's report guard accepted the local Report and Auth suites and rejected synthetic missing and skipped MinIO reports.
-- Hosted run links will be added after PR checks.
+- All ten hosted checks passed on implementation commit `76e9340`. The [Report job](https://github.com/marouaneouazry/CivicSignal/actions/runs/49599219696/job/152737560236) built the pinned image, ran all five integration tests, and verified both reports with zero skips. [Java](https://github.com/marouaneouazry/CivicSignal/actions/runs/49599219696), [Angular](https://github.com/marouaneouazry/CivicSignal/actions/runs/49599219807), [FastAPI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49599219605), [RabbitMQ](https://github.com/marouaneouazry/CivicSignal/actions/runs/49599219556), and GitGuardian passed. See the [PR checks](https://github.com/marouaneouazry/CivicSignal/pull/36/checks) for the current head.
 
 ## Security and privacy
 
