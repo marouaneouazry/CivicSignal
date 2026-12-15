@@ -82,8 +82,20 @@ public class AuthService {
             throw error;
         }
 
+        return userResponse(account);
+    }
+
+    @Transactional(readOnly = true)
+    public UserResponse currentUser(UUID accountId) {
+        var account = accounts.findById(accountId)
+                .orElseThrow(() -> new AuthFailure(AuthFailure.Reason.ACCOUNT_NOT_FOUND));
+        return userResponse(account);
+    }
+
+    private UserResponse userResponse(Account account) {
+        List<RoleName> assigned = account.getRoles().stream().map(Role::getName).sorted().toList();
         return new UserResponse(account.getId(), account.getEmail(), account.getFirstName(), account.getLastName(),
-                account.getPhone(), account.isEnabled(), List.of(RoleName.CITIZEN));
+                account.getPhone(), account.isEnabled(), assigned);
     }
 
     @Transactional

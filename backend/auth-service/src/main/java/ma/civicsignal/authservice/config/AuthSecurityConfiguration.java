@@ -2,6 +2,7 @@ package ma.civicsignal.authservice.config;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
@@ -12,6 +13,8 @@ import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.RSAPublicKeySpec;
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -55,5 +58,22 @@ public class AuthSecurityConfiguration {
     @Bean
     JwtEncoder accessTokenEncoder(RSAKey authSigningKey) {
         return new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(authSigningKey)));
+    }
+
+    @Bean
+    JWKSet authVerificationKeys(RSAKey authSigningKey, AuthProperties properties) throws IOException, JOSEException {
+        var publicKeys = new LinkedHashMap<String, JWK>();
+        publicKeys.put(authSigningKey.getKeyID(), authSigningKey.toPublicJWK());
+        for (var location : properties.retiredPublicKeys()) {
+            try (var input = location.getInputStream()) {
+                var publicKey = RsaKeyConverters.x509().convert(input);
+                if (publicKey == null || publicKey.getModulus().bitLength() < 2048) {
+                    throw new IllegalStateException("Retired verification keys must be RSA public keys of at least 2048 bits");
+                }
+                var jwk = new RSAKey.Builder(publicKey).algorithm(JWSAlgorithm.RS256).keyIDFromThumbprint().build();
+                publicKeys.putIfAbsent(jwk.getKeyID(), jwk);
+            }
+        }
+        return new JWKSet(new ArrayList<>(publicKeys.values()));
     }
 }

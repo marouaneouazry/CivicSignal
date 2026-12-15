@@ -19,7 +19,13 @@ Auth requires an RSA private key in unencrypted PKCS#8 PEM format, at least 2048
 | `AUTH_JWT_PRIVATE_KEY_LOCATION` | Required Spring resource URI, for example `file:///C:/Users/you/.civicsignal/auth-private.pem`. |
 | `AUTH_JWT_ISSUER` | Defaults to `http://localhost:8080/api/auth`. Configure a stable issuer per environment. |
 | `AUTH_JWT_AUDIENCE` | Defaults to `civicsignal-api`. |
+| `AUTH_JWKS_URI` | Gateway, Report, Workflow and Notification use this trusted Auth URL. Defaults to `http://127.0.0.1:8081/.well-known/jwks.json`. Configure an HTTPS endpoint on the private service network for deployed environments. |
+| `AUTH_JWT_RETIRED_PUBLIC_KEYS` | Optional comma-separated Spring resource URIs for retiring RSA public keys in X.509 PEM format. |
 | `AUTH_ALLOWED_ORIGINS` | Comma-separated browser origins. Defaults to the local portal and dashboard origins on ports 4200 and 4201. |
+
+Auth publishes only public verification material at its service-local `GET /.well-known/jwks.json` endpoint. On planned rollover, configure the previous public key alongside the new signing key for at least 15 minutes and 30 seconds after the last token was signed with the previous key. Keep the issuer and audience stable across verifiers. Keep signing key files private.
+
+Pass the access token as `Authorization: Bearer <access-token>` to `GET /api/users/me`. Auth resolves the user from the verified token subject. Protected requests return `401` for missing or invalid credentials and `403` when an authenticated role lacks access. Configure the same explicit `AUTH_ALLOWED_ORIGINS` for the Gateway and Auth. The Gateway supports credentialed preflights for the portal and dashboard, including the `Last-Event-ID` header used by notification clients.
 | `AUTH_REFRESH_COOKIE_SECURE` | Defaults to `true`. Use `false` only for local HTTP browser testing. |
 
 Generate a development key once with OpenSSL from PowerShell. Restrict access to the directory to your account.

@@ -72,9 +72,35 @@ class AuthLoginTest {
             var second = post(http, app, "/auth/login", credentials(EMAIL, PASSWORD));
             var secondToken = SignedJWT.parse(assertSession(second, accountId, key));
             var original = assertAccessToken(firstToken, accountId, key);
+            assertIdentityEnforcement(http, app, accountId, firstToken, original);
             assertThat(secondToken.getHeader().getKeyID()).isEqualTo(original.getHeader().getKeyID());
             assertThat(secondToken.getJWTClaimsSet().getJWTID()).isNotEqualTo(original.getJWTClaimsSet().getJWTID());
         }
+    }
+
+    private void assertIdentityEnforcement(HttpClient http, ConfigurableApplicationContext app, UUID accountId,
+            String token, SignedJWT signedToken) throws Exception {
+        var server = ((WebServerApplicationContext) app).getWebServer();
+        var base = URI.create("http://127.0.0.1:" + server.getPort());
+        var jwks = http.send(HttpRequest.newBuilder(base.resolve("/.well-known/jwks.json")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        var publicKey = RSAKey.parse(json(jwks, 200).get("keys").get(0).toString());
+        assertThat(publicKey.isPrivate()).isFalse();
+        assertThat(publicKey.getKeyID()).isEqualTo(signedToken.getHeader().getKeyID());
+        assertThat(signedToken.verify(new RSASSAVerifier(publicKey))).isTrue();
+
+        var me = base.resolve("/users/me?userId=" + UUID.randomUUID());
+        var authenticated = http.send(HttpRequest.newBuilder(me)
+                .header("Authorization", "Bearer " + token).header("X-User-Id", UUID.randomUUID().toString())
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        var profile = json(authenticated, 200);
+        assertThat(profile.get("id").asText()).isEqualTo(accountId.toString());
+        assertThat(authenticated.body()).doesNotContain("password", "refreshToken", PASSWORD);
+        var anonymous = http.send(HttpRequest.newBuilder(me).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertProblem(anonymous, 401, "UNAUTHENTICATED");
+        var admin = http.send(HttpRequest.newBuilder(base.resolve("/users"))
+                .header("Authorization", "Bearer " + token).GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertProblem(admin, 403, "FORBIDDEN");
     }
 
     private UUID registerCitizen(HttpClient http, ConfigurableApplicationContext app) throws Exception {
