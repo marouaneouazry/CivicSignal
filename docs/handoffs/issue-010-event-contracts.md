@@ -1,7 +1,7 @@
 # Issue 010 — RabbitMQ event contracts and retry rules
 
 - Issue [#10](https://github.com/marouaneouazry/CivicSignal/issues/10), depends on merged contract PR #28 (#2 remains open on GitHub).
-- PR: [branch comparison](https://github.com/marouaneouazry/CivicSignal/compare/develop...docs/event-contracts). Responsible developer Yazid; reviewer Marouane.
+- PR: [PR #34](https://github.com/marouaneouazry/CivicSignal/pull/34). Responsible developer Yazid; reviewer Marouane.
 - Branch `docs/event-contracts` from develop `348601e2283def79b2f25122371d9bdee6b94c96`. PR #31 coordination, #32 Auth sessions and #33 authorization verified merged; no open PRs at start. Issue #5 handoff read; no overlap.
 
 ## Implementation and decisions
@@ -11,7 +11,7 @@ Implemented JSON Schema v1 envelope and seven payload definitions, seven synthet
 All implementation under `infrastructure/rabbitmq/` (README, events.json, schemas/v1, fixtures, topology.py, requirements and tests), new `.github/workflows/rabbitmq.yml`, and this handoff. No Auth, service, shared API contracts, Compose, PROGRESS or database migration changes. Run explicit bootstrap after starting broker; no business handlers or service consumers.
 
 ## Tests and CI
-Local Docker engine unavailable and terminal workspace not a Git checkout; remote refs/tree checked via GitHub and cached v2.1 PDF hash matches develop. Latest develop Java, Angular and Python workflows successful. Initial local schema tests exposed a timestamp-format gap in the local installation; tightened the UTC pattern. Final schema and broker integration verification is required in CI (not skipped). Relative documentation links checked against the repository tree. PR checks will be recorded once created. See README for exact commands.
+Local Docker engine unavailable and terminal workspace not a Git checkout; remote refs/tree checked via GitHub and cached v2.1 PDF hash matches develop. Latest develop Java, Angular and Python workflows successful. Initial local schema tests exposed a timestamp-format gap in the local installation; tightened the UTC pattern. Final schema and broker integration verification is required in CI (not skipped). Relative documentation links checked against the repository tree. [Live PR checks](https://github.com/marouaneouazry/CivicSignal/pull/34/checks) are the authoritative CI status. See README for exact commands.
 
 ## Security and privacy
 Synthetic fixtures only, env-supplied credentials, persistent local broker queues with isolated retry/DLQ, no raw image bytes, signed URLs, secrets or real identity data. Classic queue DLX is not crash-proof; document rather than overclaim delivery guarantees. Production least-privilege permissions, TLS and DLQ operational policy remain future work.
