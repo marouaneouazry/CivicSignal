@@ -1,10 +1,10 @@
 # Issue 014 — Workflow migrations and state machine
 
 - Issue: https://github.com/marouaneouazry/CivicSignal/issues/14
-- PR: https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/workflow-state
+- PR: https://github.com/marouaneouazry/CivicSignal/pull/38
 - Responsible developer: Yazid; reviewer: Marouane
 - Branch: `feature/workflow-state`; base develop: `d8d6b7f9d57dafa15ea8def46b7b5297edf04db6`
-- Status: implemented, pending CI and review (2026-12-15).
+- Status: implemented, CI passed; pending review (2026-12-15).
 
 ## Implementation and decisions
 
@@ -24,7 +24,7 @@ An incoming ReportCreated creates a SUBMITTED case and transitions it to UNDER_A
 
 - Local Java 21 `javac` and standalone lifecycle smoke: passed (creation, failure/manual review, rejection of assignment without approval, assigned agent start/resolve).
 - Attempted local offline Maven `mvn -o -B -ntp -Dtest=WorkflowStateMachineTest test`: unable to resolve uncached Spring Boot 4.1.2 parent, not a test failure. Docker daemon unavailable locally. GitHub API delivery replaces local Git checkout; remote branch/tree inspected.
-- Maven tests: exhaustive state/trigger/actor/validation/assigned-agent matrix (1,400 combinations) plus guard cases. Real PostgreSQL Testcontainers (not disabled without Docker) verifies provision/migration, concurrent replay, rollback after missing case/illegal event, ordered and attributable history, assignment scope, failure/timeout, constraints, migration checksum and persistent replay after restart. Existing Java CI invokes Maven verify; CI pending.
+- Maven tests: exhaustive state/trigger/actor/validation/assigned-agent matrix (1,400 combinations) plus guard cases. Real PostgreSQL Testcontainers (not disabled without Docker) verifies provision/migration, concurrent replay, rollback after missing case/illegal event, ordered and attributable history, assignment scope, failure/timeout, constraints, migration checksum and persistent replay after restart. Existing Java CI invokes Maven verify. [Java CI run 49604771744](https://github.com/marouaneouazry/CivicSignal/actions/runs/49604771744) at code commit `5d3c107`: all six service jobs passed. [Workflow job](https://github.com/marouaneouazry/CivicSignal/actions/runs/49604771744/job/152757548315) confirmed Flyway V1 applied, 1 PostgreSQL integration test and 2 unit tests (3 total, zero failures/errors/skips), BUILD SUCCESS. Marouane review requested on PR #38.
 
 ## Security and privacy
 
