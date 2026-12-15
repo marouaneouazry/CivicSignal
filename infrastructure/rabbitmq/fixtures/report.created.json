@@ -1,0 +1,19 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000001",
+  "eventType": "ReportCreated",
+  "schemaVersion": 1,
+  "occurredAt": "2026-01-01T12:00:00Z",
+  "producer": "report-service",
+  "correlationId": "00000000-0000-4000-8000-000000000101",
+  "data": {
+    "reportId": "00000000-0000-4000-8000-000000000101",
+    "userId": "00000000-0000-4000-8000-000000000102",
+    "imageKeys": [
+      "fixtures/report-101/photo-1.jpg"
+    ],
+    "latitude": 33.57,
+    "longitude": -7.59,
+    "description": "Synthetic road defect for contract testing",
+    "createdAt": "2026-01-01T12:00:00Z"
+  }
+}

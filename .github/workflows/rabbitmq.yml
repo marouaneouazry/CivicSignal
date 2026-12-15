@@ -1,0 +1,51 @@
+name: RabbitMQ CI
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+permissions:
+  contents: read
+jobs:
+  contracts-and-broker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infrastructure/rabbitmq
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: infrastructure/rabbitmq/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - name: Validate event schemas and synthetic fixtures
+        run: python -m unittest -v test_contracts
+      - name: Real RabbitMQ routing, retry and dead-letter tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RABBITMQ_USER=ci
+          export RABBITMQ_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(24))')"
+          echo "::add-mask::$RABBITMQ_PASSWORD"
+          export RABBITMQ_TEST_ISOLATED=1
+          container="civicsignal-rabbitmq-ci"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+          docker run --detach --name "$container" \
+            --publish 127.0.0.1:5672:5672 \
+            --env "RABBITMQ_DEFAULT_USER=$RABBITMQ_USER" \
+            --env "RABBITMQ_DEFAULT_PASS=$RABBITMQ_PASSWORD" \
+            rabbitmq:4.2.9-management@sha256:ccc474914a27f60b402c0945847b4b95987968525bc608a25f91b4baab299055
+          for attempt in {1..30}; do
+            if docker exec "$container" rabbitmq-diagnostics -q ping && \
+               docker exec "$container" rabbitmq-diagnostics -q check_port_connectivity; then
+              python topology.py
+              python -m unittest -v test_broker
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs "$container"
+          exit 1

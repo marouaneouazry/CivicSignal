@@ -1,0 +1,17 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000004",
+  "eventType": "ReportValidated",
+  "schemaVersion": 1,
+  "occurredAt": "2026-01-01T12:00:00Z",
+  "producer": "workflow-service",
+  "correlationId": "00000000-0000-4000-8000-000000000101",
+  "causationId": "00000000-0000-4000-8000-000000000001",
+  "data": {
+    "reportId": "00000000-0000-4000-8000-000000000101",
+    "category": "POTHOLE",
+    "severity": "HIGH",
+    "priority": "P2",
+    "validatedBy": "00000000-0000-4000-8000-000000000105",
+    "workflowRevision": 2
+  }
+}

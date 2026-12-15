@@ -1,0 +1,13 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000003",
+  "eventType": "AIAnalysisFailed",
+  "schemaVersion": 1,
+  "occurredAt": "2026-01-01T12:00:00Z",
+  "producer": "ai-service",
+  "correlationId": "00000000-0000-4000-8000-000000000104",
+  "data": {
+    "reportId": "00000000-0000-4000-8000-000000000104",
+    "reason": "MODEL_UNAVAILABLE",
+    "attempts": 3
+  }
+}
