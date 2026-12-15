@@ -1,0 +1,182 @@
+package ma.civicsignal.workflowservice;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static ma.civicsignal.workflowservice.service.WorkflowStateMachine.Trigger.*;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import ma.civicsignal.workflowservice.service.WorkflowLifecycle;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@Testcontainers
+class WorkflowReviewTest {
+    @Container
+    static final PostgreSQLContainer POSTGRES=new PostgreSQLContainer("postgres:17.12")
+            .withDatabaseName("workflow_db").withUsername("workflow_test").withPassword(UUID.randomUUID().toString());
+    private static final JsonMapper JSON=JsonMapper.builder().build();
+    private static final Map<UUID,Map<String,Object>> STAFF=new ConcurrentHashMap<>();
+
+    @Test
+    void reviewAssignReassignResolveWithScopedRolesAndAtomicEvents(@TempDir Path keys) throws Exception {
+        var userKey=new RSAKeyGenerator(2048).keyID("test-user").generate();
+        var workload=new RSAKeyGenerator(2048).keyID("test-workload").generate();
+        var keyFile=Files.writeString(keys.resolve("workflow-private.json"),workload.toJSONString());
+        var upstream=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        upstream.createContext("/jwks",e->reply(e,200,new JWKSet(userKey.toPublicJWK()).toString()));
+        upstream.createContext("/internal/workflow/staff/",e->{
+            try {
+                var token=SignedJWT.parse(e.getRequestHeaders().getFirst("Authorization").substring(7));
+                assertTrue(token.verify(new RSASSAVerifier(workload.toPublicJWK())));
+                assertEquals("staff:read",token.getJWTClaimsSet().getStringClaim("scope"));
+                assertEquals(List.of("civicsignal-auth-directory"),token.getJWTClaimsSet().getAudience());
+                var id=UUID.fromString(e.getRequestURI().getPath().substring("/internal/workflow/staff/".length()));
+                var staff=STAFF.get(id); reply(e,staff==null?404:200,staff==null?"{}":JSON.writeValueAsString(staff));
+            } catch(Exception | AssertionError ex) { reply(e,401,"{}"); }
+        });
+        upstream.createContext("/categories",e->{
+            try {
+                var token=SignedJWT.parse(e.getRequestHeaders().getFirst("Authorization").substring(7));
+                assertTrue(token.verify(new RSASSAVerifier(userKey.toPublicJWK())));
+                reply(e,200,"[{\"code\":\"POTHOLE\",\"active\":true},{\"code\":\"INACTIVE\",\"active\":false}]");
+            } catch(Exception | AssertionError ex) { reply(e,401,"{}"); }
+        });
+        upstream.start();
+        String url="http://127.0.0.1:"+upstream.getAddress().getPort();
+        try (var app=new SpringApplicationBuilder(WorkflowServiceApplication.class).run(
+                "--spring.config.location=classpath:/application.yml","--spring.config.import=",
+                "--spring.datasource.url="+POSTGRES.getJdbcUrl(),"--spring.datasource.username="+POSTGRES.getUsername(),
+                "--spring.datasource.password="+POSTGRES.getPassword(),"--server.port=0","--eureka.client.enabled=false",
+                "--spring.cloud.discovery.enabled=false","--AUTH_JWKS_URI="+url+"/jwks",
+                "--AUTH_JWT_ISSUER=https://auth.example.test","--AUTH_JWT_AUDIENCE=test-workflow",
+                "--WORKFLOW_AUTH_URL="+url,"--WORKFLOW_REPORT_URL="+url,"--WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE="+keyFile);
+             var http=HttpClient.newHttpClient()) {
+            String base="http://127.0.0.1:"+((WebServerApplicationContext)app).getWebServer().getPort();
+            var db=app.getBean(JdbcTemplate.class);var lifecycle=app.getBean(WorkflowLifecycle.class);
+            UUID admin=UUID.randomUUID(),manager=UUID.randomUUID(),agent=UUID.randomUUID(),replacement=UUID.randomUUID(),other=UUID.randomUUID();
+            STAFF.put(admin,Map.of("id",admin,"enabled",true,"roles",List.of("ADMIN")));
+            String adm=token(userKey,admin,"ADMIN"), mgr=token(userKey,manager,"MANAGER"), ag=token(userKey,agent,"AGENT"),
+                    rep=token(userKey,replacement,"AGENT"), outsider=token(userKey,other,"MANAGER");
+            var department=UUID.fromString(expect(http,base,adm,"POST","/departments",Map.of("name","Roads"),201).path("id").asText());
+            var otherDepartment=UUID.fromString(expect(http,base,adm,"POST","/departments",Map.of("name","Water"),201).path("id").asText());
+            staff(manager,"MANAGER",department);staff(agent,"AGENT",department);staff(replacement,"AGENT",department);staff(other,"MANAGER",otherDepartment);
+            expect(http,base,mgr,"POST","/departments",Map.of("name","Forbidden"),403);
+            assertEquals(1,expect(http,base,mgr,"GET","/departments",null,200).path("totalItems").asInt());
+            expect(http,base,adm,"PUT","/priority-rules",List.of(Map.of("categoryCode","POTHOLE","severity","LOW","basePriority","P2")),200);
+            expect(http,base,mgr,"PUT","/priority-rules",List.of(),403);
+
+            UUID report=UUID.randomUUID();
+            lifecycle.applyEvent(UUID.randomUUID(),report,REPORT_CREATED);
+            lifecycle.applyEvent(UUID.randomUUID(),report,ANALYSIS_FAILED);
+            String id=expect(http,base,mgr,"GET","/workflow/cases?reportId="+report,null,200).path("id").asText();
+            String root="/workflow/cases/"+id, review=root+"/validate", assign=root+"/assign", status=root+"/status";
+            assertEquals(1,expect(http,base,mgr,"GET","/workflow/pending-validation",null,200).path("totalItems").asInt());
+            expect(http,base,ag,"GET","/workflow/pending-validation",null,403);
+            var assignment=Map.of("departmentId",department,"agentId",agent);
+            expect(http,base,mgr,"POST",assign,assignment,409);
+            expect(http,base,mgr,"PUT",review,Map.of("decision","REJECT"),400);
+            expect(http,base,mgr,"PUT",review,Map.of("decision","APPROVE"),400);
+            expect(http,base,mgr,"PUT",review,Map.of("decision","APPROVE","categoryCode","INACTIVE","severity","LOW"),400);
+            expect(http,base,mgr,"PUT",review,Map.of("decision","APPROVE","categoryCode","POTHOLE","severity","LOW","priority","P1"),400);
+            var corrected=expect(http,base,mgr,"PUT",review,Map.of("decision","CORRECT","categoryCode","POTHOLE","severity","LOW","reason","Synthetic review"),200);
+            assertEquals("P2",corrected.path("priority").asText());
+            expect(http,base,mgr,"POST",assign,assignment,409);
+            var approved=expect(http,base,mgr,"PUT",review,Map.of("decision","APPROVE","priority","P1","reason","Priority override"),200);
+            assertEquals("P1",approved.path("priority").asText());
+            assertEquals(manager.toString(),approved.path("validatedBy").asText());
+            expect(http,base,mgr,"PUT",review,Map.of("decision","APPROVE","priority","P1","reason","Priority override"),200);
+            expect(http,base,outsider,"POST",assign,assignment,403);
+            expect(http,base,mgr,"POST",assign,Map.of("departmentId",department,"agentId",manager),400);
+            var first=expect(http,base,mgr,"POST",assign,assignment,201);
+            assertEquals(first.path("id").asText(),expect(http,base,mgr,"POST",assign,assignment,201).path("id").asText());
+            expect(http,base,outsider,"GET","/workflow/cases?reportId="+report,null,403);
+            var second=expect(http,base,mgr,"POST",assign,Map.of("departmentId",department,"agentId",replacement),201);
+            assertNotEquals(first.path("id").asText(),second.path("id").asText());
+            assertEquals(0,expect(http,base,ag,"GET","/workflow/my-assignments",null,200).path("totalItems").asInt());
+            assertEquals(1,expect(http,base,rep,"GET","/workflow/my-assignments",null,200).path("totalItems").asInt());
+            expect(http,base,ag,"PUT",status,Map.of("status","IN_PROGRESS"),403);
+            expect(http,base,mgr,"PUT",status,Map.of("status","IN_PROGRESS"),403);
+            expect(http,base,rep,"PUT",status,Map.of("status","RESOLVED"),409);
+            try(var pool=Executors.newVirtualThreadPerTaskExecutor()) {
+                var one=pool.submit(()->request(http,base,rep,"PUT",status,Map.of("status","IN_PROGRESS")).statusCode());
+                var two=pool.submit(()->request(http,base,rep,"PUT",status,Map.of("status","IN_PROGRESS")).statusCode());
+                assertEquals(List.of(200,409),java.util.stream.Stream.of(one.get(),two.get()).sorted().toList());
+            }
+            expect(http,base,rep,"POST",root+"/comments",Map.of("message","Work done"),201);
+            assertEquals("RESOLVED",expect(http,base,rep,"PUT",status,Map.of("status","RESOLVED"),200).path("status").asText());
+            UUID caseId=UUID.fromString(id);
+            assertEquals(1,countRoute(db,caseId,"workflow.validated"));
+            assertEquals(2,countRoute(db,caseId,"workflow.assigned"));
+            assertEquals(5,countRoute(db,caseId,"workflow.status.changed"));
+            assertEquals(2,db.queryForObject("SELECT count(*) FROM workflow.review_history WHERE case_id=?",Integer.class,caseId));
+            assertEquals("Priority override",db.queryForObject("SELECT reason FROM workflow.review_history WHERE case_id=? AND decision='APPROVE'",String.class,caseId));
+            var validated=JSON.readTree(db.queryForObject("SELECT body FROM workflow.event_outbox WHERE case_id=? AND routing_key='workflow.validated'",String.class,caseId));
+            assertEquals("P1",validated.path("data").path("priority").asText());
+            assertTrue(validated.path("data").path("workflowRevision").asLong()>0);
+            assertEquals(1,db.queryForObject("SELECT count(*) FROM workflow.assignments WHERE case_id=? AND ended_at IS NULL",Integer.class,caseId));
+
+            UUID rejectedReport=UUID.randomUUID();
+            lifecycle.applyEvent(UUID.randomUUID(),rejectedReport,REPORT_CREATED);
+            lifecycle.applyEvent(UUID.randomUUID(),rejectedReport,ANALYSIS_FAILED);
+            String rejectId=expect(http,base,mgr,"GET","/workflow/cases?reportId="+rejectedReport,null,200).path("id").asText();
+            assertEquals("REJECTED",expect(http,base,mgr,"PUT","/workflow/cases/"+rejectId+"/validate",
+                    Map.of("decision","REJECT","reason","Duplicate fixture"),200).path("status").asText());
+            expect(http,base,mgr,"POST","/workflow/cases/"+rejectId+"/assign",assignment,409);
+        } finally { upstream.stop(0);STAFF.clear(); }
+    }
+    private static void staff(UUID id,String role,UUID department) {
+        STAFF.put(id,Map.of("id",id,"enabled",true,"roles",List.of(role),"departmentId",department));
+    }
+    private static int countRoute(JdbcTemplate db,UUID id,String route) {
+        return db.queryForObject("SELECT count(*) FROM workflow.event_outbox WHERE case_id=? AND routing_key=?",Integer.class,id,route);
+    }
+    private static String token(RSAKey key,UUID id,String role) throws Exception {
+        var now=Instant.now();var jwt=new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(),
+                new JWTClaimsSet.Builder().issuer("https://auth.example.test").subject(id.toString()).audience("test-workflow")
+                .claim("roles",List.of(role)).issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(900)))
+                .jwtID(UUID.randomUUID().toString()).build());
+        jwt.sign(new RSASSASigner(key));return jwt.serialize();
+    }
+    private static void reply(com.sun.net.httpserver.HttpExchange e,int status,String body) throws java.io.IOException {
+        byte[] bytes=body.getBytes(StandardCharsets.UTF_8);e.getResponseHeaders().set("Content-Type","application/json");
+        e.sendResponseHeaders(status,bytes.length);try(var out=e.getResponseBody()){out.write(bytes);}
+    }
+    private static HttpResponse<String> request(HttpClient http,String base,String token,String method,String path,Object body) throws Exception {
+        var b=HttpRequest.newBuilder(URI.create(base+path)).header("Authorization","Bearer "+token).header("Content-Type","application/json");
+        b.method(method,body==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+        return http.send(b.build(),HttpResponse.BodyHandlers.ofString());
+    }
+    private static JsonNode expect(HttpClient http,String base,String token,String method,String path,Object body,int status) throws Exception {
+        var got=request(http,base,token,method,path,body);assertEquals(status,got.statusCode(),got.body());return JSON.readTree(got.body());
+    }
+}

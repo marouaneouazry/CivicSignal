@@ -17,6 +17,9 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: none
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
   mvc:
     problemdetails:
       enabled: true

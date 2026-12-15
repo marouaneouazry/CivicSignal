@@ -227,6 +227,19 @@ class ReportApiTest {
     }
 
     @Test
+    void activeCategoryCatalogIsAuthenticatedAndOmitsInactiveCategories() throws Exception {
+        var citizen = token(UUID.randomUUID(), "CITIZEN");
+        var response = send(request("/categories", citizen).GET());
+        assertThat(response.statusCode()).isEqualTo(200);
+        var categories = JSON.readTree(response.body());
+        assertThat(categories.isArray()).isTrue();
+        assertThat(categories.size()).isEqualTo(1);
+        assertThat(categories.get(0).path("code").asText()).isEqualTo("POTHOLE");
+        assertThat(categories.get(0).path("active").asBoolean()).isTrue();
+        problem(send(request("/categories", null).GET()), 401, "UNAUTHENTICATED");
+    }
+
+    @Test
     void rejectsInvalidMultipartMetadataFilesAndQueries() throws Exception {
         String citizen = token(UUID.randomUUID(), "CITIZEN");
         long baseline = countReports();

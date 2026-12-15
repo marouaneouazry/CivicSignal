@@ -98,6 +98,10 @@ public class Account {
         return phone;
     }
 
+    public UUID getDepartmentId() {
+        return departmentId;
+    }
+
     public boolean isEnabled() {
         return enabled;
     }

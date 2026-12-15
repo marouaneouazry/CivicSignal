@@ -1,0 +1,69 @@
+package ma.civicsignal.workflowservice.controller;
+
+import static ma.civicsignal.workflowservice.dto.WorkflowDtos.*;
+import ma.civicsignal.workflowservice.service.WorkflowReviewService;
+import ma.civicsignal.workflowservice.service.WorkflowStateMachine.Status;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class WorkflowReviewController {
+    private final WorkflowReviewService review;
+    public WorkflowReviewController(WorkflowReviewService review) { this.review = review; }
+
+    @GetMapping("/workflow/pending-validation")
+    public ResponseEntity<Page<Case>> pending(@AuthenticationPrincipal Jwt jwt,
+            @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="20") int size,
+            @RequestParam(required=false) String sort, @RequestParam(required=false) String categoryCode,
+            @RequestParam(required=false) Severity severity, @RequestParam(required=false) Priority priority) {
+        return noStore(review.pending(jwt,page,size,sort,categoryCode,severity,priority));
+    }
+    @GetMapping("/workflow/cases")
+    public ResponseEntity<Case> lookup(@AuthenticationPrincipal Jwt jwt, @RequestParam UUID reportId) {
+        return noStore(review.byReport(jwt,reportId));
+    }
+    @PutMapping("/workflow/cases/{id}/validate")
+    public ResponseEntity<Case> validate(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,@RequestBody Validation input) {
+        return noStore(review.validate(jwt,id,input));
+    }
+    @PostMapping("/workflow/cases/{id}/assign")
+    public ResponseEntity<Assignment> assign(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,@RequestBody AssignmentInput input) {
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(review.assign(jwt,id,input));
+    }
+    @GetMapping("/workflow/my-assignments")
+    public ResponseEntity<Page<Assignment>> assignments(@AuthenticationPrincipal Jwt jwt,
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size,
+            @RequestParam(required=false) String sort,@RequestParam(required=false) Status status) {
+        return noStore(review.myAssignments(jwt,page,size,sort,status));
+    }
+    @PutMapping("/workflow/cases/{id}/status")
+    public ResponseEntity<Case> status(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,@RequestBody StatusChange input) {
+        return noStore(review.status(jwt,id,input));
+    }
+    @PostMapping("/workflow/cases/{id}/comments")
+    public ResponseEntity<Comment> comment(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,@RequestBody CommentInput input) {
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(review.comment(jwt,id,input));
+    }
+    @GetMapping("/departments")
+    public ResponseEntity<Page<Department>> departments(@AuthenticationPrincipal Jwt jwt,
+            @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size,@RequestParam(required=false) String sort) {
+        return noStore(review.departments(jwt,page,size,sort));
+    }
+    @PostMapping("/departments")
+    public ResponseEntity<Department> department(@AuthenticationPrincipal Jwt jwt,@RequestBody DepartmentWrite input) {
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(review.createDepartment(jwt,input));
+    }
+    @GetMapping("/priority-rules")
+    public ResponseEntity<List<PriorityRule>> rules(@AuthenticationPrincipal Jwt jwt) { return noStore(review.rules(jwt)); }
+    @PutMapping("/priority-rules")
+    public ResponseEntity<List<PriorityRule>> replaceRules(@AuthenticationPrincipal Jwt jwt,@RequestBody List<PriorityRule> rules) {
+        return noStore(review.replaceRules(jwt,rules));
+    }
+    private static <T> ResponseEntity<T> noStore(T body) { return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body); }
+}
