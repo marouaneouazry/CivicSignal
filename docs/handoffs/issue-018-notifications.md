@@ -1,7 +1,7 @@
 # Issue 018 — Notifications and SSE
 
 - Issue: https://github.com/marouaneouazry/CivicSignal/issues/18
-- PR: https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/notifications
+- PR: https://github.com/marouaneouazry/CivicSignal/pull/42
 - Yazid; reviewer Marouane. Base ea9a7a8aacb529b8a221dba72946b336bee5e1c9, branch feature/notifications.
 - Status: proposed implementation, 2026-12-15.
 
@@ -15,7 +15,7 @@ Notification service Maven, migration, controller, service, messaging, tests; Ja
 Generate a dedicated RSA JWK key pair outside Git; give Notification NOTIFICATION_DIRECTORY_PRIVATE_JWK_FILE, Auth and Report NOTIFICATION_DIRECTORY_PUBLIC_JWK_FILE and CIVICSIGNAL_NOTIFICATION_DIRECTORY_ENABLED=true. Set NOTIFICATION_AUTH_URL and NOTIFICATION_REPORT_URL as internal URLs; enable RABBITMQ_ENABLED only after topology and credentials are provisioned. Set NOTIFICATION_EMAIL_ENABLED=true for SMTP testing; SMTP_HOST, SMTP_PORT (default 1025), SMTP_FROM, optional SMTP_USERNAME, SMTP_PASSWORD, SMTP_STARTTLS_REQUIRED=true for production relay. Default preferences in-app true/email false. Production TLS, broker permissions and signing-key lifecycle required. No secret keys/data committed; no access tokens in SSE URLs or event payloads; no event body logging.
 
 ## Tests and CI
-New PostgreSQL/RabbitMQ integration with signed JWTs, signed directory stub, dedupe, scoped list/read, preference and SSE replay/cursor, actual SMTP socket delivery. Local workspace not Git checkout; Docker engine unavailable; hosted CI required. No local service smoke tests claimed. Verify CI and update PR with results.
+New PostgreSQL/RabbitMQ integration with signed JWTs, signed directory stub, dedupe, scoped list/read, preference and SSE replay/cursor, actual SMTP socket delivery. Local workspace not Git checkout; Docker engine unavailable; hosted CI required. No local service smoke tests claimed. CI for implementation commit b567398a3b15e56c11840742a47d9c3d4dc7322b: [Angular](https://github.com/marouaneouazry/CivicSignal/actions/runs/49618360725), [Python](https://github.com/marouaneouazry/CivicSignal/actions/runs/49618360718), [RabbitMQ](https://github.com/marouaneouazry/CivicSignal/actions/runs/49618360705) passed. [Java](https://github.com/marouaneouazry/CivicSignal/actions/runs/49618360730) failed only Notification job: Maven Central HTTP 429 downloading Spring Boot parent POM, before compilation/test. Documentation update triggers new CI. Review requested from Marouane. Verify new head before merging.
  
 ## Blockers / integration
 UI clients still need authenticated fetch, bounded reconnect and list refresh on invalid cursor; separate coordinated browser task. Staff notification policy for AI/validation/duplicate events not specified beyond not duplicating citizen alerts; no invented recipients. New workload lookups require owner review and key deployment. SMTP disconnect after acceptance requires manual reconciliation; no exactly-once SMTP guarantee. Report projection and staff report access remain separate. Full stack tests with actual Auth/Report directory endpoints and browser reconnect pending. No merge automatically.
