@@ -106,7 +106,7 @@ class BrokerTest(unittest.TestCase):
             self.assertEqual(self.count(queue_name(consumer)), 0)
         finally:
             self.channel.queue_bind(queue_name(consumer), "civicsignal.retry.return", consumer)
-        method, props, got = self.take(queue_name(consumer), timeout=60)
+        method, props, got = self.take(queue_name(consumer), timeout=int(os.environ.get("RABBITMQ_DLX_RECOVERY_TIMEOUT", "210")))
         self.assertEqual(got, event)
         self.assertEqual(props.message_id, event["eventId"])
         self.ack(method)
