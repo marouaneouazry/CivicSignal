@@ -32,7 +32,7 @@ mc admin policy attach local report-photos --user "$REPORT_PHOTO_ACCESS_KEY"
 
 `ReportPhotoStorage` accepts one to five JPEG, PNG or WebP images, each at most 5 MiB. It checks the declared type against decoded image data and limits each photo to one frame and 25 million pixels. Object names use the report UUID and a random UUID. Batch upload failures attempt to remove every attempted key, including the last key if MinIO accepted the write before the response failed.
 
-The citizen retrieval method issues a five-minute GET link after checking the authenticated subject against both the attachment and its owning report. Treat signed links as bearer credentials until expiry and omit them from logs. Staff access requires the approved resource checks in a future endpoint.
+Citizen retrieval issues a five-minute GET link after checking attachment and report ownership. Staff retrieval issues a one-minute GET link after Workflow confirms current access. Treat issued links as bearer credentials until they expire and omit them from logs.
 
 ## Citizen report API
 
@@ -42,7 +42,7 @@ Send a citizen access token in the `Authorization: Bearer <token>` header. The G
 | --- | --- |
 | `POST /api/reports` | One `report` part with `Content-Type: application/json`, fields `description`, `latitude`, `longitude`, and optional `categoryCode`. Repeat the `photos` part once per image. Returns `201`, the report detail, and its `Location`. |
 | `GET /api/reports/my` | Optional `status`, zero-based `page`, `size` from 1 to 100, and `sort` of `createdAt,asc`, `createdAt,desc`, `updatedAt,asc` or `updatedAt,desc`. Defaults to page 0, size 20 and newest creation first. Returns only the citizen's reports. |
-| `GET /api/reports/{id}` | Returns the owner’s persisted report, current status, and fresh photo links. Unowned and missing reports return the same `404` response. |
+| `GET /api/reports/{id}` | Returns persisted detail and fresh private photo links to the owning citizen or staff authorized by Workflow. Cross-citizen lookups return the same `404` as a missing report. Staff scope denial returns `403` and an unavailable authorization check returns `503`. |
 
 ```sh
 curl -H "Authorization: Bearer $ACCESS_TOKEN" \
@@ -51,7 +51,13 @@ curl -H "Authorization: Bearer $ACCESS_TOKEN" \
   http://localhost:8080/api/reports
 ```
 
-The Gateway enforces the 26 MiB request limit, including chunked uploads. Report enforces the same limit and the 5 MiB file limit. The metadata may omit the category. A supplied category must be active, and the catalog is initially empty. New reports start at `SUBMITTED`. Reads reflect the stored status, and `statusHistory` remains empty until Workflow supplies its citizen-visible projection. Staff detail requires future assignment and department checks. Event publication belongs to Issue #11.
+The Gateway enforces the 26 MiB request limit, including chunked uploads. Report enforces the same limit and the 5 MiB file limit. The metadata may omit the category. A supplied category must be active. New reports start at `SUBMITTED`. Reads reflect the stored status, and `statusHistory` remains empty until Workflow supplies its citizen-visible projection.
+
+### Staff report detail
+
+Set `REPORT_WORKFLOW_URL` to the trusted direct Workflow origin. It defaults to `http://127.0.0.1:8083` for local development. Use HTTPS for a remote origin. Report forwards the verified staff bearer token to Workflow's existing case-by-report lookup on every staff detail request. Workflow checks live Auth role and department membership and its current assignment record. Admins have cross-department scope, managers follow Workflow's department and unassigned-case rules, and agents require their current assignment in their active department. Staff access requires a Workflow case.
+
+Reassignment or access revocation blocks further detail requests as soon as Workflow denies access. A MinIO link issued earlier stays usable until its one-minute expiry. Citizen detail keeps its own database ownership check and remains available during a Workflow outage.
 
 ### Reconciling staged objects
 

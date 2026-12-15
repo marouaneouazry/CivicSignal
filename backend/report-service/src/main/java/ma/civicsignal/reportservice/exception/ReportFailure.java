@@ -9,6 +9,7 @@ public final class ReportFailure extends RuntimeException {
         INVALID_QUERY(HttpStatus.BAD_REQUEST, "The pagination or sort parameters are invalid"),
         REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "Report was not found"),
         FORBIDDEN(HttpStatus.FORBIDDEN, "Access is forbidden"),
+        WORKFLOW_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Report access could not be verified"),
         STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Report photo storage is temporarily unavailable");
 
         private final HttpStatus status;

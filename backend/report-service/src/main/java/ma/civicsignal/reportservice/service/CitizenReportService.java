@@ -5,6 +5,7 @@ import static ma.civicsignal.reportservice.exception.ReportFailure.Reason.*;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import ma.civicsignal.reportservice.dto.CitizenReportResponses.Detail;
 import ma.civicsignal.reportservice.dto.CitizenReportResponses.Photo;
 import ma.civicsignal.reportservice.dto.CitizenReportResponses.ReportPage;
@@ -20,6 +21,7 @@ import ma.civicsignal.reportservice.repository.CategoryRepository;
 import ma.civicsignal.reportservice.repository.ReportRepository;
 import ma.civicsignal.reportservice.storage.PhotoStorageException;
 import ma.civicsignal.reportservice.storage.ReportPhotoStorage;
+import ma.civicsignal.reportservice.storage.ReportPhotoStorage.PhotoDownload;
 import ma.civicsignal.reportservice.storage.ReportPhotoStorage.StoredPhoto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,14 +45,17 @@ public class CitizenReportService {
     private final AttachmentRepository attachments;
     private final ObjectProvider<ReportPhotoStorage> photoStorage;
     private final ReportOutbox outbox;
+    private final WorkflowReportAccess workflowAccess;
 
     public CitizenReportService(ReportRepository reports, CategoryRepository categories,
-                                AttachmentRepository attachments, ObjectProvider<ReportPhotoStorage> photoStorage, ReportOutbox outbox) {
+                                AttachmentRepository attachments, ObjectProvider<ReportPhotoStorage> photoStorage,
+                                ReportOutbox outbox, WorkflowReportAccess workflowAccess) {
         this.reports = reports;
         this.categories = categories;
         this.attachments = attachments;
         this.photoStorage = photoStorage;
         this.outbox = outbox;
+        this.workflowAccess = workflowAccess;
     }
 
     @Transactional
@@ -71,7 +76,7 @@ public class CitizenReportService {
         var saved = attachments.saveAllAndFlush(staged.stream().map(photo -> new Attachment(report, photo.objectKey(),
                 photo.fileName(), photo.contentType(), photo.sizeBytes())).toList());
         outbox.recordCreated(report, saved);
-        return detail(citizen, report, saved);
+        return citizenDetail(citizen, report, saved);
     }
 
     @Transactional(readOnly = true)
@@ -85,10 +90,21 @@ public class CitizenReportService {
     }
 
     @Transactional(readOnly = true)
-    public Detail get(JwtAuthenticationToken citizen, UUID reportId) {
-        var report = reports.findByIdAndOwnerId(reportId, citizenId(citizen))
+    public Detail get(JwtAuthenticationToken caller, UUID reportId) {
+        if (isCitizen(caller)) {
+            var own = reports.findByIdAndOwnerId(reportId, citizenId(caller));
+            if (own.isPresent()) {
+                return citizenDetail(caller, own.get(), attachments.findByReportIdOrderByUploadedAtAscIdAsc(reportId));
+            }
+            if (!WorkflowReportAccess.isStaff(caller)) {
+                throw new ReportFailure(REPORT_NOT_FOUND);
+            }
+        }
+        var grant = workflowAccess.authorize(caller, reportId);
+        var report = reports.findById(reportId)
                 .orElseThrow(() -> new ReportFailure(REPORT_NOT_FOUND));
-        return detail(citizen, report, attachments.findByReportIdOrderByUploadedAtAscIdAsc(reportId));
+        return detail(report, attachments.findByReportIdOrderByUploadedAtAscIdAsc(reportId),
+                attachment -> requireStorage().issueStaffDownload(grant, attachment.getObjectKey()));
     }
 
     private void cleanupAfterRollback(ReportPhotoStorage storage, UUID reportId, List<StoredPhoto> staged) {
@@ -109,9 +125,14 @@ public class CitizenReportService {
         });
     }
 
-    private Detail detail(JwtAuthenticationToken citizen, Report report, List<Attachment> pending) {
+    private Detail citizenDetail(JwtAuthenticationToken citizen, Report report, List<Attachment> pending) {
+        return detail(report, pending,
+                attachment -> requireStorage().issueCitizenDownload(citizen, report.getId(), attachment.getId()));
+    }
+
+    private Detail detail(Report report, List<Attachment> pending, Function<Attachment, PhotoDownload> sign) {
         var photos = pending.stream().map(attachment -> {
-            var link = requireStorage().issueCitizenDownload(citizen, report.getId(), attachment.getId());
+            var link = sign.apply(attachment);
             return new Photo(attachment.getId(), attachment.getFileName(), attachment.getContentType(),
                     attachment.getSizeBytes(), link.downloadUrl(), link.expiresAt());
         }).toList();
@@ -133,11 +154,15 @@ public class CitizenReportService {
     }
 
     private static UUID citizenId(JwtAuthenticationToken citizen) {
-        if (citizen == null || !citizen.isAuthenticated() || citizen.getAuthorities().stream()
-                .noneMatch(authority -> "ROLE_CITIZEN".equals(authority.getAuthority()))) {
+        if (!isCitizen(citizen)) {
             throw new ReportFailure(FORBIDDEN);
         }
         return UUID.fromString(citizen.getToken().getSubject());
+    }
+
+    private static boolean isCitizen(JwtAuthenticationToken caller) {
+        return caller != null && caller.isAuthenticated() && caller.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_CITIZEN".equals(authority.getAuthority()));
     }
 
     private static PageRequest pageRequest(int page, int size, String sort) {
