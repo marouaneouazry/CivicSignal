@@ -1,23 +1,17 @@
-import { Component } from '@angular/core';
+import { Component,inject,signal,computed } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { categories, demoActivity, demoCategoryCounts, demoKpis, demoReports } from 'shared';
+import { DashboardApi,Stats,CaseRow,errorText } from './dashboard-api';
 import { ReportTable } from './report-table';
-
-@Component({
-  imports: [RouterLink, MatButtonModule, MatIconModule, ReportTable],
-  templateUrl: './overview.html',
-})
+@Component({imports:[RouterLink,ReportTable],templateUrl:'./overview.html'})
 export class OverviewPage {
-  readonly reports = demoReports.slice(0, 3);
-  readonly activity = demoActivity;
-  readonly total = demoActivity.reduce((sum, day) => sum + day.count, 0);
-  readonly indicators = [
-    { label: 'Reçus sur 7 jours', value: this.total, icon: 'inbox' },
-    { label: 'À valider', value: demoKpis.awaitingValidation, icon: 'pending_actions' },
-    { label: 'En intervention', value: demoKpis.inProgress, icon: 'engineering' },
-    { label: 'Résolus sur 7 jours', value: demoKpis.resolved, icon: 'task_alt' },
-  ];
-  readonly breakdown = categories.map(category => ({ ...category, count: demoCategoryCounts[category.name] }));
+  readonly api=inject(DashboardApi);readonly stats=signal<Stats|null>(null);readonly reports=signal<CaseRow[]|null>(null);
+  readonly error=signal('');readonly statsError=signal('');readonly count=signal<number|null>(null);
+  readonly breakdown=computed(()=>Object.entries(this.stats()?.byCategory??{}));
+  readonly activity=computed(()=>Object.entries(this.stats()?.byDay??{}).slice(-7));
+  readonly max=computed(()=>Math.max(1,...this.activity().map(d=>d[1])));
+  constructor(){this.load();}
+  load(){this.error.set('');this.statsError.set('');this.reports.set(null);this.stats.set(null);this.count.set(null);
+    this.api.cases({size:'5'}).then(p=>{this.reports.set(p.items);this.count.set(p.totalItems);}).catch(e=>this.error.set(errorText(e)));
+    if(this.api.manager())this.api.stats().then(s=>this.stats.set(s)).catch(e=>this.statsError.set(errorText(e)));
+  }
 }

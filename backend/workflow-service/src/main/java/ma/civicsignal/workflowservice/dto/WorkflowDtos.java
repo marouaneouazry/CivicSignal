@@ -26,5 +26,8 @@ public final class WorkflowDtos {
                              UUID assignedBy, OffsetDateTime assignedAt, LocalDate dueDate) {}
     public record Department(UUID id, String name, String description, boolean active) {}
     public record Comment(UUID id, String message, UUID authorId, OffsetDateTime createdAt) {}
+    public record CaseRow(Case detail, Assignment assignment, OffsetDateTime createdAt) {}
+    public record DashboardStats(java.util.Map<String,Long> totals, java.util.Map<String,Long> byStatus,
+                                 java.util.Map<String,Long> byCategory, java.util.Map<String,Long> byDay) {}
     public record Page<T>(List<T> items, int page, int size, long totalItems, long totalPages) {}
 }

@@ -1,14 +1,32 @@
-import { Component, inject } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
-import { MatIconModule } from '@angular/material/icon';
-import { demoReports, statusTone } from 'shared';
-
-@Component({
-  imports: [RouterLink, MatIconModule],
-  templateUrl: './report-detail.html',
-})
+import { Component,inject,signal,DestroyRef } from '@angular/core';
+import { ActivatedRoute,RouterLink } from '@angular/router';
+import { FormsModule } from '@angular/forms';
+import { DatePipe, DecimalPipe } from '@angular/common';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { DashboardApi,CaseRow,ReportDetail,Category,Department,severities,priorities,statusLabel,severityLabel,errorText } from './dashboard-api';
+@Component({imports:[RouterLink,FormsModule,DatePipe,DecimalPipe],templateUrl:'./report-detail.html'})
 export class ReportDetailPage {
-  private readonly id = inject(ActivatedRoute).snapshot.paramMap.get('id');
-  readonly report = demoReports.find(item => item.id === this.id);
-  readonly tone = statusTone;
+  readonly api=inject(DashboardApi);private route=inject(ActivatedRoute);private destroy=inject(DestroyRef);
+  row=signal<CaseRow|null>(null);report=signal<ReportDetail|null>(null);categories=signal<Category[]>([]);departments=signal<Department[]>([]);
+  error=signal('');reportError=signal('');optionsError=signal('');feedback=signal('');actionError=signal('');busy=signal(false);loading=signal(true);
+  readonly labels=statusLabel;readonly severityLabels=severityLabel;readonly severities=severities;readonly priorities=priorities;
+  id='';private sequence=0;category='';severity='';priority='';reason='';department='';agent='';dueDate='';comment='';
+  constructor(){this.route.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe(p=>{this.id=p.get('id')||'';void this.load();});
+    if(this.api.manager()){this.api.categories().then(c=>this.categories.set(c)).catch(e=>this.optionsError.set(errorText(e)));void this.loadDepartments();}}
+  private async loadDepartments(){try{const all:Department[]=[];let p=0;let result;do{result=await this.api.departments(p++);all.push(...result.items.filter(d=>d.active));}while(p<result.totalPages);this.departments.set(all);}catch(e){this.optionsError.set(errorText(e));}}
+  async load(){const seq=++this.sequence;this.row.set(null);this.report.set(null);this.error.set('');this.reportError.set('');this.loading.set(true);
+    try{const page=await this.api.cases({reportIdFilter:this.id,size:'1'});if(seq!==this.sequence)return;
+      const row=page.items[0];if(!row){this.error.set('Dossier introuvable ou hors de votre périmètre.');return;}
+      this.row.set(row);const c=row.detail;this.category=c.categoryCode||c.analysis?.predictedCategory.code||'';this.severity=c.severity||c.analysis?.predictedSeverity.level||'';
+      this.priority='';this.reason='';this.department=row.assignment?.departmentId||'';this.agent=row.assignment?.agentId||'';this.dueDate=row.assignment?.dueDate||'';
+      this.api.request<ReportDetail>('GET','/reports/'+encodeURIComponent(this.id)).then(r=>{if(seq===this.sequence)this.report.set(r);}).catch(e=>{if(seq===this.sequence)this.reportError.set(errorText(e));});
+    }catch(e){if(seq===this.sequence)this.error.set(errorText(e));}finally{if(seq===this.sequence)this.loading.set(false);}
+  }
+  private async action(method:string,suffix:string,body:unknown){const row=this.row();if(!row||this.busy())return;const id=this.id;this.busy.set(true);this.feedback.set('');this.actionError.set('');
+    try{await this.api.request(method,'/workflow/cases/'+row.detail.id+'/'+suffix,body);if(id===this.id){this.feedback.set('Action enregistrée.');this.comment='';await this.load();}}
+    catch(e){if(id===this.id)this.actionError.set(errorText(e));}finally{this.busy.set(false);}}
+  validate(decision:string){return this.action('PUT','validate',decision==='REJECT'?{decision,reason:this.reason}:{decision,categoryCode:this.category||undefined,severity:this.severity||undefined,priority:this.priority||undefined,reason:this.reason||undefined});}
+  assign(){return this.action('POST','assign',{departmentId:this.department,agentId:this.agent.trim(),dueDate:this.dueDate||undefined});}
+  status(status:string){return this.action('PUT','status',{status,comment:this.comment.trim()||undefined});}
+  addComment(){return this.action('POST','comments',{message:this.comment.trim()});}
 }

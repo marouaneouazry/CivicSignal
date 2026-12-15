@@ -28,3 +28,6 @@ jobs:
       - run: npm run build
       - name: Shared library unit tests
         run: npm test -- shared --watch=false
+
+      - name: Dashboard unit tests
+        run: npm test -- dashboard --watch=false

@@ -21,6 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import tools.jackson.databind.json.JsonMapper;
 
 @Service
@@ -208,15 +209,76 @@ public class WorkflowReviewService {
                 (rs,n) -> new Comment(comment, message, actor.actor().id(), rs.getObject(1, OffsetDateTime.class)), comment);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Case byReport(Jwt jwt, UUID reportId) {
-        var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
+        var actor = principal(jwt, Role.ADMIN, Role.MANAGER, Role.AGENT);
         var ids = db.queryForList("SELECT id FROM workflow.workflow_cases WHERE report_id = ?", UUID.class, reportId);
         if (ids.isEmpty()) throw missing();
         var result = view(ids.getFirst());
         scope(actor, new Locked(result.id(), result.reportId(), result.status(), result.validatedBy(), result.categoryCode(), result.severity(), result.priority()),
                 current(result.id()));
         return result;
+    }
+
+
+    private String scopedWhere(Principal actor, List<Object> args) {
+        String where = " FROM workflow.workflow_cases c LEFT JOIN workflow.assignments a ON a.case_id=c.id AND a.ended_at IS NULL WHERE true";
+        if (actor.actor().role() == Role.AGENT) {
+            where += " AND a.agent_id=? AND a.department_id=?";
+            args.add(actor.actor().id()); args.add(actor.department());
+        } else if (!actor.admin()) {
+            where += " AND (a.department_id=? OR (a.id IS NULL AND c.status NOT IN ('ASSIGNED','IN_PROGRESS','RESOLVED')))";
+            args.add(actor.department());
+        }
+        return where;
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page<CaseRow> cases(Jwt jwt, int page, int size, String sort, UUID reportIdFilter,
+                              Status status, String categoryCode, Severity severity, Priority priority) {
+        var actor = principal(jwt, Role.ADMIN, Role.MANAGER, Role.AGENT);
+        checkPage(page,size);
+        var args = new ArrayList<Object>();
+        String where = scopedWhere(actor,args);
+        if (reportIdFilter != null) { where += " AND c.report_id=?"; args.add(reportIdFilter); }
+        if (status != null) { where += " AND c.status=?"; args.add(status.name()); }
+        if (categoryCode != null) { where += " AND c.category=?"; args.add(text(categoryCode,64,true)); }
+        if (severity != null) { where += " AND c.severity=?"; args.add(severity.name()); }
+        if (priority != null) { where += " AND c.priority=?"; args.add(priority.name()); }
+        long total = db.queryForObject("SELECT count(*)" + where,Long.class,args.toArray());
+        String order = order(sort,Map.of("createdAt","c.created_at","updatedAt","c.updated_at","priority","c.priority"),"c.created_at DESC");
+        args.add(size); args.add((long)page*size);
+        var ids = db.queryForList("SELECT c.id"+where+" ORDER BY "+order+", c.id ASC LIMIT ? OFFSET ?",UUID.class,args.toArray());
+        return page(ids.stream().map(this::row).toList(),page,size,total);
+    }
+
+    private CaseRow row(UUID id) {
+        return new CaseRow(view(id),current(id),db.queryForObject("SELECT created_at FROM workflow.workflow_cases WHERE id=?",
+                OffsetDateTime.class,id));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public DashboardStats dashboard(Jwt jwt, LocalDate from, LocalDate to, UUID departmentId) {
+        var actor = principal(jwt,Role.ADMIN,Role.MANAGER);
+        if (java.time.LocalDate.MAX.equals(to) || (from != null && to != null && from.isAfter(to))) throw invalid("Invalid date range");
+        if (departmentId != null && !actor.admin() && !departmentId.equals(actor.department())) throw denied();
+        var args = new ArrayList<Object>();
+        String where = scopedWhere(actor,args);
+        if (departmentId != null) { where += " AND a.department_id=?"; args.add(departmentId); }
+        if (from != null) { where += " AND c.created_at>=?"; args.add(from.atStartOfDay().atOffset(java.time.ZoneOffset.UTC)); }
+        if (to != null) { where += " AND c.created_at<?"; args.add(to.plusDays(1).atStartOfDay().atOffset(java.time.ZoneOffset.UTC)); }
+        var counts = grouped("c.status",where,args);
+        var categories = grouped("COALESCE(c.category,'UNCLASSIFIED')",where,args);
+        var days = grouped("to_char(c.created_at AT TIME ZONE 'UTC','YYYY-MM-DD')",where,args);
+        long total = counts.values().stream().mapToLong(Long::longValue).sum();
+        return new DashboardStats(Map.of("total",total),counts,categories,days);
+    }
+
+    private Map<String,Long> grouped(String field,String where,List<Object> args) {
+        var values = new LinkedHashMap<String,Long>();
+        db.query("SELECT "+field+",count(*)"+where+" GROUP BY 1 ORDER BY 1",
+                (org.springframework.jdbc.core.RowCallbackHandler) rs -> values.put(rs.getString(1),rs.getLong(2)),args.toArray());
+        return values;
     }
 
     @Transactional(readOnly = true)

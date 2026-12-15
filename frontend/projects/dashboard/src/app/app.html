@@ -1,5 +1,5 @@
-<div class="shell">
-  <aside class="sidebar">
+<div [class.shell]="!!api.user()">
+@if (api.user(); as user) {<aside class="sidebar">
     <a class="brand" routerLink="/"><span class="brand-mark"><mat-icon fontSet="material-symbols-outlined">location_city</mat-icon></span>CivicSignal</a>
     <p class="sidebar-label">Espace municipal</p>
     <nav aria-label="Navigation municipale">
@@ -8,8 +8,7 @@
     </nav>
     <div class="sidebar-foot"><mat-icon fontSet="material-symbols-outlined">location_on</mat-icon> Casablanca, Maroc</div>
   </aside>
-  <div class="workspace">
-    <header class="topbar"><span>Espace municipal <span class="topbar-city">/ Casablanca</span></span><span class="pill">Mode démonstration</span></header>
-    <main class="workspace-content"><router-outlet /></main>
-  </div>
-</div>
+  }
+<div class="workspace">
+@if(api.user();as user){<header class="topbar"><span>Espace municipal</span><span>{{user.firstName}} {{user.lastName}} · <button type="button" (click)="logout()">Déconnexion</button></span></header>}
+<main class="workspace-content">@if(logoutError()){<p role="alert">{{logoutError()}} <button (click)="logout()">Réessayer</button></p>}<router-outlet /></main></div></div>

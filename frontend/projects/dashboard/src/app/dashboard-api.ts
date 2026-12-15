@@ -1,0 +1,92 @@
+import { Injectable, inject, signal } from '@angular/core';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+
+export const gateway = location.hostname === 'localhost' && location.port === '4201' ? 'http://localhost:8080/api' : '/api';
+export const statuses = ['SUBMITTED','UNDER_ANALYSIS','AWAITING_VALIDATION','ASSIGNED','IN_PROGRESS','RESOLVED','REJECTED'] as const;
+export const severities = ['LOW','MEDIUM','HIGH','CRITICAL'] as const;
+export const priorities = ['P1','P2','P3','P4'] as const;
+export const statusLabel: Record<string,string> = { SUBMITTED:'Soumis',UNDER_ANALYSIS:'En analyse',AWAITING_VALIDATION:'À valider',ASSIGNED:'Affecté',IN_PROGRESS:'En cours',RESOLVED:'Résolu',REJECTED:'Rejeté' };
+export const severityLabel: Record<string,string> = { LOW:'Faible',MEDIUM:'Moyenne',HIGH:'Élevée',CRITICAL:'Critique' };
+export interface User { id:string; firstName:string; lastName:string; enabled:boolean; roles:string[] }
+export interface Page<T> { items:T[]; page:number; size:number; totalItems:number; totalPages:number }
+export interface Category { code:string; label:string; active:boolean }
+export interface Assignment { id:string; caseId:string; reportId:string; departmentId:string; agentId:string; assignedAt:string; dueDate?:string }
+export interface Case { id:string; reportId:string; categoryCode?:string; severity?:string; priority?:string; status:string; validatedAt?:string; analysis?: { predictedCategory:{code:string;confidence:number}; predictedSeverity:{level:string;confidence:number}; similarReports:{reportId:string}[]; modelVersion:string; analysisDate:string } }
+export interface CaseRow { detail:Case; assignment?:Assignment; createdAt:string }
+export interface Stats { totals:Record<string,number>; byStatus:Record<string,number>; byCategory:Record<string,number>; byDay:Record<string,number> }
+export interface Department { id:string; name:string; active:boolean }
+export interface ReportDetail { description:string; latitude:number; longitude:number; attachments:{id:string;fileName:string;downloadUrl:string;expiresAt:string}[] }
+interface Session { accessToken:string }
+export function errorText(error:unknown):string {
+  if (error instanceof HttpErrorResponse) {
+    if (error.status === 409) return 'Le dossier a changé ou cette transition est interdite. Rechargez le dossier avant de réessayer.';
+    if (error.status === 403) return 'Accès refusé pour votre rôle ou périmètre.';
+    if (error.status === 404) return 'Dossier introuvable.';
+    if (error.status === 401) return 'Session expirée ou identifiants incorrects.';
+    if (error.status === 400) return 'Vérifiez les champs saisis et les règles de validation.';
+  }
+  return 'Service indisponible. Réessayez.';
+}
+@Injectable({providedIn:'root'})
+export class DashboardApi {
+  private http=inject(HttpClient);
+  private token:string|null=null;
+  private refreshing:Promise<void>|null=null;
+  private restoring:Promise<boolean>|null=null;
+  private version=0;
+  readonly user=signal<User|null>(null);
+  manager():boolean { return !!this.user()?.roles.some(r=>r==='ADMIN'||r==='MANAGER'); }
+  agent():boolean { return !this.manager() && !!this.user()?.roles.includes('AGENT'); }
+  private clear():void { this.version++; this.token=null; this.user.set(null); }
+  private async identify():Promise<void> {
+    const version=this.version;
+    const user=await this.raw<User>('GET','/users/me');
+    if (version!==this.version) throw new Error('Session changed');
+    if (!user.enabled || !user.roles.some(r=>['ADMIN','MANAGER','AGENT'].includes(r))) { this.clear(); throw new HttpErrorResponse({status:403}); }
+    this.user.set(user);
+  }
+  async login(email:string,password:string):Promise<void> {
+    this.clear(); const version=this.version;
+    const response=await firstValueFrom(this.http.post<Session>(gateway+'/auth/login',{email,password},{withCredentials:true}));
+    if (version!==this.version) throw new Error('Session changed');
+    this.token=response.accessToken;
+    try { await this.identify(); } catch(e) { await this.logout(); throw e; }
+  }
+  private refresh():Promise<void> {
+    if (!this.refreshing) {
+      const version=this.version;
+      this.refreshing=firstValueFrom(this.http.post<Session>(gateway+'/auth/refresh',null,{withCredentials:true}))
+        .then(s=>{ if(version!==this.version) throw new Error('Session changed'); this.token=s.accessToken; })
+        .catch(e=>{ if(version===this.version) this.clear(); throw e; })
+        .finally(()=>{this.refreshing=null;});
+    }
+    return this.refreshing;
+  }
+  restore():Promise<boolean> {
+    if(this.user()) return Promise.resolve(true);
+    if(!this.restoring) this.restoring=this.refresh().then(()=>this.identify()).then(()=>true).catch(()=>{this.clear(); return false;}).finally(()=>{this.restoring=null;});
+    return this.restoring;
+  }
+  async logout():Promise<void> {
+    this.clear();
+    if(this.refreshing) await this.refreshing.catch(()=>undefined);
+    await firstValueFrom(this.http.post(gateway+'/auth/logout',null,{withCredentials:true}));
+  }
+  private raw<T>(method:string,path:string,body?:unknown,params?:Record<string,string>):Promise<T> {
+    return firstValueFrom(this.http.request<T>(method,gateway+path,{body,params,headers:this.token?{Authorization:'Bearer '+this.token}:{}}));
+  }
+  async request<T>(method:string,path:string,body?:unknown,params?:Record<string,string>):Promise<T> {
+    const sent=this.token, version=this.version;
+    try { return await this.raw<T>(method,path,body,params); }
+    catch(e) {
+      if(!(e instanceof HttpErrorResponse)||e.status!==401||version!==this.version||!this.user()) throw e;
+      if(sent===this.token) await this.refresh();
+      try { return await this.raw<T>(method,path,body,params); } catch(retry) { if(retry instanceof HttpErrorResponse && retry.status===401 && version===this.version) this.clear(); throw retry; }
+    }
+  }
+  cases(params:Record<string,string>={}) { return this.request<Page<CaseRow>>('GET','/workflow/cases',undefined,params); }
+  categories() { return this.request<Category[]>('GET','/categories'); }
+  stats() { return this.request<Stats>('GET','/stats/dashboard'); }
+  departments(page=0) { return this.request<Page<Department>>('GET','/departments',undefined,{page:String(page),size:'100'}); }
+}

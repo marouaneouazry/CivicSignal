@@ -101,6 +101,8 @@ class GatewayAuthorizationTest {
             assertDenied(send(http, request(gateway, "/api/auth/.well-known/jwks.json", admin)), 403);
             assertDenied(send(http, request(gateway, "/api/ai/health", admin)), 403);
             assertDenied(send(http, request(gateway, "/api/workflow/my-assignments", manager)), 403);
+            assertDenied(send(http, request(gateway, "/api/workflow/cases", citizen)), 403);
+            assertDenied(send(http, request(gateway, "/api/stats/dashboard", agent)), 403);
             assertThat(forwarded).hasValue(0);
 
             assertThat(send(http, request(gateway, "/api/reports/my", citizen)
@@ -112,9 +114,10 @@ class GatewayAuthorizationTest {
             assertCors(http, gateway);
             assertThat(send(http, request(gateway, "/api/auth/refresh", expired)
                     .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
-            assertThat(forwarded).hasValue(5);
-            assertReportUploadLimit(http, gateway, citizen);
+            assertThat(send(http, request(gateway, "/api/workflow/cases", agent)).statusCode()).isEqualTo(204);
             assertThat(forwarded).hasValue(6);
+            assertReportUploadLimit(http, gateway, citizen);
+            assertThat(forwarded).hasValue(7);
             assertThat(uploadBytes).hasValue(3);
         } finally {
             upstream.stop(0);
