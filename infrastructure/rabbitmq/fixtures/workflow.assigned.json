@@ -1,0 +1,16 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000005",
+  "eventType": "ReportAssigned",
+  "schemaVersion": 1,
+  "occurredAt": "2026-01-01T12:00:00Z",
+  "producer": "workflow-service",
+  "correlationId": "00000000-0000-4000-8000-000000000101",
+  "causationId": "00000000-0000-4000-8000-000000000001",
+  "data": {
+    "reportId": "00000000-0000-4000-8000-000000000101",
+    "departmentId": "00000000-0000-4000-8000-000000000106",
+    "agentId": "00000000-0000-4000-8000-000000000107",
+    "dueDate": "2026-01-02",
+    "workflowRevision": 3
+  }
+}

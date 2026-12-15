@@ -1,0 +1,57 @@
+{
+  "ReportCreated": {
+    "routingKey": "report.created",
+    "producer": "report-service",
+    "consumers": [
+      "ai",
+      "workflow"
+    ]
+  },
+  "AIAnalysisCompleted": {
+    "routingKey": "ai.analysis.completed",
+    "producer": "ai-service",
+    "consumers": [
+      "workflow",
+      "notification"
+    ]
+  },
+  "AIAnalysisFailed": {
+    "routingKey": "ai.analysis.failed",
+    "producer": "ai-service",
+    "consumers": [
+      "workflow"
+    ]
+  },
+  "ReportValidated": {
+    "routingKey": "workflow.validated",
+    "producer": "workflow-service",
+    "consumers": [
+      "report",
+      "notification"
+    ]
+  },
+  "ReportAssigned": {
+    "routingKey": "workflow.assigned",
+    "producer": "workflow-service",
+    "consumers": [
+      "report",
+      "notification"
+    ]
+  },
+  "ReportStatusChanged": {
+    "routingKey": "workflow.status.changed",
+    "producer": "workflow-service",
+    "consumers": [
+      "report",
+      "notification"
+    ]
+  },
+  "DuplicatesMerged": {
+    "routingKey": "workflow.duplicates.merged",
+    "producer": "workflow-service",
+    "consumers": [
+      "report",
+      "notification"
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000002",
+  "eventType": "AIAnalysisCompleted",
+  "schemaVersion": 1,
+  "occurredAt": "2026-01-01T12:00:00Z",
+  "producer": "ai-service",
+  "correlationId": "00000000-0000-4000-8000-000000000101",
+  "causationId": "00000000-0000-4000-8000-000000000001",
+  "data": {
+    "reportId": "00000000-0000-4000-8000-000000000101",
+    "predictedCategory": {
+      "code": "POTHOLE",
+      "confidence": 0.94
+    },
+    "predictedSeverity": {
+      "level": "HIGH",
+      "confidence": 0.81
+    },
+    "imageEmbeddingReference": "fixtures/report-101/embedding.npy",
+    "possibleDuplicate": true,
+    "similarReports": [
+      {
+        "reportId": "00000000-0000-4000-8000-000000000103",
+        "imageSimilarity": 0.87,
+        "textSimilarity": 0.81,
+        "distanceMeters": 12
+      }
+    ],
+    "modelVersion": "fixture-v1"
+  }
+}

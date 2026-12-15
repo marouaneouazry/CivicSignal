@@ -1,0 +1,511 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civicsignal.example/schemas/events/v1/event.schema.json",
+  "title": "CivicSignal event envelope v1",
+  "type": "object",
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "eventType": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?(Z|\\+00:00)$"
+    },
+    "producer": {
+      "type": "string"
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "causationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "eventId",
+    "eventType",
+    "schemaVersion",
+    "occurredAt",
+    "producer",
+    "correlationId",
+    "data"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "ReportCreated": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "userId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "imageKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true
+        },
+        "latitude": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "longitude": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]+)?(Z|\\+00:00)$"
+        }
+      },
+      "required": [
+        "reportId",
+        "userId",
+        "imageKeys",
+        "latitude",
+        "longitude",
+        "description",
+        "createdAt"
+      ],
+      "additionalProperties": true
+    },
+    "AIAnalysisCompleted": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "predictedCategory": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "code",
+            "confidence"
+          ],
+          "additionalProperties": true
+        },
+        "predictedSeverity": {
+          "type": "object",
+          "properties": {
+            "level": {
+              "enum": [
+                "LOW",
+                "MEDIUM",
+                "HIGH",
+                "CRITICAL"
+              ]
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "level",
+            "confidence"
+          ],
+          "additionalProperties": true
+        },
+        "imageEmbeddingReference": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "possibleDuplicate": {
+          "type": "boolean"
+        },
+        "similarReports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reportId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "imageSimilarity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "textSimilarity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "distanceMeters": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "reportId",
+              "imageSimilarity",
+              "textSimilarity",
+              "distanceMeters"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "modelVersion": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "reportId",
+        "predictedCategory",
+        "predictedSeverity",
+        "imageEmbeddingReference",
+        "possibleDuplicate",
+        "similarReports",
+        "modelVersion"
+      ],
+      "additionalProperties": true
+    },
+    "AIAnalysisFailed": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        }
+      },
+      "required": [
+        "reportId",
+        "reason",
+        "attempts"
+      ],
+      "additionalProperties": true
+    },
+    "ReportValidated": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "severity": {
+          "enum": [
+            "LOW",
+            "MEDIUM",
+            "HIGH",
+            "CRITICAL"
+          ]
+        },
+        "priority": {
+          "enum": [
+            "P1",
+            "P2",
+            "P3",
+            "P4"
+          ]
+        },
+        "validatedBy": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "workflowRevision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "reportId",
+        "category",
+        "severity",
+        "priority",
+        "validatedBy",
+        "workflowRevision"
+      ],
+      "additionalProperties": true
+    },
+    "ReportAssigned": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "departmentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "agentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "dueDate": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workflowRevision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "reportId",
+        "departmentId",
+        "agentId",
+        "dueDate",
+        "workflowRevision"
+      ],
+      "additionalProperties": true
+    },
+    "ReportStatusChanged": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "oldStatus": {
+          "enum": [
+            "SUBMITTED",
+            "UNDER_ANALYSIS",
+            "AWAITING_VALIDATION",
+            "ASSIGNED",
+            "IN_PROGRESS",
+            "RESOLVED",
+            "REJECTED"
+          ]
+        },
+        "newStatus": {
+          "enum": [
+            "SUBMITTED",
+            "UNDER_ANALYSIS",
+            "AWAITING_VALIDATION",
+            "ASSIGNED",
+            "IN_PROGRESS",
+            "RESOLVED",
+            "REJECTED"
+          ]
+        },
+        "changedBy": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workflowRevision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "reportId",
+        "oldStatus",
+        "newStatus",
+        "changedBy",
+        "comment",
+        "workflowRevision"
+      ],
+      "additionalProperties": true
+    },
+    "DuplicatesMerged": {
+      "type": "object",
+      "properties": {
+        "canonicalReportId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "mergedReportIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "workflowRevision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "canonicalReportId",
+        "mergedReportIds",
+        "workflowRevision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "eventType": {
+          "const": "ReportCreated"
+        },
+        "producer": {
+          "const": "report-service"
+        },
+        "data": {
+          "$ref": "#/$defs/ReportCreated"
+        }
+      }
+    },
+    {
+      "properties": {
+        "eventType": {
+          "const": "AIAnalysisCompleted"
+        },
+        "producer": {
+          "const": "ai-service"
+        },
+        "data": {
+          "$ref": "#/$defs/AIAnalysisCompleted"
+        }
+      }
+    },
+    {
+      "properties": {
+        "eventType": {
+          "const": "AIAnalysisFailed"
+        },
+        "producer": {
+          "const": "ai-service"
+        },
+        "data": {
+          "$ref": "#/$defs/AIAnalysisFailed"
+        }
+      }
+    },
+    {
+      "properties": {
+        "eventType": {
+          "const": "ReportValidated"
+        },
+        "producer": {
+          "const": "workflow-service"
+        },
+        "data": {
+          "$ref": "#/$defs/ReportValidated"
+        }
+      }
+    },
+    {
+      "properties": {
+        "eventType": {
+          "const": "ReportAssigned"
+        },
+        "producer": {
+          "const": "workflow-service"
+        },
+        "data": {
+          "$ref": "#/$defs/ReportAssigned"
+        }
+      }
+    },
+    {
+      "properties": {
+        "eventType": {
+          "const": "ReportStatusChanged"
+        },
+        "producer": {
+          "const": "workflow-service"
+        },
+        "data": {
+          "$ref": "#/$defs/ReportStatusChanged"
+        }
+      }
+    },
+    {
+      "properties": {
+        "eventType": {
+          "const": "DuplicatesMerged"
+        },
+        "producer": {
+          "const": "workflow-service"
+        },
+        "data": {
+          "$ref": "#/$defs/DuplicatesMerged"
+        }
+      }
+    }
+  ]
+}

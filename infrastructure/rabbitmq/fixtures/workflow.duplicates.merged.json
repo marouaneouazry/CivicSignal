@@ -1,0 +1,16 @@
+{
+  "eventId": "00000000-0000-4000-8000-000000000007",
+  "eventType": "DuplicatesMerged",
+  "schemaVersion": 1,
+  "occurredAt": "2026-01-01T12:00:00Z",
+  "producer": "workflow-service",
+  "correlationId": "00000000-0000-4000-8000-000000000101",
+  "causationId": "00000000-0000-4000-8000-000000000001",
+  "data": {
+    "canonicalReportId": "00000000-0000-4000-8000-000000000101",
+    "mergedReportIds": [
+      "00000000-0000-4000-8000-000000000103"
+    ],
+    "workflowRevision": 5
+  }
+}
