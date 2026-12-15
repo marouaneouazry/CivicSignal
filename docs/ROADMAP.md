@@ -1,6 +1,8 @@
 # CivicSignal roadmap
 
-## December 14, 2026 audit
+## December 14, 2026 audit (historical pre-setup)
+
+For current status, consult [PROGRESS.md](PROGRESS.md). This audit predates merged Auth and contracts work.
 
 The pre-setup remote `main` tip was `36dfaa732d8fadc54ecbf1b13b402c8be12732c0`, the initial release. Git showed no later commits or local source changes. The [November progress report](PROGRESS.md) records earlier runtime checks.
 
@@ -23,7 +25,7 @@ The [v2.1 UML and architecture specification](CivicSignal_Conception_UML_Archite
 | 4. Assisted analysis | EF05–07, EF09 and EF15. In parallel with phases 1–3, record dataset rights, labels and evaluation splits. Integrate models after photo storage and event handling are available. | Versioned classification and severity results have reproducible evaluation metrics. Duplicate candidates include supporting evidence and require authorized review. Staff can correct suggestions. Failed analysis reaches a retry or manual review path. Cost estimates state their source or indicate unavailability. |
 | 5. Release verification | Depends on the complete citizen and staff flows. | A fresh environment can reproduce migrations and deployment. A smoke test covers submission, review, assignment, notification and closure. Documentation records supported behavior and known limits. |
 
-## Proposed ownership
+## Historical proposed ownership (superseded by [TEAM.md](TEAM.md))
 
 | Developer | Primary ownership | First task |
 | --- | --- | --- |
@@ -31,4 +33,4 @@ The [v2.1 UML and architecture specification](CivicSignal_Conception_UML_Archite
 | Yazid | Workflow, Notification, municipal dashboard and AI service | Define Workflow state transitions and event fixtures, then implement its internal state model and tests while assembling the AI evaluation plan. |
 | Both | Shared Angular library, API and event schemas, infrastructure, compatibility checks and release decisions | Review shared contracts and agree on acceptance tests before implementing endpoints or consumers. |
 
-Take ownership as a proposal for the students to confirm. The service owner reviews cross-service changes, and the other student reviews each PR. See the [contribution guide](../CONTRIBUTING.md) for branch and review rules.
+The prior proposal is retained for history; use TEAM.md for the agreed assignments. The service owner reviews cross-service changes, and the other student reviews each PR. See the [contribution guide](../CONTRIBUTING.md) for branch and review rules.
