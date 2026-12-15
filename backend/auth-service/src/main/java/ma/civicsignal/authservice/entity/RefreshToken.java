@@ -70,4 +70,14 @@ public class RefreshToken {
     public boolean isRevoked() {
         return revoked;
     }
+
+    public boolean wasUsed() {
+        return usedAt != null;
+    }
+
+    public void markUsed(Instant now) {
+        usedAt = now;
+        revoked = true;
+        revokedAt = now;
+    }
 }

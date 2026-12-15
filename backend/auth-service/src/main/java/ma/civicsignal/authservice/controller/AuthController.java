@@ -8,18 +8,20 @@ import ma.civicsignal.authservice.dto.Credentials;
 import ma.civicsignal.authservice.dto.RegisterRequest;
 import ma.civicsignal.authservice.dto.SessionResponse;
 import ma.civicsignal.authservice.dto.UserResponse;
+import ma.civicsignal.authservice.exception.AuthFailure;
 import ma.civicsignal.authservice.service.AuthService;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping(path = "/auth", consumes = MediaType.APPLICATION_JSON_VALUE)
+@RequestMapping("/auth")
 public class AuthController {
     private final AuthService auth;
     private final AuthRequestGuard guard;
@@ -29,17 +31,42 @@ public class AuthController {
         this.guard = guard;
     }
 
-    @PostMapping("/register")
+    @PostMapping(path = "/register", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<UserResponse> register(@Valid @RequestBody RegisterRequest body, HttpServletRequest request) {
         guard.check(AuthRequestGuard.Operation.REGISTER, request.getRemoteAddr(), request.getHeader(HttpHeaders.ORIGIN));
         var user = auth.register(body);
         return ResponseEntity.created(URI.create("/api/users/" + user.id())).cacheControl(CacheControl.noStore()).body(user);
     }
 
-    @PostMapping("/login")
+    @PostMapping(path = "/login", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<SessionResponse> login(@Valid @RequestBody Credentials body, HttpServletRequest request) {
         guard.check(AuthRequestGuard.Operation.LOGIN, request.getRemoteAddr(), request.getHeader(HttpHeaders.ORIGIN));
-        var result = auth.login(body);
+        return sessionResponse(auth.login(body));
+    }
+
+    @PostMapping("/refresh")
+    public ResponseEntity<SessionResponse> refresh(
+            @CookieValue(name = AuthService.REFRESH_COOKIE_NAME, required = false) String refreshValue,
+            HttpServletRequest request) {
+        guard.checkOrigin(request.getHeader(HttpHeaders.ORIGIN), refreshValue != null);
+        var result = auth.refresh(refreshValue)
+                .orElseThrow(() -> new AuthFailure(AuthFailure.Reason.INVALID_REFRESH_TOKEN));
+        return sessionResponse(result);
+    }
+
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(
+            @CookieValue(name = AuthService.REFRESH_COOKIE_NAME, required = false) String refreshValue,
+            HttpServletRequest request) {
+        guard.checkOrigin(request.getHeader(HttpHeaders.ORIGIN), refreshValue != null);
+        auth.logout(refreshValue);
+        return ResponseEntity.noContent()
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, auth.expiredRefreshCookie().toString())
+                .build();
+    }
+
+    private ResponseEntity<SessionResponse> sessionResponse(AuthService.SessionResult result) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.SET_COOKIE, result.refreshCookie().toString())
