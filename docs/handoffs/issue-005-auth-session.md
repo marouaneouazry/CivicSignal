@@ -1,10 +1,10 @@
 # Issue 005 — Auth refresh rotation and logout
 
 - Issue [#5](https://github.com/marouaneouazry/CivicSignal/issues/5).
-- PR [compare feature/auth-session with develop](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/auth-session).
+- PR [#32](https://github.com/marouaneouazry/CivicSignal/pull/32).
 - Responsible developer Marouane (@marouaneouazry). Reviewer Yazid (@yazidixon).
 - Branch `feature/auth-session` from develop `8a5f52d1aa16e46e683ef53830ad74db5c90e0d0`.
-- Status on December 15, 2026. Implementation ready for PR review. Issue #4's login dependency is merged in PR #30.
+- Status on December 15, 2026. PR open with Yazid's review requested. Issue #4's login dependency is merged in PR #30.
 
 ## Implementation and decisions
 
@@ -22,7 +22,8 @@ Refresh and logout lock the account row before loading token state, serializing 
 
 - Auth `.\mvnw.cmd -B -ntp -o verify` with the local Maven cache and disposable PostgreSQL 17.12 passed with four tests and zero skips. Tests cover registration/login, schema persistence, concurrent refresh and committed replay revocation, absolute expiry, Origin checks, invalid and disabled sessions, and idempotent logout. Two concurrent refresh requests produced one replacement row, and revocation left an independent family usable.
 - The CI assertion accepted all three real Surefire reports and rejected a synthetic skipped session report. Actionlint and the migration diff check passed.
-- Local runtime smoke check with `docker compose up -d --wait postgres`, a disposable signing key and isolated Auth/Eureka ports passed. Auth and Eureka health were UP and Eureka listed AUTH-SERVICE as UP. Hosted checks will be recorded after the PR run.
+- Local runtime smoke check with `docker compose up -d --wait postgres`, a disposable signing key and isolated Auth/Eureka ports passed. Auth and Eureka health were UP and Eureka listed AUTH-SERVICE as UP.
+- Hosted [Java](https://github.com/marouaneouazry/CivicSignal/actions/runs/49587115012), [Angular](https://github.com/marouaneouazry/CivicSignal/actions/runs/49587115253) and [FastAPI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49587115031) checks passed for implementation commit `9fa7bed`. The [Auth job](https://github.com/marouaneouazry/CivicSignal/actions/runs/49587115012/job/152693994602) ran all four tests with zero skips, including both session cases. See [PR checks](https://github.com/marouaneouazry/CivicSignal/pull/32/checks) for the latest results.
 
 ## Security and privacy
 
