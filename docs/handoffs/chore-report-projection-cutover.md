@@ -2,7 +2,7 @@
 
 - Related to [Issue #11](https://github.com/marouaneouazry/CivicSignal/issues/11), [Issue #13](https://github.com/marouaneouazry/CivicSignal/issues/13) and [coordination with Yazid](https://github.com/marouaneouazry/CivicSignal/issues/11#issuecomment-7788314972).
 - Branch `chore/report-projection-cutover` from `origin/develop` at `17ae6a6`, the squash merge of [PR #52](https://github.com/marouaneouazry/CivicSignal/pull/52). Marouane is the cutover approver and Yazid is the reviewer.
-- [Draft PR comparison](https://github.com/marouaneouazry/CivicSignal/compare/develop...chore/report-projection-cutover?expand=1). Preparation only. Leave `REPORT_PROJECTION_ENABLED=false` pending explicit approval.
+- [Draft PR #55](https://github.com/marouaneouazry/CivicSignal/pull/55) and [hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/55/checks). Preparation only. Leave `REPORT_PROJECTION_ENABLED=false` pending explicit approval.
 
 ## Read-only evidence
 
