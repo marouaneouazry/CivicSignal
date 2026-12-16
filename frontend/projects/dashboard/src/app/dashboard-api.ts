@@ -20,6 +20,9 @@ export interface ReportDetail { description:string; latitude:number; longitude:n
 interface Session { accessToken:string }
 export function errorText(error:unknown):string {
   if (error instanceof HttpErrorResponse) {
+    if (error.status === 409 && error.error?.code === 'ANALYSIS_TIMEOUT_NOT_ELAPSED') {
+      return 'Le délai d’analyse n’est pas encore écoulé. Réessayez dans un instant.';
+    }
     if (error.status === 409) return 'Le dossier a changé ou cette transition est interdite. Rechargez le dossier avant de réessayer.';
     if (error.status === 403) return 'Accès refusé pour votre rôle ou périmètre.';
     if (error.status === 404) return 'Dossier introuvable.';

@@ -119,6 +119,17 @@ class GatewayAuthorizationTest {
             assertReportUploadLimit(http, gateway, citizen);
             assertThat(forwarded).hasValue(7);
             assertThat(uploadBytes).hasValue(3);
+
+            String manualReview = "/api/workflow/cases/00000000-0000-4000-8000-000000000001/manual-review";
+            assertDenied(send(http, request(gateway, manualReview, citizen)
+                    .POST(HttpRequest.BodyPublishers.noBody())), 403);
+            assertDenied(send(http, request(gateway, manualReview, agent)
+                    .POST(HttpRequest.BodyPublishers.noBody())), 403);
+            assertThat(send(http, request(gateway, manualReview, manager)
+                    .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, manualReview, admin)
+                    .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(forwarded).hasValue(9);
         } finally {
             upstream.stop(0);
         }

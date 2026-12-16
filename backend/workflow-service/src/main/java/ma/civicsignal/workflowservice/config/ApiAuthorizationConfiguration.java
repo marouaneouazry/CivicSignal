@@ -89,6 +89,7 @@ public class ApiAuthorizationConfiguration {
                         .requestMatchers(GET, "/workflow/pending-validation", "/stats/dashboard", "/departments").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(GET, "/workflow/cases").hasAnyRole("MANAGER", "ADMIN", "AGENT")
                         .requestMatchers(PUT, "/workflow/cases/{id}/validate").hasAnyRole("MANAGER", "ADMIN")
+                        .requestMatchers(POST, "/workflow/cases/{id}/manual-review").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(POST, "/workflow/cases/{id}/assign", "/workflow/duplicates/{id}/merge", "/workflow/duplicates/{id}/dismiss").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(GET, "/workflow/my-assignments").hasRole("AGENT")
                         .requestMatchers(PUT, "/workflow/cases/{id}/status").hasAnyRole("AGENT", "MANAGER", "ADMIN")

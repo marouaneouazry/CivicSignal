@@ -9,6 +9,13 @@
 <article class="card stack"><h2>Analyse assistée</h2>@if(r.detail.analysis;as a){<dl><dt>Catégorie proposée</dt><dd>{{a.predictedCategory.code}} ({{a.predictedCategory.confidence * 100 | number:'1.0-0'}} %)</dd><dt>Gravité proposée</dt><dd>{{severityLabels[a.predictedSeverity.level]}} ({{a.predictedSeverity.confidence * 100 | number:'1.0-0'}} %)</dd><dt>Modèle</dt><dd>{{a.modelVersion}}</dd><dt>Doublons possibles</dt><dd>{{a.similarReports.length}}</dd></dl>}@else{<p>Aucune analyse disponible.</p>}</article></div>
 @if(feedback()){<p role="status">{{feedback()}}</p>}@if(actionError()){<p role="alert">{{actionError()}}</p><button (click)="load()">Recharger le dossier</button>}
 @if(optionsError()){<p role="alert">{{optionsError()}}</p>}
+@if(api.manager()&&r.detail.status==='UNDER_ANALYSIS'){
+  <article class="card stack">
+    <h2>Revue manuelle</h2>
+    <p>Si le délai d’analyse est écoulé, ouvrez la revue pour choisir la catégorie et la gravité du signalement.</p>
+    <button type="button" [disabled]="busy()" (click)="requestManualReview()">Ouvrir la revue manuelle</button>
+  </article>
+}
 @if(api.manager()&&r.detail.status==='AWAITING_VALIDATION'){<article class="card stack"><h2>Validation</h2>
 <label>Catégorie<select [(ngModel)]="category"><option value="">Choisir</option>@for(c of categories();track c.code){<option [value]="c.code">{{c.label}}</option>}</select></label>
 <label>Gravité<select [(ngModel)]="severity"><option value="">Choisir</option>@for(s of severities;track s){<option [value]="s">{{severityLabels[s]}}</option>}</select></label>

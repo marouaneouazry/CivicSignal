@@ -106,6 +106,15 @@ public class WorkflowReviewService {
     }
 
     @Transactional
+    public Case requestManualReview(Jwt jwt, UUID id) {
+        var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
+        var c = lock(id);
+        scope(actor, c, current(id));
+        lifecycle.requestManualReview(c.reportId(), actor.actor());
+        return view(id);
+    }
+
+    @Transactional
     public Case validate(Jwt jwt, UUID id, Validation input) {
         var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
         if (input == null || input.decision() == null) throw invalid("Decision is required");

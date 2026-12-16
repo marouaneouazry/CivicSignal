@@ -77,8 +77,9 @@ class WorkflowReviewTest {
                 "--spring.config.location=classpath:/application.yml","--spring.config.import=",
                 "--spring.datasource.url="+POSTGRES.getJdbcUrl(),"--spring.datasource.username="+POSTGRES.getUsername(),
                 "--spring.datasource.password="+POSTGRES.getPassword(),"--server.port=0","--eureka.client.enabled=false",
-                "--spring.cloud.discovery.enabled=false","--AUTH_JWKS_URI="+url+"/jwks",
+                "--spring.cloud.discovery.enabled=false","--civicsignal.messaging.enabled=false","--AUTH_JWKS_URI="+url+"/jwks",
                 "--AUTH_JWT_ISSUER=https://auth.example.test","--AUTH_JWT_AUDIENCE=test-workflow",
+                "--WORKFLOW_ANALYSIS_TIMEOUT_SECONDS=3600",
                 "--WORKFLOW_AUTH_URL="+url,"--WORKFLOW_REPORT_URL="+url,"--WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE="+keyFile);
              var http=HttpClient.newHttpClient()) {
             String base="http://127.0.0.1:"+((WebServerApplicationContext)app).getWebServer().getPort();
@@ -179,6 +180,75 @@ class WorkflowReviewTest {
             assertEquals("REJECTED",expect(http,base,mgr,"PUT","/workflow/cases/"+rejectId+"/validate",
                     Map.of("decision","REJECT","reason","Duplicate fixture"),200).path("status").asText());
             expect(http,base,mgr,"POST","/workflow/cases/"+rejectId+"/assign",assignment,409);
+
+            UUID manualReport = UUID.randomUUID();
+            lifecycle.applyEvent(UUID.randomUUID(), manualReport, REPORT_CREATED);
+            UUID manualId = UUID.fromString(expect(http, base, mgr, "GET",
+                    "/workflow/cases?reportId=" + manualReport, null, 200).path("id").asText());
+            String manualRoot = "/workflow/cases/" + manualId;
+            String fallback = manualRoot + "/manual-review";
+            expect(http, base, ag, "POST", fallback, null, 403);
+            assertEquals("ANALYSIS_TIMEOUT_NOT_ELAPSED", expect(http, base, mgr, "POST", fallback, null, 409)
+                    .path("code").asText());
+            assertEquals(1, countRoute(db, manualId, "workflow.status.changed"));
+            db.update("""
+                    UPDATE workflow.status_history SET changed_at = now() - interval '2 hours'
+                    WHERE case_id = ? AND trigger = 'REPORT_CREATED'
+                    """, manualId);
+            STAFF.put(manager, Map.of("id", manager, "enabled", false, "roles", List.of("MANAGER"),
+                    "departmentId", department));
+            expect(http, base, mgr, "POST", fallback, null, 403);
+            staff(manager, "MANAGER", department);
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var one = pool.submit(() -> request(http, base, mgr, "POST", fallback, null));
+                var two = pool.submit(() -> request(http, base, mgr, "POST", fallback, null));
+                var responses = List.of(one.get(), two.get());
+                assertEquals(List.of(200, 409), responses.stream().map(HttpResponse::statusCode).sorted().toList());
+                var opened = JSON.readTree(responses.stream().filter(r -> r.statusCode() == 200).findFirst().orElseThrow().body());
+                assertEquals("AWAITING_VALIDATION", opened.path("status").asText());
+                assertFalse(opened.hasNonNull("analysis"));
+                assertFalse(opened.hasNonNull("validatedBy"));
+            }
+            assertEquals(manager, db.queryForObject("""
+                    SELECT requested_by FROM workflow.status_history
+                    WHERE case_id = ? AND trigger = 'ANALYSIS_TIMED_OUT' AND actor_role = 'SYSTEM' AND revision = 2
+                    """, UUID.class, manualId));
+            assertEquals(2, countRoute(db, manualId, "workflow.status.changed"));
+            expect(http, base, mgr, "POST", manualRoot + "/assign", assignment, 409);
+            expect(http, base, mgr, "PUT", manualRoot + "/validate",
+                    Map.of("decision", "APPROVE", "categoryCode", "INACTIVE", "severity", "LOW"), 400);
+            var manualApproval = expect(http, base, mgr, "PUT", manualRoot + "/validate",
+                    Map.of("decision", "APPROVE", "categoryCode", "POTHOLE", "severity", "LOW"), 200);
+            assertEquals("P2", manualApproval.path("priority").asText());
+            assertEquals(manager.toString(), manualApproval.path("validatedBy").asText());
+            assertFalse(manualApproval.hasNonNull("analysis"));
+            expect(http, base, mgr, "POST", manualRoot + "/assign", assignment, 201);
+            expect(http, base, outsider, "POST", fallback, null, 403);
+            expect(http, base, adm, "POST", fallback, null, 409);
+            assertEquals(1, countRoute(db, manualId, "workflow.validated"));
+            assertEquals(1, countRoute(db, manualId, "workflow.assigned"));
+
+            UUID raceReport = UUID.randomUUID();
+            lifecycle.applyEvent(UUID.randomUUID(), raceReport, REPORT_CREATED);
+            UUID raceId = UUID.fromString(expect(http, base, mgr, "GET",
+                    "/workflow/cases?reportId=" + raceReport, null, 200).path("id").asText());
+            db.update("""
+                    UPDATE workflow.status_history SET changed_at = now() - interval '2 hours'
+                    WHERE case_id = ? AND trigger = 'REPORT_CREATED'
+                    """, raceId);
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var requested = pool.submit(() -> request(http, base, adm, "POST",
+                        "/workflow/cases/" + raceId + "/manual-review", null).statusCode());
+                var outcome = pool.submit(() -> lifecycle.applyEvent(UUID.randomUUID(), raceReport, ANALYSIS_FAILED));
+                int statusCode = requested.get();
+                assertTrue(statusCode == 200 || statusCode == 409);
+                assertEquals(statusCode == 200 ? WorkflowLifecycle.EventResult.IGNORED_AFTER_MANUAL_REVIEW
+                        : WorkflowLifecycle.EventResult.APPLIED, outcome.get());
+                assertEquals(statusCode == 200 ? admin : null, db.queryForObject(
+                        "SELECT requested_by FROM workflow.status_history WHERE case_id = ? AND revision = 2",
+                        UUID.class, raceId));
+            }
+            assertEquals(2, countRoute(db, raceId, "workflow.status.changed"));
         } finally { upstream.stop(0);STAFF.clear(); }
     }
     private static void staff(UUID id,String role,UUID department) {

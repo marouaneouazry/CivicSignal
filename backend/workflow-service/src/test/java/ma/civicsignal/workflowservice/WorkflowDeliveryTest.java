@@ -13,12 +13,16 @@ import java.util.UUID;
 import ma.civicsignal.workflowservice.messaging.Broker;
 import ma.civicsignal.workflowservice.messaging.WorkflowConsumer;
 import ma.civicsignal.workflowservice.messaging.WorkflowOutboxDispatcher;
+import ma.civicsignal.workflowservice.service.WorkflowLifecycle;
+import ma.civicsignal.workflowservice.service.WorkflowStateMachine.Actor;
+import ma.civicsignal.workflowservice.service.WorkflowStateMachine.Role;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.containers.wait.strategy.WaitAllStrategy;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -38,7 +42,9 @@ class WorkflowDeliveryTest {
     static final GenericContainer<?> RABBIT = new GenericContainer<>(DockerImageName.parse(
             "rabbitmq:4.2.9-management@sha256:ccc474914a27f60b402c0945847b4b95987968525bc608a25f91b4baab299055"))
             .withEnv("RABBITMQ_DEFAULT_USER", "workflow_test").withEnv("RABBITMQ_DEFAULT_PASS", BROKER_PASSWORD)
-            .withExposedPorts(5672).waitingFor(Wait.forListeningPort());
+            .withExposedPorts(5672).waitingFor(new WaitAllStrategy()
+                    .withStrategy(Wait.forListeningPort())
+                    .withStrategy(Wait.forLogMessage(".*Server startup complete.*\\n", 1)));
 
     @BeforeAll
     static void provision() throws Exception {
@@ -75,6 +81,7 @@ class WorkflowDeliveryTest {
                 "--spring.datasource.password=" + PASSWORD,
                 "--RABBITMQ_HOST=" + RABBIT.getHost(), "--RABBITMQ_PORT=" + RABBIT.getMappedPort(5672),
                 "--RABBITMQ_USER=workflow_test", "--RABBITMQ_PASSWORD=" + BROKER_PASSWORD,
+                "--civicsignal.messaging.enabled=false",
                 "--server.port=0", "--eureka.client.enabled=false", "--spring.cloud.discovery.enabled=false");
              var conn = connection(); var channel = conn.createChannel()) {
             var db = app.getBean(JdbcTemplate.class);
@@ -151,6 +158,41 @@ class WorkflowDeliveryTest {
             await(() -> channel.messageCount("civicsignal.workflow.dlq") == 1, 10);
             assertEquals(malformed.toString(), channel.basicGet("civicsignal.workflow.dlq", true).getProps().getMessageId());
             assertEquals(0, count(db, "delivery_attempts", malformed));
+
+            // The case timed out through manual review. Late outcomes commit as consumed without exposing suggestions.
+            db.update("""
+                    UPDATE workflow.status_history SET changed_at = now() - interval '2 hours'
+                    WHERE case_id = (SELECT id FROM workflow.workflow_cases WHERE report_id = ?)
+                      AND trigger = 'REPORT_CREATED'
+                    """, crashReport);
+            var lifecycle = app.getBean(WorkflowLifecycle.class);
+            var requester = new Actor(Role.MANAGER, UUID.randomUUID());
+            var manual = lifecycle.requestManualReview(crashReport, requester);
+            UUID lateFailure = UUID.randomUUID(), lateCompletion = UUID.randomUUID();
+            byte[] lateFailureBody = body(json, lateFailure, crashReport, false);
+            byte[] lateCompletionBody = json.writeValueAsBytes(Map.of("eventId", lateCompletion.toString(),
+                    "eventType", "AIAnalysisCompleted", "schemaVersion", 1, "occurredAt", Instant.now().toString(),
+                    "producer", "ai-service", "correlationId", crashReport.toString(),
+                    "data", Map.of("reportId", crashReport.toString(), "predictedCategory", Map.of("code", "POTHOLE", "confidence", 0.9),
+                            "predictedSeverity", Map.of("level", "HIGH", "confidence", 0.8), "modelVersion", "synthetic-fixture",
+                            "imageEmbeddingReference", "fixture/embedding", "possibleDuplicate", false, "similarReports", java.util.List.of())));
+            send(broker, conn, "ai.analysis.failed", lateFailure, lateFailureBody);
+            assertTrue(consumer.pollOne());
+            send(broker, conn, "ai.analysis.completed", lateCompletion, lateCompletionBody);
+            assertTrue(consumer.pollOne());
+            send(broker, conn, "ai.analysis.completed", lateCompletion, lateCompletionBody);
+            assertTrue(consumer.pollOne());
+            for (var late : java.util.List.of(lateFailure, lateCompletion)) {
+                assertEquals("DONE", disposition(db, late));
+                assertEquals(1, attempt(db, late));
+                assertEquals(1, count(db, "processed_events", late));
+                assertEquals(0, count(db, "analysis_inbox", late));
+            }
+            assertEquals(manual.revision(), db.queryForObject(
+                    "SELECT workflow_revision FROM workflow.workflow_cases WHERE id = ?", Long.class, manual.id()));
+            assertEquals(2, db.queryForObject(
+                    "SELECT count(*) FROM workflow.event_outbox WHERE case_id = ?", Integer.class, manual.id()));
+            assertEquals(0, channel.messageCount("civicsignal.workflow.dlq"));
         }
     }
 
