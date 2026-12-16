@@ -1,7 +1,7 @@
 # Issue 016 — Dashboard photo previews and comment history
 
 - [Issue #16](https://github.com/marouaneouazry/CivicSignal/issues/16), scoped to the December 17 supervisor demonstration.
-- [Branch comparison](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/dashboard-report-detail).
+- [Draft PR #50 to develop](https://github.com/marouaneouazry/CivicSignal/pull/50), with Yazid's review requested.
 - Branch `feature/dashboard-report-detail` from develop `753725b`. [Coordination note for Yazid](https://github.com/marouaneouazry/CivicSignal/issues/16#issuecomment-7784504201).
 
 ## Implementation
@@ -23,3 +23,4 @@ The dashboard reads municipal comments in chronological pages and refreshes the 
 - Gateway and Workflow `mvnw.cmd -B -ntp -o verify` passed. Workflow ran eight tests with zero skips and used disposable PostgreSQL and RabbitMQ. The comment assertions cover empty history, pagination, authored records, no-store, revoked and reassigned agents, cross-department managers and citizen denial. The targeted Report staff photo test passed with disposable PostGIS and MinIO.
 - A mobile-width Edge smoke against two disposable HTTP fixture servers verified that the attachment response renders inline in the gallery, the dialog opens and dismisses with Escape, expired URLs are withheld until renewed, and posted comments appear as text without expanding the layout. This smoke used mocked API responses.
 - A read-only comparison verified all 59 persistent RabbitMQ payload hashes and positions match the isolation incident inventory, with zero consumers and zero unacknowledged deliveries across all 16 queues.
+- The first [hosted Java run](https://github.com/marouaneouazry/CivicSignal/actions/runs/49898204074) stopped the Report job at Docker Buildx setup, before the MinIO build and Maven tests. The targeted local Report integration test passed. See [PR #50 checks](https://github.com/marouaneouazry/CivicSignal/pull/50/checks) for the current head.
