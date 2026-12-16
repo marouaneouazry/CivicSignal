@@ -23,5 +23,17 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - name: Validate event schemas and synthetic fixtures
         run: python -m unittest -v test_contracts
+      - name: Test registry retry and diagnostics
+        working-directory: infrastructure/ci
+        run: python -m unittest -v test_pull_images
+      - name: Configure Docker Hub authentication
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/docker-hub-auth
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Retrieve disposable RabbitMQ image
+        working-directory: .
+        run: python infrastructure/ci/pull_images.py rabbitmq
       - name: Real RabbitMQ routing, retry and dead-letter tests
         run: python -m unittest -v test_broker
