@@ -49,6 +49,7 @@ ai-service/
 infrastructure/
   postgres/               Database bootstrap script
   minio/                  Pinned MinIO source build
+  local-dev/              Windows setup and application lifecycle scripts
 docs/                     Original project specifications
 ```
 
@@ -77,6 +78,21 @@ Clone the repository before running the setup commands.
 git clone https://github.com/marouaneouazry/CivicSignal.git
 Set-Location CivicSignal
 ```
+
+## Windows local development
+
+Open PowerShell 7.4 or newer, start Docker Desktop, and run these commands from the repository root.
+
+```powershell
+.\infrastructure\local-dev\Setup.ps1
+.\infrastructure\local-dev\Start.ps1
+# Stop the applications and keep infrastructure running
+.\infrastructure\local-dev\Stop.ps1
+# Or stop both the applications and infrastructure while retaining volumes
+.\infrastructure\local-dev\Stop.ps1 -Infrastructure
+```
+
+The scripts verify the service databases, provision RabbitMQ topology, private MinIO access and persistent signing keys, then launch the six Java services and both Angular apps. Use [the Windows local development guide](docs/LOCAL-DEVELOPMENT.md) for prerequisites, existing `.env` and key adoption, and troubleshooting. The following sections describe manual startup.
 
 ## Run the web interfaces
 

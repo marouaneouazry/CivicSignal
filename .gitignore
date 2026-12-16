@@ -10,6 +10,7 @@ secrets/
 credentials.json
 *-credentials.json
 *.pem
+*.jwk
 *.key
 *.p12
 *.pfx
@@ -26,11 +27,13 @@ coverage/
 .angular/
 .maven-cache/
 .verification/
+/.local-dev/
 .cache/
 *.tsbuildinfo
 
 # Python environments and caches
 .venv/
+.venv-*/
 venv/
 __pycache__/
 .pytest_cache/
