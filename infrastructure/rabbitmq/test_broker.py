@@ -9,7 +9,7 @@ import pika
 
 from test_contracts import fixture
 from broker_fixture import connect_disposable
-from report_projection_cutover import provision, publish, verify_batch
+from report_projection_cutover import initialize_fresh, provision, publish, verify_batch
 from topology import (
     CONSUMERS, EVENTS, EVENT_EXCHANGE, RETRY_EXCHANGE, RETRY_DELAYS_MS,
     REPORT_PROJECTION, declare, dead_queue, queue_name, retry_key, retry_queue,
@@ -92,6 +92,8 @@ class BrokerTest(unittest.TestCase):
         notification = queue_name("notification")
         self.assertEqual(self.count(old_report), 1)
         self.assertEqual(self.count(notification), 1)
+        with self.assertRaises(ValueError):
+            initialize_fresh(self.channel)
         provision(self.channel)
         provision(self.channel)
         self.assertEqual(self.count(new_report), 0)

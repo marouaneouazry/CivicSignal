@@ -66,8 +66,8 @@ def run(container, *args, sql=None):
     return result.stdout.strip()
 
 
-def counters():
-    raw = run(BROKER, "rabbitmqctl", "-q", "list_queues", "-p", "/", "name", "type",
+def counters(broker=BROKER, vhost="/"):
+    raw = run(broker, "rabbitmqctl", "-q", "list_queues", "-p", vhost, "name", "type",
               "messages_ready", "messages_unacknowledged", "consumers")
     queues = {}
     for row in raw.splitlines():
@@ -82,12 +82,13 @@ def counters():
     return queues
 
 
-def peek(queue, count):
+def peek(queue, count, broker=BROKER, vhost="/"):
     # RabbitMQ 4.2.9 rabbit_quorum_queue:peek uses the same internal Raft
     # query but formats only 64 payload bytes. Hash the full body in-node.
     name = json.dumps(queue)
+    virtual_host = json.dumps(vhost)
     expr = f"""
-    {{ok,Q}} = rabbit_amqqueue:lookup(rabbit_misc:r(<<"/">>,queue,<<{name}>>)),
+    {{ok,Q}} = rabbit_amqqueue:lookup(rabbit_misc:r(<<{virtual_host}>>,queue,<<{name}>>)),
     Rows = lists:map(fun(Pos) ->
       {{ok,{{_,M}}}} = ra:aux_command(amqqueue:get_pid(Q), {{peek,Pos}}),
       C = mc:protocol_state(mc:prepare(read,mc:convert(mc_amqpl,M))),
@@ -105,7 +106,7 @@ def peek(queue, count):
                     <<"oldStatus">>,<<"newStatus">>],D)}}
     end,lists:seq(1,{count})), io:format("~s~n",[json:encode(Rows)]).
     """
-    output = run(BROKER, "rabbitmqctl", "-q", "eval", expr)
+    output = run(broker, "rabbitmqctl", "-q", "eval", expr)
     return [{"queue": queue, **row} for row in json.loads(output.splitlines()[0])]
 
 

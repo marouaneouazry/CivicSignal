@@ -1,7 +1,7 @@
 # Workflow-to-Report cutover preparation
 
 - Related to [Issue #11](https://github.com/marouaneouazry/CivicSignal/issues/11), [Issue #13](https://github.com/marouaneouazry/CivicSignal/issues/13) and [coordination with Yazid](https://github.com/marouaneouazry/CivicSignal/issues/11#issuecomment-7788314972).
-- Branch `chore/report-projection-cutover` from `origin/develop` at `17ae6a6`, the squash merge of [PR #52](https://github.com/marouaneouazry/CivicSignal/pull/52). Marouane is the cutover approver and Yazid is the reviewer.
+- Branch `chore/report-projection-cutover` began at `17ae6a6` after [PR #52](https://github.com/marouaneouazry/CivicSignal/pull/52) and now includes `b7f2ed2`, with PRs #53 and #54 merged. Marouane is the cutover approver and Yazid is the reviewer. [Review coordination](https://github.com/marouaneouazry/CivicSignal/pull/55#issuecomment-7788830987)
 - [Draft PR #55](https://github.com/marouaneouazry/CivicSignal/pull/55) and [hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/55/checks). Preparation only. Leave `REPORT_PROJECTION_ENABLED=false` pending explicit approval.
 
 ## Coordination with Yazid
@@ -14,7 +14,7 @@
 
 PR #53 owns the recovery assertions. PR #55 keeps the legacy queue fixture separate so the two test changes can merge without conflict. Both PRs must be represented in the candidate used for the final safety check. PR #54's inbox should follow its own rollout and must never be used as evidence that a citizen's Report projection caught up. Notification DLQ redrive remains a separate operator decision.
 
-I combined the two Report test diffs in an ignored scratch checkout and ran `ReportApiTest#projectsOutOfOrderWorkflowEventsAndReturnsOnlyPublicHistory` against disposable PostGIS, RabbitMQ and MinIO. The combined test passed with no skips. The snapshot-restore and browser gates remain pending.
+The combined Report recovery test passed with no skips against disposable PostGIS, RabbitMQ and MinIO before the two PRs were synchronized. The verification below covers the merged candidate.
 
 ## Read-only evidence
 
@@ -112,9 +112,26 @@ Before reopening the maintenance window, a count, hash, status or privacy mismat
 
 After producers resume, roll back adoption by disabling the projector and keeping the durable new queue bound. If the application build must be rolled back, leave Report V4 in place and keep this flag explicitly false on the older build, which would otherwise read the legacy queue. Do not restore the shared database over newer reports, erase watermarks or reset attempt ledgers. Rehearse any recovery against coordinated snapshots and use a separately approved forward correction if partial materialized data is wrong. A snapshot restore to a live target requires its own approval, a new maintenance boundary and a plan for post-snapshot writes.
 
+## Fresh installations
+
+For a new installation, create an empty, named RabbitMQ vhost and grant only its designated topology operator configure/write/read permissions. Keep applications stopped and `REPORT_PROJECTION_ENABLED=false`. Confirm the vhost has never received production traffic, inject the designated operator credentials through environment variables, then set `RABBITMQ_VHOST` to the new name and run the following. The command rejects the default vhost and checks the legacy lane counters before adding the Report-only lane. Run it again while the vhost is still empty to confirm idempotency. Verify the 20 durable quorum queues, distinct retry and DLQ bindings, and the replay exchange's single target. Configure every publisher and consumer in the fresh installation for that same vhost. Provisioning does not start the projector. Existing installations with history use the approved cutover procedure above.
+
+```powershell
+$env:RABBITMQ_VHOST = 'civicsignal-new'
+python infrastructure/rabbitmq/report_projection_cutover.py --fresh-vhost civicsignal-new
+```
+
+## Legacy queue retention
+
+While both lanes remain bound, normal events also accumulate in the legacy Report queue. Monitor its ready count, message bytes and broker disk headroom separately from the new projector. Keep the legacy queue and its dead-letter and retry queues intact during review. The first cutover does not need an unbind.
+
+After an approved stability period, take a fresh evidence inventory and coordinated recovery snapshot. In a separate reviewed topology change, stop automatic re-creation of the specific legacy bindings being retired, then remove only the legacy event bindings for status, validation and assignment. Verify that current events still reach the new Report lane and Notification and that legacy message positions, IDs and hashes remain intact. Keep the duplicate-merge binding until its replacement can handle that event type or a separate retention destination is approved. Keep the original queue and recovery artifacts under an agreed retention schedule with restricted access. Any eventual archive export or disposal needs its own reviewed procedure and approval. A queue purge is outside this plan.
+
 ## Rehearsal and limits
 
 - The metadata-only rehearsal selected six published Workflow events, five status transitions and one validation. The two live inspections matched each other on all 62 positions and hashes. All 59 earlier positions and hashes were still present.
-- Local Python contract and disposable RabbitMQ tests passed all 11 cases. The new test checks incompatible replay hashes and duplicate IDs, idempotent topology declaration, byte-identical replay with mandatory confirms, and live fanout. Replay left the synthetic legacy and Notification queue counts unchanged.
-- Local Report Maven executed 11 tests with zero skips or failures against isolated RabbitMQ, PostGIS and MinIO. The cutover test left a synthetic orphan in the old queue, reapplied identical event bytes, recovered on attempt two, dead-lettered on attempt three, and verified status filters, historical ordering, approval metadata, public-only notes and cross-citizen 404. The local `verify` build later failed at Windows JAR repackaging because the existing target JAR could not be renamed. Hosted Maven runs package from a fresh checkout.
-- The persistent maintenance freeze, backups, replay, Report V4 deployment, and consumer enablement remain approval-gated. Live inventory and metadata planning did not send any event or change a business record.
+- Local Python contract and disposable RabbitMQ tests passed all 11 cases. They verify rejection of an occupied legacy queue by the fresh initializer, byte-identical replay with mandatory confirms, and isolation from the legacy Report and Notification queues. The full fixture initialized the fresh named vhost twice with 20 empty quorum queues.
+- The full Edge rehearsal used built Angular applications and all six real Java services behind the disposable Gateway. It passed citizen submission and tracking, manager review and assignment, agent resolution, signed private photos and unsigned denial, a real SSE-driven inbox refresh, a 409 for another recipient's cursor, owner-only resolution notification and cross-citizen 404. The citizen received the public resolution note without staff identifiers or internal comments. Replay isolation was verified separately on the disposable broker.
+- After stopping the fixture writers, logical dumps of all four databases and a cold copy of the RabbitMQ node data were restored into independent disposable resources. The source and restored fingerprints matched across 31 application tables, eight outbox event IDs and body hashes, 20 queues, and all eight occupied queue positions and exact body hashes. Seven entries were in the fixture's legacy Report queue and one in its AI queue. An independent smaller restore also matched four tables, two outbox events and three queue positions.
+- Local Angular build and 31 tests passed across shared, dashboard and portal. Report's disposable Maven suites enforce status filters, revision and history ordering, idempotency, retry recovery, DLQ ceiling, and access scope. See the [hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/55/checks) for the merged candidate.
+- Reproduce both gates with the [disposable rehearsal](../../infrastructure/rehearsal/README.md). Persistent maintenance, backups, actual snapshot restore, replay, Report V4 deployment and consumer enablement still require the approved window. This run made no persistent queue or database modifications.

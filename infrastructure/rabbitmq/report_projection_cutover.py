@@ -3,13 +3,15 @@
 import base64
 import hashlib
 import json
+import argparse
+import os
 from uuid import UUID
 
 import pika
 
 from topology import (
-    EVENTS, EVENT_EXCHANGE, REPORT_PROJECTION, PROJECTION_REPLAY_EXCHANGE,
-    declare_lane, queue_name,
+    CONSUMERS, EVENTS, EVENT_EXCHANGE, REPORT_PROJECTION, PROJECTION_REPLAY_EXCHANGE,
+    RETRY_DELAYS_MS, connect, dead_queue, declare, declare_lane, queue_name, retry_queue,
 )
 
 
@@ -64,6 +66,19 @@ def provision(channel):
             channel.queue_bind(queue=queue_name(REPORT_PROJECTION), exchange=exchange, routing_key=route)
 
 
+def initialize_fresh(channel):
+    """Initialize an operator-provided empty vhost without activating any application."""
+    declare(channel)
+    for consumer in CONSUMERS:
+        queues = [queue_name(consumer), dead_queue(consumer)]
+        queues.extend(retry_queue(consumer, attempt) for attempt in RETRY_DELAYS_MS)
+        for queue in queues:
+            state = channel.queue_declare(queue=queue, passive=True).method
+            if state.message_count or state.consumer_count:
+                raise ValueError("Existing messages or consumers require the reviewed cutover procedure")
+    provision(channel)
+
+
 def verify_batch(approved, exported):
     """Read an approved metadata manifest and independent exact-byte outbox export."""
     by_id = {record["event_id"]: record for record in exported}
@@ -107,3 +122,19 @@ def publish(channel, batch):
             ),
             mandatory=True,
         )
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Initialize an empty projection vhost with applications stopped")
+    parser.add_argument("--fresh-vhost", required=True)
+    args = parser.parse_args()
+    if args.fresh_vhost in ("", "/") or args.fresh_vhost != os.environ.get("RABBITMQ_VHOST"):
+        parser.error("Use an explicitly named, newly created vhost matching RABBITMQ_VHOST")
+    with connect() as connection:
+        with connection.channel() as channel:
+            initialize_fresh(channel)
+    print("Fresh projection topology is ready. Consumer activation is a separate step.")
+
+
+if __name__ == "__main__":
+    main()
