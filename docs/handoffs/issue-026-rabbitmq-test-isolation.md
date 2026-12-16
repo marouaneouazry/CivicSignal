@@ -2,7 +2,7 @@
 
 - [Issue #26](https://github.com/marouaneouazry/CivicSignal/issues/26) and [coordination with Yazid](https://github.com/marouaneouazry/CivicSignal/issues/26#issuecomment-7779961221).
 - Branch `feature/integration-test-isolation` from develop `22c8776`, the squash merge of [PR #48](https://github.com/marouaneouazry/CivicSignal/pull/48).
-- [Branch comparison](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/integration-test-isolation).
+- [Draft PR #49 to develop](https://github.com/marouaneouazry/CivicSignal/pull/49), with Yazid's review requested.
 - Shared infrastructure and test task. Yazid owns broker and Workflow review. December 16, 2026.
 
 ## Root cause
@@ -59,3 +59,4 @@ This procedure is proposed only. Any projection seed, queue cutover, quarantine 
 - The Python contract and disposable-broker suites passed 10 tests with decoy development RabbitMQ settings, including the old opt-in flag.
 - Actionlint and diff checks passed for the changed workflows. Node syntax and fixture-marker checks passed against a temporary loopback server. The full browser write smoke requires its own disposable application stack and was outside this incident verification.
 - After all local suites, all 59 persistent queue positions and SHA-256 hashes matched the baseline. Notification ledger counts and both persistent Workflow statuses and validation fields also matched. The development applications remained stopped.
+- Implementation commit `5334a3b` triggered [Java CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49864824977) and [RabbitMQ CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49864824700). See the [PR checks](https://github.com/marouaneouazry/CivicSignal/pull/49/checks) for the current head.
