@@ -4,6 +4,18 @@
 - Branch `chore/report-projection-cutover` from `origin/develop` at `17ae6a6`, the squash merge of [PR #52](https://github.com/marouaneouazry/CivicSignal/pull/52). Marouane is the cutover approver and Yazid is the reviewer.
 - [Draft PR #55](https://github.com/marouaneouazry/CivicSignal/pull/55) and [hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/55/checks). Preparation only. Leave `REPORT_PROJECTION_ENABLED=false` pending explicit approval.
 
+## Coordination with Yazid
+
+| Evidence | What it covers for the cutover |
+| --- | --- |
+| [PR #53 recovery tests](https://github.com/marouaneouazry/CivicSignal/pull/53) | Reuse Yazid's assertions for an orphan delivered to the active projector, a changed body reusing a completed event ID, and a misleading public marker on a private rejection reason. Run them against the combined candidate so they exercise the new active lane. [Hosted Report check](https://github.com/marouaneouazry/CivicSignal/actions/runs/49925169590/job/153873969939) |
+| [PR #55 lane and replay tests](https://github.com/marouaneouazry/CivicSignal/pull/55) | Confirm the legacy queue is never read, replay preserves exact bytes and message ID, and the dedicated replay exchange leaves Notification counts and legacy queue counts intact. The projector still owns retry, idempotency and citizen read checks. |
+| [PR #54 staff inbox and SSE](https://github.com/marouaneouazry/CivicSignal/pull/54) | Uses existing recipient-scoped Notification APIs, bearer authentication and reconnect cursors. It adds no broker bindings, replay path, database migration or Report authorization changes. Deploy it independently. If it is in the candidate stack, verify on a disposable browser smoke that historical Report replay leaves the staff inbox unchanged and a new live notification refreshes only the intended recipient's inbox. [Hosted Angular check](https://github.com/marouaneouazry/CivicSignal/actions/runs/49925742037/job/153875966604) |
+
+PR #53 owns the recovery assertions. PR #55 keeps the legacy queue fixture separate so the two test changes can merge without conflict. Both PRs must be represented in the candidate used for the final safety check. PR #54's inbox should follow its own rollout and must never be used as evidence that a citizen's Report projection caught up. Notification DLQ redrive remains a separate operator decision.
+
+I combined the two Report test diffs in an ignored scratch checkout and ran `ReportApiTest#projectsOutOfOrderWorkflowEventsAndReturnsOnlyPublicHistory` against disposable PostGIS, RabbitMQ and MinIO. The combined test passed with no skips. The snapshot-restore and browser gates remain pending.
+
 ## Read-only evidence
 
 The initial inventory used the version-matched RabbitMQ 4.2.9 quorum peek path. It hashed the full body inside the RabbitMQ node, returning only event metadata. PostgreSQL queries used read-only, repeatable-read transactions. The broker had no registered consumers or unacknowledged deliveries. The inventory repeated the queue counters at the end. The last environment inspection found the flag unset in the root dotenv and the application default is false. [Incident handoff](issue-026-rabbitmq-test-isolation.md) · [Version-matched quorum peek implementation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_quorum_queue.erl#L1859-L1886)
@@ -34,7 +46,7 @@ Keep the legacy queue, its bindings, retries and DLQ as evidence. The Report pro
 ## Cutover procedure after approval
 
 1. Obtain explicit approval from Marouane and coordinate the maintenance window with Yazid. Verify the cutover PR is deployed from an approved revision and the Report process still has `REPORT_PROJECTION_ENABLED=false`. Pause citizen submissions and Workflow state transitions, allow legitimate pending work and both producer outboxes to drain, then stop publishers and projection workers. Keep no operator or scheduled writer active during capture. Check sizes, health, bindings, account permissions, and zero ready work in the Workflow main and retry queues before proceeding.
-2. Take coordinated database and broker recovery snapshots and verify restoration on isolated infrastructure. Protect the snapshots and any exact outbox bodies as sensitive data. Keep the original images, outbox records, queue copies, notification attempts and all business history. Do not use a definitions-only export as a queue data backup.
+2. Take coordinated database and broker recovery snapshots and verify restoration on isolated infrastructure. Before authorizing live replay, compare restored report and case counts, outbox IDs and hashes, ledger rows and queue hashes to the frozen boundary. Run a disposable browser smoke with a fresh citizen report, an authorized staff assignment and resolution, recipient-scoped history and signed photo access. Protect the snapshots and any exact outbox bodies as sensitive data. Keep the original images, outbox records, queue copies, notification attempts and all business history. Do not use a definitions-only export as a queue data backup.
 3. Generate a fresh inventory while the services are paused. Choose a new file name for each run. The input remains the pre-existing incident artifact.
 
    ```powershell

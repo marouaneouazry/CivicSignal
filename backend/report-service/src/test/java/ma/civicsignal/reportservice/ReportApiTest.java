@@ -419,9 +419,9 @@ class ReportApiTest {
             ch.exchangeDeclare("civicsignal.report-projection.replay", "direct", true);
             ch.queueBind("civicsignal.report-projection.events", "civicsignal.report-projection.replay", "workflow.status.changed");
             ch.queueDeclare("civicsignal.report.events", true, false, false, Map.of("x-queue-type", "quorum"));
-            UUID orphan = UUID.randomUUID();
-            broker.publish(conn, "", "civicsignal.report.events", orphan.toString(),
-                    projectionBody(orphan, UUID.randomUUID(), 1L, "ReportStatusChanged",
+            UUID legacyOrphan = UUID.randomUUID();
+            broker.publish(conn, "", "civicsignal.report.events", legacyOrphan.toString(),
+                    projectionBody(legacyOrphan, UUID.randomUUID(), 1L, "ReportStatusChanged",
                             Map.of("oldStatus", "SUBMITTED", "newStatus", "UNDER_ANALYSIS",
                                    "changedBy", agent, "comment", "Synthetic contamination")), 1);
             assertThat(consumer.pollOne()).isFalse();
@@ -478,13 +478,13 @@ class ReportApiTest {
             var dead = ch.basicGet("civicsignal.report-projection.dlq", true);
             assertThat(dead).isNotNull();
             assertThat(dead.getProps().getMessageId()).isEqualTo(exhausted.toString());
+            assertThat(ch.messageCount("civicsignal.report.events")).isEqualTo(1);
+            assertThat(db().queryForObject("SELECT count(*) FROM report.projection_attempts WHERE event_id=?",
+                    Long.class, legacyOrphan)).isZero();
 
             UUID conflict = dispatchProjection(broker, conn, consumer, report, 6, "workflow.status.changed", "ReportStatusChanged",
                     Map.of("oldStatus", "ASSIGNED", "newStatus", "IN_PROGRESS", "changedBy", agent, "comment", "conflict"));
             assertThat(disposition(conflict)).isEqualTo("DEAD");
-            assertThat(ch.messageCount("civicsignal.report.events")).isEqualTo(1);
-            assertThat(db().queryForObject("SELECT count(*) FROM report.projection_attempts WHERE event_id=?",
-                    Long.class, orphan)).isZero();
             assertThat(page("/reports/" + report, citizen).path("status").asText()).isEqualTo("RESOLVED");
         }
     }
