@@ -47,6 +47,7 @@ class WorkflowSchemaTest {
                 "--spring.config.location=classpath:/application.yml", "--spring.config.import=",
                 "--spring.datasource.url=jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/workflow_db",
                 "--spring.datasource.username=workflow_test", "--spring.datasource.password=" + PASSWORD,
+                "--civicsignal.messaging.enabled=false",
                 "--server.port=0", "--eureka.client.enabled=false", "--spring.cloud.discovery.enabled=false");
     }
 

@@ -62,6 +62,7 @@ Notation for role cells: C = `CITIZEN`, M = `MANAGER`, G = `AGENT`, A = `ADMIN`.
 | Method and path | Authorization | Request → response |
 | --- | --- | --- |
 | `GET /workflow/pending-validation` | M/A | Page/filter → 200 page of `Case` with reviewable analysis. |
+| `POST /workflow/cases/{id}/manual-review` | Scoped M/A | No body → 200 `Case`. Request evaluation of the system analysis timeout for an `UNDER_ANALYSIS` case. |
 | `PUT /workflow/cases/{id}/validate` | M/A | `Validation{decision,categoryCode?,severity?,priority?,reason?}` → 200 `Case`. Require reason on rejection. |
 | `POST /workflow/cases/{id}/assign` | M/A | `AssignmentInput{departmentId,agentId,dueDate?}` → 201 `Assignment`. |
 | `GET /workflow/my-assignments` | G, own | Page/status → 200 page of `Assignment`. |
@@ -75,6 +76,8 @@ Notation for role cells: C = `CITIZEN`, M = `MANAGER`, G = `AGENT`, A = `ADMIN`.
 `Case{id,reportId,categoryCode?,severity?,priority?,status,analysis?,validatedBy?,validatedAt?}`. `Analysis{predictedCategory,predictedSeverity,similarReports[],modelVersion,analysisDate}`. `Assignment{id,caseId,reportId,departmentId,agentId,assignedBy,assignedAt,dueDate?}`. `Department{id,name,description?,active}`. `PriorityRule{categoryCode,severity,basePriority}` is keyed by category and severity. Use the matching configured rule or the v2.1 severity default. An authorized review may override priority with a recorded reason. Workflow uses case IDs in URLs and report IDs across services. V2.1 §6.3 governs status transitions, with 409 for illegal transitions and a manual validation path after AI failure or timeout.
 
 **V2.1 transitions with implementation wire values.** `SUBMITTED → UNDER_ANALYSIS` on ReportCreated. `UNDER_ANALYSIS → AWAITING_VALIDATION` on AI completion, failure or timeout. Manager/admin can reject with reason, correct while awaiting validation, assign following validation, or reassign while assigned. The assigned agent starts and resolves work via `ASSIGNED → IN_PROGRESS → RESOLVED`. §3.5 shows broader staff status access than §6.3's actor column. Apply §6.3’s narrower transition actor rule. Preserve `LOW, MEDIUM, HIGH, CRITICAL` severity and base priority mapping `P4, P3, P2, P1` respectively.
+
+**Issue #23 manual fallback implementation.** Workflow checks the elapsed time since the recorded `REPORT_CREATED` transition. The positive `WORKFLOW_ANALYSIS_TIMEOUT_SECONDS` setting defaults to 60. Before the deadline it returns 409 `ANALYSIS_TIMEOUT_NOT_ELAPSED`. An incompatible current state returns 409 `ILLEGAL_WORKFLOW_TRANSITION`. On success the system records `ANALYSIS_TIMED_OUT`, audits the requesting reviewer separately, and emits the existing `ReportStatusChanged` event. The request neither approves the case nor provides an AI suggestion. An AI outcome that wins the case lock before the fallback follows the normal path. An outcome arriving after manual fallback is acknowledged and deduplicated without being exposed as a suggestion.
 
 ### Notification and AI boundary
 

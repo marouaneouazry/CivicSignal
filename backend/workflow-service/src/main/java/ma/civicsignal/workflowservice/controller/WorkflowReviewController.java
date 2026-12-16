@@ -42,6 +42,10 @@ public class WorkflowReviewController {
             @RequestParam(required=false) UUID departmentId) {
         return noStore(review.dashboard(jwt,from,to,departmentId));
     }
+    @PostMapping("/workflow/cases/{id}/manual-review")
+    public ResponseEntity<Case> manualReview(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return noStore(review.requestManualReview(jwt, id));
+    }
     @PutMapping("/workflow/cases/{id}/validate")
     public ResponseEntity<Case> validate(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,@RequestBody Validation input) {
         return noStore(review.validate(jwt,id,input));

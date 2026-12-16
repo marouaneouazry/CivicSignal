@@ -12,7 +12,7 @@ export class ReportDetailPage {
   readonly labels=statusLabel;readonly severityLabels=severityLabel;readonly severities=severities;readonly priorities=priorities;
   id='';private sequence=0;category='';severity='';priority='';reason='';department='';agent='';dueDate='';comment='';
   constructor(){this.route.paramMap.pipe(takeUntilDestroyed(this.destroy)).subscribe(p=>{this.id=p.get('id')||'';void this.load();});
-    if(this.api.manager()){this.api.categories().then(c=>this.categories.set(c)).catch(e=>this.optionsError.set(errorText(e)));void this.loadDepartments();}}
+    if(this.api.manager()){this.api.categories().then(c=>this.categories.set(c.filter(category=>category.active))).catch(e=>this.optionsError.set(errorText(e)));void this.loadDepartments();}}
   private async loadDepartments(){try{const all:Department[]=[];let p=0;let result;do{result=await this.api.departments(p++);all.push(...result.items.filter(d=>d.active));}while(p<result.totalPages);this.departments.set(all);}catch(e){this.optionsError.set(errorText(e));}}
   async load(){const seq=++this.sequence;this.row.set(null);this.report.set(null);this.error.set('');this.reportError.set('');this.loading.set(true);
     try{const page=await this.api.cases({reportIdFilter:this.id,size:'1'});if(seq!==this.sequence)return;
@@ -22,10 +22,14 @@ export class ReportDetailPage {
       this.api.request<ReportDetail>('GET','/reports/'+encodeURIComponent(this.id)).then(r=>{if(seq===this.sequence)this.report.set(r);}).catch(e=>{if(seq===this.sequence)this.reportError.set(errorText(e));});
     }catch(e){if(seq===this.sequence)this.error.set(errorText(e));}finally{if(seq===this.sequence)this.loading.set(false);}
   }
-  private async action(method:string,suffix:string,body:unknown){const row=this.row();if(!row||this.busy())return;const id=this.id;this.busy.set(true);this.feedback.set('');this.actionError.set('');
-    try{await this.api.request(method,'/workflow/cases/'+row.detail.id+'/'+suffix,body);if(id===this.id){this.feedback.set('Action enregistrée.');this.comment='';await this.load();}}
+  private async action(method:string,suffix:string,body:unknown,success='Action enregistrée.'){const row=this.row();if(!row||this.busy())return;const id=this.id;this.busy.set(true);this.feedback.set('');this.actionError.set('');
+    try{await this.api.request(method,'/workflow/cases/'+row.detail.id+'/'+suffix,body);if(id===this.id){this.feedback.set(success);this.comment='';await this.load();}}
     catch(e){if(id===this.id)this.actionError.set(errorText(e));}finally{this.busy.set(false);}}
   validate(decision:string){return this.action('PUT','validate',decision==='REJECT'?{decision,reason:this.reason}:{decision,categoryCode:this.category||undefined,severity:this.severity||undefined,priority:this.priority||undefined,reason:this.reason||undefined});}
+  requestManualReview() {
+    if (!this.api.manager() || this.row()?.detail.status !== 'UNDER_ANALYSIS') return;
+    return this.action('POST', 'manual-review', undefined, 'Revue manuelle ouverte. Choisissez la catégorie et la gravité.');
+  }
   assign(){return this.action('POST','assign',{departmentId:this.department,agentId:this.agent.trim(),dueDate:this.dueDate||undefined});}
   status(status:string){return this.action('PUT','status',{status,comment:this.comment.trim()||undefined});}
   addComment(){return this.action('POST','comments',{message:this.comment.trim()});}

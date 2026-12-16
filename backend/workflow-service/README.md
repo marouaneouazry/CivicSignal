@@ -9,6 +9,12 @@ Workflow is the authority for case review, priority, departments, assignment and
 - Workflow: set `WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE`, `WORKFLOW_AUTH_URL` (direct Auth base, default http://127.0.0.1:8081), `WORKFLOW_REPORT_URL` (direct Report base, default http://127.0.0.1:8082). Use trusted TLS endpoints outside local development. Report's approved authenticated GET /categories supplies active category codes with the verified staff token. Auth/Report unavailable → 503, not an assignment bypass.
 - Existing Auth citizen registration creates citizens only; staff account/membership provisioning is an Auth-owner responsibility. No default staff, weak credentials or real account data is seeded here. Create departments via the admin Workflow route, then assign their UUIDs to authorized staff in Auth via controlled account provisioning. Manager without an active department is denied; admin may manage every department. Existing cases assigned through the old internal #14 prototype without full assignment rows require controlled reconciliation before public staff updates.
 
+## Manual fallback for unavailable analysis (#23)
+
+Start the Gateway, Workflow and dashboard from this branch. Workflow Flyway V4 adds the initiating reviewer ID to the timeout audit. From **Signalements**, open a dossier marked **En analyse**. Once the analysis deadline has elapsed, select **Ouvrir la revue manuelle**. Select an active category and a severity, then **Valider** to apply the configured priority and enable assignment.
+
+The deadline defaults to 60 seconds after Workflow recorded receipt of the report. Set a positive integer `WORKFLOW_ANALYSIS_TIMEOUT_SECONDS` in the Workflow environment to configure it, then restart Workflow. Use a manager with an active department or an administrator to initiate fallback and ensure the Report category catalog has an active entry. There is no automatic timeout scheduler in this slice.
+
 ## API behavior (approved #2 contract, #15 explicit interpretations for review)
 
 - `GET /workflow/pending-validation?page=0&size=20&sort=createdAt,asc` lists awaiting cases, optional categoryCode/severity/priority filters on persisted review data. Analysis suggestions come from accepted #11 AI inbox; no new model training or duplicate decision implementation. `GET /workflow/cases?reportId=...` looks up a staff-scoped case ID.
