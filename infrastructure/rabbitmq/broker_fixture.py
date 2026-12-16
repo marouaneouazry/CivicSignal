@@ -26,8 +26,10 @@ def docker(*args, environment=None):
 def connect_disposable(add_cleanup):
     username = "civicsignal_test"
     secret = secrets.token_hex(24)
+    # CI retrieves this exact image in a separate step so startup cannot hide a registry error.
+    pull_policy = ("--pull=never",) if os.environ.get("GITHUB_ACTIONS") == "true" else ()
     container = docker(
-        "run", "--detach", "--rm", "--publish", "127.0.0.1::5672",
+        "run", *pull_policy, "--detach", "--rm", "--publish", "127.0.0.1::5672",
         "--env", "RABBITMQ_DEFAULT_USER", "--env", "RABBITMQ_DEFAULT_PASS",
         "--env", "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=-rabbit dead_letter_worker_publisher_confirm_timeout 1000",
         IMAGE,
