@@ -1,7 +1,7 @@
 # Issue 046 — Reproducible Windows local development
 
 - [Issue #46](https://github.com/marouaneouazry/CivicSignal/issues/46)
-- [Branch comparison](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/local-dev-setup)
+- [PR #47 to develop](https://github.com/marouaneouazry/CivicSignal/pull/47), with Yazid's review requested.
 - Shared infrastructure task for Marouane and Yazid. Yazid reviews the broker and workload startup configuration.
 - Branch `feature/local-dev-setup`, based on develop `afe6873` after PR #45.
 - December 16, 2026.
@@ -23,8 +23,9 @@
 - Ran PowerShell parser checks on all seven scripts, Python compilation, and `git diff --check`.
 - Ran setup twice against the existing healthy Windows Docker Desktop stack. Verified all four database owners and PostGIS, RabbitMQ declarations, and a MinIO put/stat/delete probe with the restricted Report user. Existing `.env` and signing key hashes, Compose container IDs and volume names matched between runs. Verified each private key ACL allowed only the current Windows user.
 - An isolated Windows file test generated distinct first-run credentials and all three persistent RSA signing identities, then verified their bytes survived a second initialization. A disposable MinIO instance separately verified first-time bucket, policy and user creation and repeat provisioning.
-- `Start.ps1` packaged all Java services, built the Angular library, launched both Angular apps and verified all five Eureka clients registered UP. HTTP smoke checks covered both UIs, the six Actuator health endpoints, allowed-origin CORS and a Gateway 401 for an unauthenticated report request. A repeat start reused application processes. Both stop modes passed, with the volume list unchanged.
+- `Start.ps1` packaged all Java services, built the Angular library, launched both Angular apps and verified all five Eureka clients registered UP. HTTP smoke checks covered both UIs, the six Actuator health endpoints, allowed-origin CORS and a Gateway 401 for an unauthenticated report request. A repeat start reused application processes. Both stop modes passed, with the volume list unchanged. The full restart reused all three healthy containers, retained Auth's JWKS key ID and left the verified local stack running.
 - The initial offline Maven attempt failed because packaging dependencies were absent from the local cache. Default online startup resolved them. Local Maven packaging skips tests by design. Hosted CI runs the normal test suites.
+- All ten hosted checks passed on implementation commit `6b5c141`, including [Java](https://github.com/marouaneouazry/CivicSignal/actions/runs/49841434789), [Angular](https://github.com/marouaneouazry/CivicSignal/actions/runs/49841434961), [RabbitMQ](https://github.com/marouaneouazry/CivicSignal/actions/runs/49841434689), [FastAPI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49841435029) and the secret scan. See the [pull request checks](https://github.com/marouaneouazry/CivicSignal/pull/47/checks) for the current head.
 
 ## Security and privacy
 
