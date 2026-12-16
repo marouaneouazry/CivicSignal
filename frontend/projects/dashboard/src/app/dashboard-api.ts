@@ -98,6 +98,25 @@ export class DashboardApi {
     return this.request<CaseComment>('POST', this.commentPath(caseId), { message });
   }
   private commentPath(caseId: string) { return '/workflow/cases/' + encodeURIComponent(caseId) + '/comments'; }
+  async notificationStream(cursor: string | undefined, signal: AbortSignal): Promise<Response> {
+    const version = this.version;
+    const token = this.token;
+    if (!token || !this.user()) throw new Error('Session unavailable');
+    const connect = (access: string) => fetch(gateway + '/notifications/stream', {
+      signal, redirect: 'error', cache: 'no-store',
+      headers: { Accept: 'text/event-stream', Authorization: 'Bearer ' + access,
+        ...(cursor ? { 'Last-Event-ID': cursor } : {}) },
+    });
+    const response = await connect(token);
+    signal.throwIfAborted();
+    if (version !== this.version) throw new Error('Session changed');
+    if (response.status !== 401) return response;
+    await response.body?.cancel();
+    if (token === this.token) await this.refresh();
+    signal.throwIfAborted();
+    if (!this.token || version !== this.version) throw new Error('Session changed');
+    return connect(this.token);
+  }
   categories() { return this.request<Category[]>('GET','/categories'); }
   stats() { return this.request<Stats>('GET','/stats/dashboard'); }
   departments(page=0) { return this.request<Page<Department>>('GET','/departments',undefined,{page:String(page),size:'100'}); }
