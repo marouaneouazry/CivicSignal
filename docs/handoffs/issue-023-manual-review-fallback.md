@@ -1,7 +1,7 @@
 # Issue 023 — Manual review after analysis timeout
 
 - [Issue #23](https://github.com/marouaneouazry/CivicSignal/issues/23) covers the broader asynchronous AI integration.
-- [Branch comparison](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/manual-review-fallback)
+- [PR #48 to develop](https://github.com/marouaneouazry/CivicSignal/pull/48), with Yazid's review requested.
 - Shared implementation. Workflow and the municipal dashboard are Yazid's areas. [Coordination note](https://github.com/marouaneouazry/CivicSignal/issues/23#issuecomment-7778149138)
 - Branch `feature/manual-review-fallback` from develop `6ec53a1`, December 16, 2026.
 
@@ -24,6 +24,8 @@ After the transition, the dashboard uses the existing active Report catalog and 
 - Local `npm test -- dashboard --watch=false` passed six tests, and `npm run build` passed for the shared library and both apps. The new dashboard tests click through manual review and normal validation, exercise the early-timeout error, and confirm agents cannot initiate it.
 - Local Workflow `mvnw.cmd -B -ntp -o test` passed all five tests with zero skips, including the HTTP audit, catalog and priority checks, a request-versus-AI race, and late-result replay against real PostgreSQL and disposable RabbitMQ. The broker test drives the consumer and dispatcher explicitly with the scheduled pump disabled and waits for RabbitMQ's startup completion before declaring topology.
 - Actionlint, staged diff checks and the staged credential scan passed.
+- The first local Workflow test run picked up the local broker settings before scheduler isolation. In that window the local Notification ledger recorded 25 dead-lettered attempts, the live Workflow outbox recorded zero publishes, and zero notification records were created. The Notification main and retry queues were empty when checked. Existing messages and test dead letters were left in place. The final local run explicitly disabled the background pump in every Workflow test application.
+- Hosted checks for the implementation commit are linked from [PR #48](https://github.com/marouaneouazry/CivicSignal/pull/48/checks). [Java CI](https://github.com/marouaneouazry/CivicSignal/actions/runs/49850414708) includes the required Workflow report assertion.
 
 ## Security and privacy
 
