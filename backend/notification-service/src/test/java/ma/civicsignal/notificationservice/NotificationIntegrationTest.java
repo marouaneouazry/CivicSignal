@@ -44,7 +44,7 @@ class NotificationIntegrationTest {
   server.createContext("/internal/notification/contact/",e->{try{verify(e,workload,"civicsignal-auth-notification","contact:read");String id=e.getRequestURI().getPath().substring("/internal/notification/contact/".length());reply(e,200,"{\"id\":\""+id+"\",\"enabled\":true,\"email\":\"test@example.test\"}");}catch(Exception|AssertionError ex){reply(e,403,"{}");}});
   server.start();String upstream="http://127.0.0.1:"+server.getAddress().getPort();
   try(var app=new SpringApplicationBuilder(NotificationServiceApplication.class).run(
-   "--spring.config.location=classpath:/application.yml","--spring.config.import=","--spring.datasource.url="+PG.getJdbcUrl(),"--spring.datasource.username="+PG.getUsername(),"--spring.datasource.password="+PASS,
+   "--spring.datasource.url="+PG.getJdbcUrl(),"--spring.datasource.username="+PG.getUsername(),"--spring.datasource.password="+PASS,
    "--RABBITMQ_HOST="+RABBIT.getHost(),"--RABBITMQ_PORT="+RABBIT.getMappedPort(5672),"--RABBITMQ_USER=notify_test","--RABBITMQ_PASSWORD="+PASS,
    "--AUTH_JWKS_URI="+upstream+"/jwks","--AUTH_JWT_ISSUER=https://auth.example.test","--AUTH_JWT_AUDIENCE=notify-test","--NOTIFICATION_AUTH_URL="+upstream,"--NOTIFICATION_REPORT_URL="+upstream,"--NOTIFICATION_DIRECTORY_PRIVATE_JWK_FILE="+file,
    "--server.port=0","--eureka.client.enabled=false","--spring.cloud.discovery.enabled=false");

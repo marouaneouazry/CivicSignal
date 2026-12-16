@@ -65,7 +65,6 @@ class GatewayAuthorizationTest {
         String backend = "http://127.0.0.1:" + upstream.getAddress().getPort();
         try (var http = HttpClient.newHttpClient(); var application = new SpringApplicationBuilder(ApiGatewayApplication.class).run(
                 "--server.port=0", "--eureka.client.enabled=false",
-                "--spring.config.location=classpath:/application.yml", "--spring.config.import=",
                 "--AUTH_JWKS_URI=" + backend + "/jwks", "--AUTH_JWT_ISSUER=" + ISSUER,
                 "--AUTH_JWT_AUDIENCE=" + AUDIENCE, "--AUTH_ALLOWED_ORIGINS=" + ORIGIN,
                 "--spring.cloud.gateway.server.webflux.routes[0].id=test-upstream",

@@ -40,7 +40,6 @@ class WorkflowDirectoryTest {
         var other = new RSAKeyGenerator(2048).keyID("workflow-test").generate();
         var publicJwk = Files.writeString(keys.resolve("workflow-public.json"), workload.toPublicJWK().toJSONString());
         try (var app = new SpringApplicationBuilder(AuthServiceApplication.class).run(
-                "--spring.config.location=classpath:/application.yml", "--spring.config.import=",
                 "--spring.datasource.url="+POSTGRES.getJdbcUrl(),"--spring.datasource.username="+POSTGRES.getUsername(),
                 "--spring.datasource.password="+POSTGRES.getPassword(),"--civicsignal.auth.private-key="+authKey.location().toUri(),
                 "--civicsignal.auth.issuer=https://auth.example.test","--civicsignal.auth.audience=test-civicsignal-api",

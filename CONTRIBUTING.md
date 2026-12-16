@@ -18,6 +18,7 @@
 - Validate Compose changes with `docker compose config --quiet`. Verify startup and affected health checks with an existing local environment. Preserve named volumes and coordinate any changes to persistent data.
 - Commit dependency locks and wrapper files alongside changes to their dependencies. Keep credentials, local configuration, generated artifacts, data and trained models outside Git.
 - Describe actual checks in the pull request. Record any skipped or blocked verification.
+- Keep integration endpoints disposable. Java Spring tests load the shared test environment boundary and should supply endpoints from their fixtures. The Python RabbitMQ suite starts its own broker. Run the browser write smoke only through a proxy configured for a disposable stack.
 
 See the [README](README.md) for local setup, [AGENTS.md](AGENTS.md) for architecture constraints and the [project specifications](docs/) for requirements.
 

@@ -4,13 +4,31 @@ const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
 
 async function testCitizenReports(browser, {
-  root = 'http://localhost:4200',
+  root,
+  fixtureToken,
   categoryLabel,
   categoryCode,
 } = {}) {
+  if (!root || !fixtureToken) {
+    throw new Error('Provide a disposable portal origin and its fixture token before running the write smoke test.');
+  }
+  const origin = new URL(root);
+  if (origin.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname) ||
+      Number(origin.port) < 1024 || ['4200', '4201', '8080'].includes(origin.port) || origin.href !== origin.origin + '/') {
+    throw new Error('Use a disposable loopback origin on a separate port from the development apps.');
+  }
+  const marker = await fetch(new URL('/_civicsignal-smoke-fixture', origin), {
+    redirect: 'error', signal: AbortSignal.timeout(5000),
+  });
+  if (!marker.ok || await marker.text() !== fixtureToken) {
+    throw new Error('The disposable proxy did not return the expected smoke fixture token.');
+  }
+  root = origin.origin;
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
   try {
     const page = await context.newPage();
+    await page.route('**/api/**', route => new URL(route.request().url()).origin === root
+      ? route.continue() : route.abort());
     const email = randomUUID() + '@example.test';
     const password = randomUUID();
     await page.route('https://tile.openstreetmap.org/**', route => route.abort());
@@ -127,6 +145,7 @@ async function main() {
   try {
     await testCitizenReports(browser, {
       root: process.env.CIVICSIGNAL_PORTAL_URL,
+      fixtureToken: process.env.CIVICSIGNAL_SMOKE_FIXTURE_TOKEN,
       categoryLabel: process.env.CIVICSIGNAL_SMOKE_CATEGORY_LABEL,
       categoryCode: process.env.CIVICSIGNAL_SMOKE_CATEGORY_CODE,
     });

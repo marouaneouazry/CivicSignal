@@ -74,7 +74,6 @@ class WorkflowReviewTest {
         upstream.start();
         String url="http://127.0.0.1:"+upstream.getAddress().getPort();
         try (var app=new SpringApplicationBuilder(WorkflowServiceApplication.class).run(
-                "--spring.config.location=classpath:/application.yml","--spring.config.import=",
                 "--spring.datasource.url="+POSTGRES.getJdbcUrl(),"--spring.datasource.username="+POSTGRES.getUsername(),
                 "--spring.datasource.password="+POSTGRES.getPassword(),"--server.port=0","--eureka.client.enabled=false",
                 "--spring.cloud.discovery.enabled=false","--civicsignal.messaging.enabled=false","--AUTH_JWKS_URI="+url+"/jwks",
