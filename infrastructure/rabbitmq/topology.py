@@ -10,6 +10,8 @@ EVENT_EXCHANGE = "civicsignal.events"
 RETRY_EXCHANGE = "civicsignal.retry"
 RETURN_EXCHANGE = "civicsignal.retry.return"
 DEAD_EXCHANGE = "civicsignal.dead"
+REPORT_PROJECTION = "report-projection"
+PROJECTION_REPLAY_EXCHANGE = "civicsignal.report-projection.replay"
 MAX_ATTEMPTS = 3
 # One initial processing attempt, followed by exactly two eligible retry tiers.
 RETRY_DELAYS_MS = {2: 5000, 3: 10000}
@@ -20,13 +22,13 @@ def queue_name(consumer):
 
 
 def retry_queue(consumer, next_attempt):
-    if consumer not in CONSUMERS or next_attempt not in RETRY_DELAYS_MS:
+    if consumer not in (*CONSUMERS, REPORT_PROJECTION) or next_attempt not in RETRY_DELAYS_MS:
         raise ValueError("Unknown consumer or retry attempt")
     return f"civicsignal.{consumer}.retry.{next_attempt}"
 
 
 def retry_key(consumer, next_attempt):
-    if consumer not in CONSUMERS or next_attempt not in RETRY_DELAYS_MS:
+    if consumer not in (*CONSUMERS, REPORT_PROJECTION) or next_attempt not in RETRY_DELAYS_MS:
         raise ValueError("Unknown consumer or retry attempt")
     return f"{consumer}.{next_attempt}"
 
@@ -42,44 +44,48 @@ def declare(channel):
         channel.exchange_declare(exchange=exchange, exchange_type="direct", durable=True)
 
     for consumer in CONSUMERS:
-        # Declare DLQ/return destinations before any queues that dead-letter to them.
-        channel.queue_declare(queue=dead_queue(consumer), durable=True,
-                              arguments={"x-queue-type": "quorum", "x-delivery-limit": -1})
-        channel.queue_bind(queue=dead_queue(consumer), exchange=DEAD_EXCHANGE,
-                           routing_key=consumer)
-        channel.queue_declare(
-            queue=queue_name(consumer), durable=True,
-            arguments={
-                "x-queue-type": "quorum",
-                "x-dead-letter-strategy": "at-least-once",
-                "x-overflow": "reject-publish",
-                "x-dead-letter-exchange": DEAD_EXCHANGE,
-                "x-dead-letter-routing-key": consumer,
-                "x-delivery-limit": -1,
-            },
-        )
-        channel.queue_bind(queue=queue_name(consumer), exchange=RETURN_EXCHANGE,
-                           routing_key=consumer)
-        for next_attempt, delay in RETRY_DELAYS_MS.items():
-            name = retry_queue(consumer, next_attempt)
-            channel.queue_declare(
-                queue=name, durable=True,
-                arguments={
-                    "x-queue-type": "quorum",
-                    "x-message-ttl": delay,
-                    "x-dead-letter-strategy": "at-least-once",
-                    "x-overflow": "reject-publish",
-                    "x-dead-letter-exchange": RETURN_EXCHANGE,
-                    "x-dead-letter-routing-key": consumer,
-                },
-            )
-            channel.queue_bind(queue=name, exchange=RETRY_EXCHANGE,
-                               routing_key=retry_key(consumer, next_attempt))
+        declare_lane(channel, consumer)
 
     for event in EVENTS.values():
         for consumer in event["consumers"]:
             channel.queue_bind(queue=queue_name(consumer), exchange=EVENT_EXCHANGE,
                                routing_key=event["routingKey"])
+
+
+def declare_lane(channel, consumer):
+    # Declare DLQ/return destinations before any queues that dead-letter to them.
+    channel.queue_declare(queue=dead_queue(consumer), durable=True,
+                          arguments={"x-queue-type": "quorum", "x-delivery-limit": -1})
+    channel.queue_bind(queue=dead_queue(consumer), exchange=DEAD_EXCHANGE,
+                       routing_key=consumer)
+    channel.queue_declare(
+        queue=queue_name(consumer), durable=True,
+        arguments={
+            "x-queue-type": "quorum",
+            "x-dead-letter-strategy": "at-least-once",
+            "x-overflow": "reject-publish",
+            "x-dead-letter-exchange": DEAD_EXCHANGE,
+            "x-dead-letter-routing-key": consumer,
+            "x-delivery-limit": -1,
+        },
+    )
+    channel.queue_bind(queue=queue_name(consumer), exchange=RETURN_EXCHANGE,
+                       routing_key=consumer)
+    for next_attempt, delay in RETRY_DELAYS_MS.items():
+        name = retry_queue(consumer, next_attempt)
+        channel.queue_declare(
+            queue=name, durable=True,
+            arguments={
+                "x-queue-type": "quorum",
+                "x-message-ttl": delay,
+                "x-dead-letter-strategy": "at-least-once",
+                "x-overflow": "reject-publish",
+                "x-dead-letter-exchange": RETURN_EXCHANGE,
+                "x-dead-letter-routing-key": consumer,
+            },
+        )
+        channel.queue_bind(queue=name, exchange=RETRY_EXCHANGE,
+                           routing_key=retry_key(consumer, next_attempt))
 
 
 def connect():

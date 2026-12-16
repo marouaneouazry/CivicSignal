@@ -81,8 +81,12 @@ record ReportProjectionEvent(UUID id, UUID reportId, long revision, Facet facet,
         long attempt = header == null ? 1 : ((Number) header).longValue();
         var envelope = message.getEnvelope();
         require(attempt >= 1 && attempt <= 3);
-        require(attempt == 1 ? envelope.getExchange().equals("civicsignal.events") && envelope.getRoutingKey().equals(route)
-                : envelope.getExchange().equals("civicsignal.retry.return") && envelope.getRoutingKey().equals("report"));
+        require(attempt == 1
+                ? (envelope.getExchange().equals("civicsignal.events")
+                   || envelope.getExchange().equals("civicsignal.report-projection.replay"))
+                  && envelope.getRoutingKey().equals(route)
+                : envelope.getExchange().equals("civicsignal.retry.return")
+                  && envelope.getRoutingKey().equals(ReportProjectionConsumer.LANE));
         return new ReportProjectionEvent(id, report, number.asLong(), facet, time, oldStatus, newStatus, publicComment,
                 category, severity, priority, department, agent, dueDate, (int) attempt, message.getBody());
     }

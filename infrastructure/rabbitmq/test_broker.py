@@ -1,4 +1,6 @@
 """Real broker integration tests against an owned disposable RabbitMQ instance."""
+import base64
+import hashlib
 import json
 import time
 import unittest
@@ -7,9 +9,10 @@ import pika
 
 from test_contracts import fixture
 from broker_fixture import connect_disposable
+from report_projection_cutover import provision, publish, verify_batch
 from topology import (
     CONSUMERS, EVENTS, EVENT_EXCHANGE, RETRY_EXCHANGE, RETRY_DELAYS_MS,
-    declare, dead_queue, queue_name, retry_key, retry_queue,
+    REPORT_PROJECTION, declare, dead_queue, queue_name, retry_key, retry_queue,
 )
 
 
@@ -78,6 +81,52 @@ class BrokerTest(unittest.TestCase):
                     else:
                         self.assertEqual(self.count(queue_name(consumer)), 0)
                 self.assert_empty()
+
+    def test_projection_cutover_leaves_legacy_backlog_and_targets_only_the_new_lane(self):
+        # All writes in this suite use the owned disposable broker.
+        event = fixture("ReportStatusChanged")
+        route = EVENTS["ReportStatusChanged"]["routingKey"]
+        self.publish(event, EVENT_EXCHANGE, route)
+        old_report = queue_name("report")
+        new_report = queue_name(REPORT_PROJECTION)
+        notification = queue_name("notification")
+        self.assertEqual(self.count(old_report), 1)
+        self.assertEqual(self.count(notification), 1)
+        provision(self.channel)
+        provision(self.channel)
+        self.assertEqual(self.count(new_report), 0)
+
+        body = json.dumps(event, indent=2, ensure_ascii=False).encode("utf-8")
+        event_id = event["eventId"]
+        approved = [{"event_id": event_id, "report_id": event["data"]["reportId"],
+                     "revision": event["data"]["workflowRevision"], "routing_key": route,
+                     "hash": hashlib.sha256(body).hexdigest()}]
+        exported = [{"event_id": event_id, "body_base64": base64.b64encode(body).decode("ascii")}]
+        with self.assertRaises(ValueError):
+            verify_batch([dict(approved[0], hash="0" * 64)], exported)
+        with self.assertRaises(ValueError):
+            verify_batch(approved, [*exported, *exported])
+        batch = verify_batch(approved, exported)
+        publish(self.channel, batch)
+        method, properties, received = self.channel.basic_get(new_report, auto_ack=False)
+        self.assertEqual(received, body)
+        self.assertEqual(properties.message_id, event_id)
+        self.assertEqual(properties.delivery_mode, 2)
+        self.assertEqual(properties.headers["civicsignal-attempt"], 1)
+        self.assertEqual(method.routing_key, route)
+        self.ack(method)
+        self.assertEqual(self.count(old_report), 1)
+        self.assertEqual(self.count(notification), 1)
+
+        self.publish(event, EVENT_EXCHANGE, route)
+        self.assertEqual(self.count(new_report), 1)
+        self.assertEqual(self.count(old_report), 2)
+        self.assertEqual(self.count(notification), 2)
+        # Undo synthetic test deliveries only, inside the disposable fixture.
+        for queue, count in ((new_report, 1), (old_report, 2), (notification, 2)):
+            for _ in range(count):
+                method, _, _ = self.take(queue)
+                self.ack(method)
 
     def test_unroutable_events_return_to_confirmed_publisher(self):
         with self.assertRaises(pika.exceptions.UnroutableError):
