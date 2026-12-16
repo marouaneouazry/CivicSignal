@@ -4,6 +4,7 @@
     <a mat-flat-button routerLink="/signaler">Nouveau signalement</a>
   </div>
   <div class="report-filters">
+    <button mat-stroked-button (click)="load()" [disabled]="loading()">Actualiser la liste</button>
     <mat-form-field appearance="outline">
       <mat-label>Filtrer par statut</mat-label>
       <mat-select aria-label="Filtrer par statut" [value]="status()" (selectionChange)="filter($event.value)">

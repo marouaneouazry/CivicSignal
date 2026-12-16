@@ -34,6 +34,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import com.rabbitmq.client.ConnectionFactory;
 import ma.civicsignal.reportservice.messaging.ReportOutboxDispatcher;
+import ma.civicsignal.reportservice.messaging.Broker;
+import ma.civicsignal.reportservice.messaging.ReportProjectionConsumer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 import javax.imageio.ImageIO;
@@ -376,6 +378,127 @@ class ReportApiTest {
             db().execute("DROP TRIGGER reject_fixture_attachment ON report.attachments");
             db().execute("DROP FUNCTION report.reject_fixture_attachment()");
         }
+    }
+
+    @Test
+    void projectsOutOfOrderWorkflowEventsAndReturnsOnlyPublicHistory() throws Exception {
+        String citizen = token(UUID.randomUUID(), "CITIZEN");
+        String other = token(UUID.randomUUID(), "CITIZEN");
+        var submitted = post(citizen, REPORT, "application/json", List.of(photo("projection.png")));
+        assertThat(submitted.statusCode()).isEqualTo(201);
+        UUID report = UUID.fromString(JSON.readTree(submitted.body()).path("id").asText());
+        UUID agent = UUID.randomUUID();
+        var broker = app.getBean(Broker.class);
+        var consumer = app.getBean(ReportProjectionConsumer.class);
+        assertThat(app.containsBean("reportProjectionPump")).isFalse();
+        try (var conn = broker.connect(); var ch = conn.createChannel()) {
+            ch.exchangeDeclare("civicsignal.events", "topic", true);
+            for (String exchange : List.of("civicsignal.retry", "civicsignal.retry.return", "civicsignal.dead"))
+                ch.exchangeDeclare(exchange, "direct", true);
+            ch.queueDeclare("civicsignal.report.events", true, false, false, Map.of(
+                    "x-queue-type", "quorum", "x-dead-letter-strategy", "at-least-once", "x-overflow", "reject-publish",
+                    "x-dead-letter-exchange", "civicsignal.dead", "x-dead-letter-routing-key", "report", "x-delivery-limit", -1));
+            ch.queueDeclare("civicsignal.report.dlq", true, false, false, Map.of("x-queue-type", "quorum"));
+            ch.queueBind("civicsignal.report.dlq", "civicsignal.dead", "report");
+            for (String route : List.of("workflow.status.changed", "workflow.validated", "workflow.assigned"))
+                ch.queueBind("civicsignal.report.events", "civicsignal.events", route);
+            ch.queueBind("civicsignal.report.events", "civicsignal.retry.return", "report");
+            for (int attempt : List.of(2, 3)) {
+                var queue = "civicsignal.report.retry." + attempt;
+                ch.queueDeclare(queue, true, false, false, Map.of(
+                        "x-queue-type", "quorum", "x-dead-letter-strategy", "at-least-once", "x-overflow", "reject-publish",
+                        "x-message-ttl", attempt * 500, "x-dead-letter-exchange", "civicsignal.retry.return",
+                        "x-dead-letter-routing-key", "report"));
+                ch.queueBind(queue, "civicsignal.retry", "report." + attempt);
+            }
+
+            UUID resolved = UUID.randomUUID();
+            byte[] status = projectionBody(resolved, report, 6L, "ReportStatusChanged", Map.of(
+                    "oldStatus", "IN_PROGRESS", "newStatus", "RESOLVED", "changedBy", agent,
+                    "comment", "Legacy private text", "publicComment", "Public resolution note"));
+            for (int i = 0; i < 2; i++) {
+                broker.publish(conn, "civicsignal.events", "workflow.status.changed", resolved.toString(), status, 1);
+                assertThat(consumer.pollOne()).isTrue();
+            }
+            dispatchProjection(broker, conn, consumer, report, 4, "workflow.assigned", "ReportAssigned",
+                    Map.of("departmentId", UUID.randomUUID(), "agentId", agent, "dueDate", "2026-12-21"));
+            dispatchProjection(broker, conn, consumer, report, 4, "workflow.status.changed", "ReportStatusChanged",
+                    Map.of("oldStatus", "AWAITING_VALIDATION", "newStatus", "ASSIGNED", "changedBy", agent, "comment", "Private reason"));
+            dispatchProjection(broker, conn, consumer, report, 5, "workflow.status.changed", "ReportStatusChanged",
+                    Map.of("oldStatus", "ASSIGNED", "newStatus", "IN_PROGRESS", "changedBy", agent, "comment", "Legacy private text"));
+            dispatchProjection(broker, conn, consumer, report, 3, "workflow.validated", "ReportValidated",
+                    Map.of("category", "POTHOLE", "severity", "HIGH", "priority", "P2", "validatedBy", agent));
+            dispatchProjection(broker, conn, consumer, report, 2, "workflow.validated", "ReportValidated",
+                    Map.of("category", "INACTIVE", "severity", "LOW", "priority", "P4", "validatedBy", agent));
+
+            assertThat(page("/reports/my?status=RESOLVED", citizen).path("totalItems").asLong()).isEqualTo(1);
+            var detail = page("/reports/" + report, citizen);
+            assertThat(detail.path("status").asText()).isEqualTo("RESOLVED");
+            assertThat(detail.path("categoryCode").asText()).isEqualTo("POTHOLE");
+            assertThat(detail.path("severity").asText()).isEqualTo("HIGH");
+            assertThat(detail.path("priority").asText()).isEqualTo("P2");
+            var history = detail.path("statusHistory");
+            assertThat(history.size()).isEqualTo(3);
+            assertThat(history.get(0).path("newStatus").asText()).isEqualTo("ASSIGNED");
+            assertThat(history.get(1).path("newStatus").asText()).isEqualTo("IN_PROGRESS");
+            assertThat(history.get(2).path("publicComment").asText()).isEqualTo("Public resolution note");
+            assertThat(detail.toString()).doesNotContain(agent.toString(), "Legacy private text", "Private reason", "workflowAgent");
+            assertThat(send(request("/reports/" + report, other).GET()).statusCode()).isEqualTo(404);
+            assertThat(db().queryForObject("SELECT workflow_agent_id FROM report.reports WHERE id=?", UUID.class, report)).isEqualTo(agent);
+
+            UUID recovery = dispatchProjection(broker, conn, consumer, report, 7, "workflow.validated", "ReportValidated",
+                    Map.of("category", "PROJECTION_RECOVERY", "severity", "MEDIUM", "priority", "P3", "validatedBy", agent));
+            assertThat(disposition(recovery)).isEqualTo("RETRY");
+            db().update("INSERT INTO report.categories(code,label) VALUES ('PROJECTION_RECOVERY','Synthetic retry')");
+            awaitProjection(consumer, recovery, "DONE");
+            assertThat(db().queryForObject("SELECT attempt FROM report.projection_attempts WHERE event_id=?", Integer.class, recovery)).isEqualTo(2);
+            assertThat(page("/reports/" + report, citizen).path("categoryCode").asText()).isEqualTo("PROJECTION_RECOVERY");
+
+            UUID exhausted = dispatchProjection(broker, conn, consumer, report, 8, "workflow.validated", "ReportValidated",
+                    Map.of("category", "PROJECTION_MISSING", "severity", "LOW", "priority", "P4", "validatedBy", agent));
+            awaitProjection(consumer, exhausted, "DEAD");
+            assertThat(db().queryForObject("SELECT attempt FROM report.projection_attempts WHERE event_id=?", Integer.class, exhausted)).isEqualTo(3);
+            assertThat(page("/reports/" + report, citizen).path("categoryCode").asText()).isEqualTo("PROJECTION_RECOVERY");
+            long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+            while (ch.messageCount("civicsignal.report.dlq") == 0 && System.nanoTime() < deadline) Thread.sleep(100);
+            var dead = ch.basicGet("civicsignal.report.dlq", true);
+            assertThat(dead).isNotNull();
+            assertThat(dead.getProps().getMessageId()).isEqualTo(exhausted.toString());
+
+            UUID conflict = dispatchProjection(broker, conn, consumer, report, 6, "workflow.status.changed", "ReportStatusChanged",
+                    Map.of("oldStatus", "ASSIGNED", "newStatus", "IN_PROGRESS", "changedBy", agent, "comment", "conflict"));
+            assertThat(disposition(conflict)).isEqualTo("DEAD");
+            assertThat(page("/reports/" + report, citizen).path("status").asText()).isEqualTo("RESOLVED");
+        }
+    }
+
+    private static byte[] projectionBody(UUID id, UUID report, long revision, String type, Map<String,Object> fields) {
+        var data = new java.util.LinkedHashMap<>(fields);
+        data.put("reportId", report);
+        data.put("workflowRevision", revision);
+        return JSON.writeValueAsBytes(Map.of("eventId", id, "correlationId", report, "schemaVersion", 1,
+                "producer", "workflow-service", "occurredAt", Instant.now().toString(), "eventType", type, "data", data));
+    }
+
+    private static UUID dispatchProjection(Broker broker, com.rabbitmq.client.Connection conn, ReportProjectionConsumer consumer,
+                                           UUID report, long revision, String route, String type, Map<String,Object> fields) throws Exception {
+        UUID id = UUID.randomUUID();
+        broker.publish(conn, "civicsignal.events", route, id.toString(), projectionBody(id, report, revision, type, fields), 1);
+        assertThat(consumer.pollOne()).isTrue();
+        return id;
+    }
+
+    private static String disposition(UUID id) {
+        return db().queryForObject("SELECT disposition FROM report.projection_attempts WHERE event_id=?", String.class, id);
+    }
+
+    private static void awaitProjection(ReportProjectionConsumer consumer, UUID id, String target) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(25).toNanos();
+        while (!target.equals(disposition(id)) && System.nanoTime() < deadline) {
+            consumer.pollOne();
+            Thread.sleep(100);
+        }
+        assertThat(disposition(id)).isEqualTo(target);
     }
 
     private static ConfigurableApplicationContext startApplication() {

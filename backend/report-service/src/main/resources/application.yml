@@ -36,6 +36,8 @@ spring:
     mapper:
       allow-coercion-of-scalars: false
 civicsignal:
+  report-projection:
+    enabled: ${REPORT_PROJECTION_ENABLED:false}
   messaging:
     enabled: ${RABBITMQ_ENABLED:false}
   report:
