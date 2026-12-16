@@ -68,6 +68,7 @@ Notation for role cells: C = `CITIZEN`, M = `MANAGER`, G = `AGENT`, A = `ADMIN`.
 | `GET /workflow/my-assignments` | G, own | Page/status → 200 page of `Assignment`. |
 | `PUT /workflow/cases/{id}/status` | G assigned, M/A as §6.3 allows | `StatusChange{status,comment?}` → 200 `Case`. |
 | `POST /workflow/cases/{id}/comments` | G assigned, authorized M/A | `CommentInput{message}` → 201 `Comment{id,message,authorId,createdAt}`. |
+| `GET /workflow/cases/{id}/comments` | G currently assigned in own department, scoped M/A | `page` (default 0), `size` (default 20, max 100) → 200 page of internal `Comment` records ordered by `createdAt`, then ID, ascending. Workflow rechecks live staff scope per request. |
 | `POST /workflow/duplicates/{id}/merge`, `POST /workflow/duplicates/{id}/dismiss` | M/A | `DuplicateDecision{reason?,canonicalReportId?}` → 200 `DuplicateResult{id,decision,canonicalReportId?}`. |
 | `GET /departments`, `POST /departments` | A per §3.3. M may use GET to list active departments for assignments. | Page → 200 page of `Department`. `DepartmentWrite{name,description?,active}` → 201 `Department`. |
 | `GET /priority-rules`, `PUT /priority-rules` | A | → 200 `PriorityRule[]`. Full replacement with `PriorityRule[]` → 200 saved rules. |

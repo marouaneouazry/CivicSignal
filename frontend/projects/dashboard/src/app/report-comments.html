@@ -1,0 +1,43 @@
+<article class="card stack" aria-labelledby="municipal-comments-title">
+  <h2 id="municipal-comments-title">{{ copy.heading }}</h2>
+  @if (loading()) {
+    <p role="status">{{ copy.loading }}</p>
+  } @else if (loadError()) {
+    <p role="alert">{{ loadError() }}</p>
+    <button class="retry" type="button" (click)="goTo(0)">{{ copy.retry }}</button>
+  } @else if (history(); as page) {
+    @if (page.items.length) {
+      <ol class="comment-list">
+        @for (comment of page.items; track comment.id) {
+          <li>
+            <div class="comment-meta">
+              @let current = user();
+              @if (current && comment.authorId === current.id) {
+                <strong>{{ copy.self }} · {{ current.firstName }} {{ current.lastName }}</strong>
+              } @else {
+                <strong>{{ copy.author }} <bdi>{{ comment.authorId }}</bdi></strong>
+              }
+              <time [attr.datetime]="comment.createdAt">{{ comment.createdAt | date:copy.timestampFormat }}</time>
+            </div>
+            <p class="comment-message" dir="auto">{{ comment.message }}</p>
+          </li>
+        }
+      </ol>
+      @if (page.totalPages > 1) {
+        <div class="row actions">
+          <button type="button" [disabled]="page.page === 0" (click)="goTo(page.page - 1)">{{ copy.previous }}</button>
+          <span>{{ copy.page(page.page + 1, page.totalPages) }}</span>
+          <button type="button" [disabled]="page.page + 1 >= page.totalPages" (click)="goTo(page.page + 1)">{{ copy.next }}</button>
+        </div>
+      }
+    } @else {
+      <p>{{ copy.empty }}</p>
+    }
+  }
+  <form class="stack" (ngSubmit)="submit()">
+    <label>{{ copy.label }}<textarea name="comment" [(ngModel)]="draft" maxlength="1000" rows="3"></textarea></label>
+    <button type="submit" [disabled]="saving() || !draft.trim()">{{ copy.add }}</button>
+  </form>
+  @if (feedback()) { <p role="status">{{ feedback() }}</p> }
+  @if (submitError()) { <p role="alert">{{ submitError() }}</p> }
+</article>

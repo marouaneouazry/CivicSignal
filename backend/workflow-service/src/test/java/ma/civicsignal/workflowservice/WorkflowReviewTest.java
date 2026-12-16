@@ -100,6 +100,11 @@ class WorkflowReviewTest {
             lifecycle.applyEvent(UUID.randomUUID(),report,ANALYSIS_FAILED);
             String id=expect(http,base,mgr,"GET","/workflow/cases?reportId="+report,null,200).path("id").asText();
             String root="/workflow/cases/"+id, review=root+"/validate", assign=root+"/assign", status=root+"/status";
+            String comments = root + "/comments";
+            assertEquals(0, expect(http, base, mgr, "GET", comments, null, 200).path("totalItems").asInt());
+            expect(http, base, mgr, "GET", comments + "?size=101", null, 400);
+            expect(http, base, mgr, "GET", "/workflow/cases/" + UUID.randomUUID() + "/comments", null, 404);
+            expect(http, base, token(userKey, UUID.randomUUID(), "CITIZEN"), "GET", comments, null, 403);
             assertEquals(1,expect(http,base,mgr,"GET","/workflow/pending-validation",null,200).path("totalItems").asInt());
             expect(http,base,ag,"GET","/workflow/pending-validation",null,403);
             assertEquals(0,expect(http,base,ag,"GET","/workflow/cases",null,200).path("totalItems").asInt());
@@ -126,9 +131,13 @@ class WorkflowReviewTest {
             expect(http,base,mgr,"POST",assign,Map.of("departmentId",department,"agentId",manager),400);
             var first=expect(http,base,mgr,"POST",assign,assignment,201);
             assertEquals(first.path("id").asText(),expect(http,base,mgr,"POST",assign,assignment,201).path("id").asText());
+            var firstNote = expect(http, base, ag, "POST", comments, Map.of("message", "Initial site note"), 201);
             expect(http,base,outsider,"GET","/workflow/cases?reportId="+report,null,403);
+            expect(http, base, outsider, "GET", comments, null, 403);
             var second=expect(http,base,mgr,"POST",assign,Map.of("departmentId",department,"agentId",replacement),201);
             assertNotEquals(first.path("id").asText(),second.path("id").asText());
+            expect(http, base, ag, "GET", comments, null, 403);
+            assertEquals(firstNote, expect(http, base, rep, "GET", comments, null, 200).path("items").get(0));
             assertEquals(0,expect(http,base,ag,"GET","/workflow/cases",null,200).path("totalItems").asInt());
             expect(http,base,ag,"GET","/workflow/cases?reportId="+report,null,403);
             assertEquals(id,expect(http,base,rep,"GET","/workflow/cases?reportId="+report,null,200).path("id").asText());
@@ -137,6 +146,7 @@ class WorkflowReviewTest {
             expect(http,base,rep,"GET","/workflow/cases?reportId="+report,null,403);
             STAFF.put(replacement,Map.of("id",replacement,"enabled",false,"roles",List.of("AGENT"),"departmentId",department));
             expect(http,base,rep,"GET","/workflow/cases?reportId="+report,null,403);
+            expect(http, base, rep, "GET", comments, null, 403);
             staff(replacement,"AGENT",department);
             var scoped=expect(http,base,rep,"GET","/workflow/cases?reportIdFilter="+report+"&status=ASSIGNED&categoryCode=POTHOLE&severity=LOW&priority=P1",null,200);
             assertEquals(1,scoped.path("totalItems").asInt());
@@ -154,7 +164,19 @@ class WorkflowReviewTest {
                 var two=pool.submit(()->request(http,base,rep,"PUT",status,Map.of("status","IN_PROGRESS")).statusCode());
                 assertEquals(List.of(200,409),java.util.stream.Stream.of(one.get(),two.get()).sorted().toList());
             }
-            expect(http,base,rep,"POST",root+"/comments",Map.of("message","Work done"),201);
+            var secondNote = expect(http, base, rep, "POST", comments, Map.of("message", "<b>Work done</b>"), 201);
+            var commentResponse = request(http, base, adm, "GET", comments, null);
+            assertEquals(200, commentResponse.statusCode());
+            assertEquals("no-store", commentResponse.headers().firstValue("Cache-Control").orElseThrow());
+            var history = JSON.readTree(commentResponse.body());
+            assertEquals(2, history.path("totalItems").asInt());
+            assertEquals(firstNote, history.path("items").get(0));
+            assertEquals(secondNote, history.path("items").get(1));
+            assertEquals(agent.toString(), firstNote.path("authorId").asText());
+            assertEquals(replacement.toString(), secondNote.path("authorId").asText());
+            assertFalse(secondNote.path("createdAt").asText().isBlank());
+            assertEquals(secondNote, expect(http, base, mgr, "GET", comments + "?page=1&size=1", null, 200)
+                    .path("items").get(0));
             assertEquals("RESOLVED",expect(http,base,rep,"PUT",status,Map.of("status","RESOLVED"),200).path("status").asText());
             var stats=expect(http,base,mgr,"GET","/stats/dashboard",null,200);
             assertEquals(1,stats.path("totals").path("total").asInt());

@@ -1,9 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
-import { DashboardApi } from './dashboard-api';
+import { CaseComment, DashboardApi } from './dashboard-api';
 import { ReportDetailPage } from './report-detail';
 
 describe('ReportDetailPage manual review', () => {
@@ -11,6 +12,8 @@ describe('ReportDetailPage manual review', () => {
   let status: string;
   const manager = vi.fn();
   const request = vi.fn();
+  const comments = vi.fn();
+  const addComment = vi.fn();
 
   async function render(isManager: boolean) {
     manager.mockReturnValue(isManager);
@@ -27,6 +30,15 @@ describe('ReportDetailPage manual review', () => {
 
   beforeEach(() => {
     status = 'UNDER_ANALYSIS';
+    const items: CaseComment[] = [];
+    comments.mockReset().mockImplementation(async () => ({
+      items: [...items], page: 0, size: 20, totalItems: items.length, totalPages: items.length ? 1 : 0,
+    }));
+    addComment.mockReset().mockImplementation(async (_caseId: string, message: string) => {
+      const comment = { id: 'comment-1', authorId: 'staff-1', createdAt: '2026-12-16T17:00:00Z', message };
+      items.push(comment);
+      return comment;
+    });
     request.mockReset().mockImplementation(async (method: string, path: string) => {
       if (method === 'GET') return { description: 'Chaussée abîmée', latitude: 33.5, longitude: -7.5, attachments: [] };
       if (path.endsWith('/manual-review')) status = 'AWAITING_VALIDATION';
@@ -38,7 +50,8 @@ describe('ReportDetailPage manual review', () => {
         provideRouter([]),
         { provide: ActivatedRoute, useValue: { paramMap: of(convertToParamMap({ id: 'report-1' })) } },
         { provide: DashboardApi, useValue: {
-          manager, agent: () => !manager(), request,
+          manager, agent: () => !manager(), request, comments, addComment,
+          user: signal({ id: 'staff-1', firstName: 'Amal', lastName: 'Test' }),
           cases: async () => ({ items: [{ detail: { id: 'case-1', reportId: 'report-1', status }, createdAt: '2026-12-16' }] }),
           categories: async () => [{ code: 'POTHOLE', label: 'Nid-de-poule', active: true },
             { code: 'OLD', label: 'Ancienne catégorie', active: false }],
@@ -90,5 +103,39 @@ describe('ReportDetailPage manual review', () => {
     expect(button('Ouvrir la revue manuelle')).toBeUndefined();
     await fixture.componentInstance.requestManualReview();
     expect(request.mock.calls.some(([method]) => method === 'POST')).toBe(false);
+  });
+
+  it('refreshes the history after posting and displays municipal markup as text', async () => {
+    await render(true);
+    const host: HTMLElement = fixture.nativeElement;
+    const note = host.querySelector<HTMLTextAreaElement>('textarea[name="comment"]')!;
+    note.value = '<img src=x onerror=alert(1)>';
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    button('Ajouter un commentaire')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(addComment).toHaveBeenCalledWith('case-1', '<img src=x onerror=alert(1)>');
+    expect(comments).toHaveBeenCalledTimes(2);
+    const history = host.querySelector('dashboard-report-comments')!;
+    expect(history.textContent).toContain('Vous · Amal Test');
+    expect(history.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(history.querySelector('img')).toBeNull();
+    expect(history.querySelector('time')?.getAttribute('datetime')).toBe('2026-12-16T17:00:00Z');
+  });
+
+  it('keeps the municipal draft out of the citizen-visible status update', async () => {
+    status = 'ASSIGNED';
+    await render(false);
+    const host: HTMLElement = fixture.nativeElement;
+    const note = host.querySelector<HTMLTextAreaElement>('textarea[name="comment"]')!;
+    note.value = 'Note interne à conserver dans le dossier';
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    button('Commencer')!.click();
+    await fixture.whenStable();
+    expect(request).toHaveBeenCalledWith('PUT', '/workflow/cases/case-1/status',
+      { status: 'IN_PROGRESS', comment: undefined });
+    expect(addComment).not.toHaveBeenCalled();
   });
 });

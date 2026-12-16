@@ -109,6 +109,7 @@ public class GatewayAuthorizationConfiguration {
                         .pathMatchers(GET, "/api/workflow/my-assignments").hasRole("AGENT")
                         .pathMatchers(PUT, "/api/workflow/cases/{id}/status").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .pathMatchers(POST, "/api/workflow/cases/{id}/comments").hasAnyRole("AGENT", "MANAGER", "ADMIN")
+                        .pathMatchers(GET, "/api/workflow/cases/{id}/comments").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .pathMatchers(POST, "/api/departments").hasRole("ADMIN")
                         .pathMatchers(GET, "/api/priority-rules").hasRole("ADMIN")
                         .pathMatchers(PUT, "/api/priority-rules").hasRole("ADMIN")

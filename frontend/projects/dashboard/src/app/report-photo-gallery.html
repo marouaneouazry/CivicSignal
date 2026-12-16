@@ -1,0 +1,61 @@
+<section class="stack" aria-labelledby="report-photos-title">
+  <h3 id="report-photos-title">{{ copy.heading }}</h3>
+  @if (!photos().length) {
+    <p>{{ copy.empty }}</p>
+  } @else {
+    <ul class="photo-grid">
+      @for (photo of photos(); track photo.downloadUrl) {
+        @let previewState = state(photo);
+        <li>
+          <figure>
+            @if (previewState === 'expired' || previewState === 'unavailable') {
+              <p class="placeholder">{{ previewState === 'expired' ? copy.expired : copy.unavailable }}</p>
+            } @else {
+              <button class="thumbnail" type="button" [attr.aria-label]="copy.enlarge(photo.fileName)"
+                [disabled]="previewState !== 'loaded'" (click)="open(photo)">
+                <img [src]="photo.downloadUrl" [alt]="photo.fileName" referrerpolicy="no-referrer"
+                  (load)="record(photo, 'loaded')" (error)="record(photo, 'unavailable')">
+                @if (previewState === 'loading') {
+                  <span class="placeholder" role="status">{{ copy.loading }}</span>
+                }
+              </button>
+            }
+            <figcaption>{{ photo.fileName }}</figcaption>
+            @if (previewState === 'loaded') {
+              <a [href]="photo.downloadUrl" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{{ copy.download }}</a>
+            }
+          </figure>
+        </li>
+      }
+    </ul>
+    @if (renewing() || canRenew()) {
+      <button class="renew" type="button" [disabled]="renewing()" (click)="renew.emit()">
+        {{ renewing() ? copy.renewing : copy.renew }}
+      </button>
+    }
+  }
+</section>
+
+<dialog #preview aria-labelledby="report-photo-preview-title" (close)="onClose()">
+  <div class="dialog-header">
+    <h3 id="report-photo-preview-title">{{ selected()?.fileName || copy.heading }}</h3>
+    <button type="button" autofocus (click)="close()">{{ copy.close }}</button>
+  </div>
+  @if (selected(); as selection) {
+    @for (photo of [selection]; track photo.downloadUrl) {
+      @let previewState = state(photo, true);
+      @if (previewState === 'expired' || previewState === 'unavailable') {
+        <p role="status">{{ previewState === 'expired' ? copy.expired : copy.unavailable }}</p>
+        <button type="button" [disabled]="renewing()" (click)="renew.emit()">
+          {{ renewing() ? copy.renewing : copy.renew }}
+        </button>
+      } @else {
+        @if (previewState === 'loading') { <p role="status">{{ copy.loading }}</p> }
+        <img class="enlarged" [src]="photo.downloadUrl" [alt]="photo.fileName" referrerpolicy="no-referrer"
+          (load)="record(photo, 'loaded', true)" (error)="record(photo, 'unavailable', true)">
+      }
+    }
+  } @else {
+    <p>{{ copy.unavailable }}</p>
+  }
+</dialog>

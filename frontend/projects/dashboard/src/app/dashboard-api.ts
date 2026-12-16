@@ -16,7 +16,9 @@ export interface Case { id:string; reportId:string; categoryCode?:string; severi
 export interface CaseRow { detail:Case; assignment?:Assignment; createdAt:string }
 export interface Stats { totals:Record<string,number>; byStatus:Record<string,number>; byCategory:Record<string,number>; byDay:Record<string,number> }
 export interface Department { id:string; name:string; active:boolean }
-export interface ReportDetail { description:string; latitude:number; longitude:number; attachments:{id:string;fileName:string;downloadUrl:string;expiresAt:string}[] }
+export interface ReportPhoto { id:string; fileName:string; downloadUrl:string; expiresAt:string }
+export interface ReportDetail { description:string; latitude:number; longitude:number; attachments:ReportPhoto[] }
+export interface CaseComment { id:string; message:string; authorId:string; createdAt:string }
 interface Session { accessToken:string }
 export function errorText(error:unknown):string {
   if (error instanceof HttpErrorResponse) {
@@ -89,6 +91,13 @@ export class DashboardApi {
     }
   }
   cases(params:Record<string,string>={}) { return this.request<Page<CaseRow>>('GET','/workflow/cases',undefined,params); }
+  comments(caseId: string, page: number) {
+    return this.request<Page<CaseComment>>('GET', this.commentPath(caseId), undefined, { page: String(page) });
+  }
+  addComment(caseId: string, message: string) {
+    return this.request<CaseComment>('POST', this.commentPath(caseId), { message });
+  }
+  private commentPath(caseId: string) { return '/workflow/cases/' + encodeURIComponent(caseId) + '/comments'; }
   categories() { return this.request<Category[]>('GET','/categories'); }
   stats() { return this.request<Stats>('GET','/stats/dashboard'); }
   departments(page=0) { return this.request<Page<Department>>('GET','/departments',undefined,{page:String(page),size:'100'}); }

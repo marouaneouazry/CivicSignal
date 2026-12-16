@@ -73,12 +73,12 @@ public class WorkflowReviewService {
                 WHERE a.case_id = ? AND a.ended_at IS NULL
                 """, (rs,n) -> assignment(rs), caseId).stream().findFirst().orElse(null);
     }
-    private void scope(Principal actor, Locked c, Assignment a) {
+    private void scope(Principal actor, Status status, Assignment a) {
         if (actor.admin()) return;
         if (actor.actor().role() == Role.AGENT) {
             if (a == null || !a.agentId().equals(actor.actor().id()) || !a.departmentId().equals(actor.department())) throw denied();
         } else if (a != null && !a.departmentId().equals(actor.department())) throw denied();
-        else if (a == null && (c.status() == Status.ASSIGNED || c.status() == Status.IN_PROGRESS || c.status() == Status.RESOLVED)) throw denied();
+        else if (a == null && (status == Status.ASSIGNED || status == Status.IN_PROGRESS || status == Status.RESOLVED)) throw denied();
     }
     private static <E extends Enum<E>> E enumValue(Class<E> type, String value) { return value == null ? null : Enum.valueOf(type, value); }
     private Analysis analysis(UUID reportId) {
@@ -109,7 +109,7 @@ public class WorkflowReviewService {
     public Case requestManualReview(Jwt jwt, UUID id) {
         var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
         var c = lock(id);
-        scope(actor, c, current(id));
+        scope(actor, c.status(), current(id));
         lifecycle.requestManualReview(c.reportId(), actor.actor());
         return view(id);
     }
@@ -119,7 +119,7 @@ public class WorkflowReviewService {
         var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
         if (input == null || input.decision() == null) throw invalid("Decision is required");
         String reason = text(input.reason(), 1000, false);
-        var c = lock(id); scope(actor, c, current(id));
+        var c = lock(id); scope(actor, c.status(), current(id));
         if (c.status() != Status.AWAITING_VALIDATION) throw conflict("Case is not awaiting validation");
         if (input.decision() == Decision.REJECT) {
             if (reason == null || input.categoryCode() != null || input.severity() != null || input.priority() != null)
@@ -172,7 +172,7 @@ public class WorkflowReviewService {
         var target = directory.lookup(input.agentId());
         if (target == null || !target.enabled() || !target.roles().contains("AGENT")
                 || !input.departmentId().equals(target.departmentId())) throw invalid("Agent is not active in the selected department");
-        var c = lock(id); var prior = current(id); scope(actor, c, prior);
+        var c = lock(id); var prior = current(id); scope(actor, c.status(), prior);
         if (c.status() == Status.ASSIGNED && prior != null && prior.departmentId().equals(input.departmentId())
                 && prior.agentId().equals(input.agentId()) && Objects.equals(prior.dueDate(), input.dueDate())) return prior;
         if (c.status() == Status.ASSIGNED && prior == null) throw conflict("Existing assignment requires reconciliation");
@@ -197,7 +197,7 @@ public class WorkflowReviewService {
     public Case status(Jwt jwt, UUID id, StatusChange input) {
         var actor = principal(jwt, Role.AGENT);
         if (input == null || input.status() == null) throw invalid("Status is required");
-        var c = lock(id); scope(actor, c, current(id));
+        var c = lock(id); scope(actor, c.status(), current(id));
         Trigger trigger = switch (input.status()) {
             case IN_PROGRESS -> Trigger.START;
             case RESOLVED -> Trigger.RESOLVE;
@@ -211,11 +211,29 @@ public class WorkflowReviewService {
     public Comment comment(Jwt jwt, UUID id, CommentInput input) {
         var actor = principal(jwt, Role.ADMIN, Role.MANAGER, Role.AGENT);
         String message = text(input == null ? null : input.message(), 1000, true);
-        var c = lock(id); scope(actor, c, current(id));
+        var c = lock(id); scope(actor, c.status(), current(id));
         UUID comment = UUID.randomUUID();
         db.update("INSERT INTO workflow.comments(id,case_id,author_id,message) VALUES (?,?,?,?)", comment, id, actor.actor().id(), message);
         return db.queryForObject("SELECT created_at FROM workflow.comments WHERE id = ?",
                 (rs,n) -> new Comment(comment, message, actor.actor().id(), rs.getObject(1, OffsetDateTime.class)), comment);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page<Comment> comments(Jwt jwt, UUID id, int page, int size) {
+        var actor = principal(jwt, Role.ADMIN, Role.MANAGER, Role.AGENT);
+        checkPage(page, size);
+        var states = db.queryForList("SELECT status FROM workflow.workflow_cases WHERE id = ?", String.class, id);
+        if (states.isEmpty()) throw missing();
+        scope(actor, Status.valueOf(states.getFirst()), current(id));
+
+        long total = db.queryForObject("SELECT count(*) FROM workflow.comments WHERE case_id = ?", Long.class, id);
+        var items = db.query("""
+                SELECT id, message, author_id, created_at FROM workflow.comments
+                WHERE case_id = ? ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?
+                """, (rs, n) -> new Comment(rs.getObject("id", UUID.class), rs.getString("message"),
+                rs.getObject("author_id", UUID.class), rs.getObject("created_at", OffsetDateTime.class)),
+                id, size, (long) page * size);
+        return page(items, page, size, total);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -224,8 +242,7 @@ public class WorkflowReviewService {
         var ids = db.queryForList("SELECT id FROM workflow.workflow_cases WHERE report_id = ?", UUID.class, reportId);
         if (ids.isEmpty()) throw missing();
         var result = view(ids.getFirst());
-        scope(actor, new Locked(result.id(), result.reportId(), result.status(), result.validatedBy(), result.categoryCode(), result.severity(), result.priority()),
-                current(result.id()));
+        scope(actor, result.status(), current(result.id()));
         return result;
     }
 
