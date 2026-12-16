@@ -1,8 +1,8 @@
 # CI — Docker registry hardening
 
 - Related work: [Issue #26](https://github.com/marouaneouazry/CivicSignal/issues/26) and [coordination with Yazid](https://github.com/marouaneouazry/CivicSignal/issues/26#issuecomment-7785335016).
-- PR: [branch comparison](https://github.com/marouaneouazry/CivicSignal/compare/develop...chore/ci-docker-registry?expand=1).
-- Responsible developer and reviewer: Marouane and Yazid.
+- PR: [#51, draft against develop](https://github.com/marouaneouazry/CivicSignal/pull/51).
+- Responsible developer and reviewer: Marouane and Yazid. GitHub review requested.
 - Branch and base: `chore/ci-docker-registry` from `origin/develop` at `753725b`.
 - Investigation date: December 16, 2026.
 
@@ -34,7 +34,10 @@ The provider responses can be temporary, but successive reruns reproduced the fa
 
 - Local `python -m unittest discover -s infrastructure/ci -v` passed six preflight tests. Actionlint and `git diff --check` passed.
 - Local RabbitMQ preflight found the exact cached image. With `GITHUB_ACTIONS=true`, all ten contract and disposable broker tests passed, exercising the no-pull startup path with generated credentials and a Docker-assigned loopback port.
+- Local Report preflight reused the pinned PostGIS, RabbitMQ and Ryuk references and successfully pulled the newly pinned BuildKit digest. This verifies retrieval without starting any service.
 - The PR #50 retry was triggered on its existing head. Auth, Report, Workflow, Notification and RabbitMQ still failed. Gateway, Eureka, Angular and FastAPI checks passed. The Auth job logged fixture errors and skips, and its check remained red. [PR #50 checks](https://github.com/marouaneouazry/CivicSignal/pull/50/checks)
+- Hosted CI at implementation commit `30c2357` verified the failure gates with runner defaults. Auth and Report stopped on registry access denial. Workflow and Notification stopped after three 429 responses. Gateway and Eureka passed. [Java run](https://github.com/marouaneouazry/CivicSignal/actions/runs/49902730968)
+- RabbitMQ CI passed five contract and six preflight unit tests, then stopped at image retrieval after a 429 followed by registry access denial. Its broker suite did not run in that hosted attempt. The historical `docker run` error remains unclassified. Angular, FastAPI and GitGuardian passed on the implementation commit. [RabbitMQ run](https://github.com/marouaneouazry/CivicSignal/actions/runs/49902731022) · [Live PR #51 checks](https://github.com/marouaneouazry/CivicSignal/pull/51/checks)
 
 ## Security, blockers and integration
 
