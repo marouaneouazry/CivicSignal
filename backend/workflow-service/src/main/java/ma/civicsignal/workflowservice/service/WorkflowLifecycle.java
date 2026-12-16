@@ -160,6 +160,12 @@ public class WorkflowLifecycle {
             data.put("newStatus", next.name());
             data.put("changedBy", command.actor().id() == null ? null : command.actor().id().toString());
             data.put("comment", command.comment());
+            // Status notes from the agent status form are explicitly citizen-visible.
+            // Review reasons and internal comments are not public notes.
+            if ((command.trigger() == Trigger.START || command.trigger() == Trigger.RESOLVE)
+                    && command.comment() != null && !command.comment().isBlank()) {
+                data.put("publicComment", command.comment());
+            }
             data.put("workflowRevision", revision);
             Map<String, Object> envelope = new LinkedHashMap<>();
             envelope.put("eventId", outgoing.toString());

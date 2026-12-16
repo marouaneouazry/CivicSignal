@@ -137,6 +137,23 @@ describe('Citizen report pages', () => {
     expect(fixture.nativeElement.textContent).toContain('indisponible');
   });
 
+  it('refreshes a projected status, public history and approved metadata from Report', async () => {
+    const harness = await RouterTestingHarness.create();
+    const page = await harness.navigateByUrl('/mes-signalements/' + detail.id, CitizenReportDetailPage);
+    http.expectOne(api + '/reports/' + detail.id).flush(detail);
+    page.refresh();
+    http.expectOne(api + '/reports/' + detail.id).flush({
+      ...detail, status: 'RESOLVED', categoryCode: 'POTHOLE', severity: 'HIGH', priority: 'P2',
+      statusHistory: [{ oldStatus: 'IN_PROGRESS', newStatus: 'RESOLVED', changedAt: detail.createdAt,
+        publicComment: 'Intervention terminée' }],
+    });
+    harness.detectChanges();
+    expect(harness.routeNativeElement?.textContent).toContain('Intervention terminée');
+    expect(harness.routeNativeElement?.textContent).toContain('Élevée');
+    expect(harness.routeNativeElement?.textContent).toContain('POTHOLE');
+    expect(harness.routeNativeElement?.textContent).toContain('P2');
+  });
+
   it('opens the private photo link from the detail endpoint and requests a fresh link after failure', async () => {
     const harness = await RouterTestingHarness.create();
     const page = await harness.navigateByUrl('/mes-signalements/' + detail.id, CitizenReportDetailPage);

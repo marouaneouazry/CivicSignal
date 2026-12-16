@@ -177,13 +177,19 @@ class WorkflowReviewTest {
             assertFalse(secondNote.path("createdAt").asText().isBlank());
             assertEquals(secondNote, expect(http, base, mgr, "GET", comments + "?page=1&size=1", null, 200)
                     .path("items").get(0));
-            assertEquals("RESOLVED",expect(http,base,rep,"PUT",status,Map.of("status","RESOLVED"),200).path("status").asText());
+            assertEquals("RESOLVED",expect(http,base,rep,"PUT",status,Map.of("status","RESOLVED","comment","Public resolution note"),200).path("status").asText());
             var stats=expect(http,base,mgr,"GET","/stats/dashboard",null,200);
             assertEquals(1,stats.path("totals").path("total").asInt());
             assertEquals(1,stats.path("byStatus").path("RESOLVED").asInt());
             assertEquals(1,stats.path("byCategory").path("POTHOLE").asInt());
             assertEquals(0,expect(http,base,mgr,"GET","/stats/dashboard?from=2000-01-01&to=2000-01-02",null,200).path("totals").path("total").asInt());
             UUID caseId=UUID.fromString(id);
+            var resolution = JSON.readTree(db.queryForObject("""
+                    SELECT body FROM workflow.event_outbox WHERE case_id=? AND routing_key='workflow.status.changed'
+                    ORDER BY revision DESC LIMIT 1
+                    """, String.class, caseId));
+            assertEquals("Public resolution note",resolution.path("data").path("publicComment").asText());
+            assertFalse(resolution.toString().contains("<b>Work done</b>"));
             assertEquals(1,countRoute(db,caseId,"workflow.validated"));
             assertEquals(2,countRoute(db,caseId,"workflow.assigned"));
             assertEquals(5,countRoute(db,caseId,"workflow.status.changed"));
@@ -200,6 +206,11 @@ class WorkflowReviewTest {
             String rejectId=expect(http,base,mgr,"GET","/workflow/cases?reportId="+rejectedReport,null,200).path("id").asText();
             assertEquals("REJECTED",expect(http,base,mgr,"PUT","/workflow/cases/"+rejectId+"/validate",
                     Map.of("decision","REJECT","reason","Duplicate fixture"),200).path("status").asText());
+            var rejection = JSON.readTree(db.queryForObject("""
+                    SELECT body FROM workflow.event_outbox WHERE case_id=? AND routing_key='workflow.status.changed'
+                    ORDER BY revision DESC LIMIT 1
+                    """, String.class, UUID.fromString(rejectId)));
+            assertFalse(rejection.path("data").has("publicComment"));
             expect(http,base,mgr,"POST","/workflow/cases/"+rejectId+"/assign",assignment,409);
 
             UUID manualReport = UUID.randomUUID();

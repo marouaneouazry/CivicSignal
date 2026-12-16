@@ -38,6 +38,8 @@ export interface ReportSummary extends ReportInput {
   id: string;
   userId: string;
   status: ReportStatus;
+  severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  priority?: 'P1' | 'P2' | 'P3' | 'P4';
   createdAt: string;
   updatedAt: string;
 }

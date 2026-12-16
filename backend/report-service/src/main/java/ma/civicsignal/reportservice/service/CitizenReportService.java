@@ -2,6 +2,7 @@ package ma.civicsignal.reportservice.service;
 
 import static ma.civicsignal.reportservice.exception.ReportFailure.Reason.*;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -10,6 +11,7 @@ import ma.civicsignal.reportservice.dto.CitizenReportResponses.Detail;
 import ma.civicsignal.reportservice.dto.CitizenReportResponses.Photo;
 import ma.civicsignal.reportservice.dto.CitizenReportResponses.ReportPage;
 import ma.civicsignal.reportservice.dto.CitizenReportResponses.Summary;
+import ma.civicsignal.reportservice.dto.CitizenReportResponses.StatusChange;
 import ma.civicsignal.reportservice.dto.SubmitReport;
 import ma.civicsignal.reportservice.entity.Attachment;
 import ma.civicsignal.reportservice.entity.Category;
@@ -28,6 +30,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,16 +50,18 @@ public class CitizenReportService {
     private final ObjectProvider<ReportPhotoStorage> photoStorage;
     private final ReportOutbox outbox;
     private final WorkflowReportAccess workflowAccess;
+    private final JdbcTemplate db;
 
     public CitizenReportService(ReportRepository reports, CategoryRepository categories,
                                 AttachmentRepository attachments, ObjectProvider<ReportPhotoStorage> photoStorage,
-                                ReportOutbox outbox, WorkflowReportAccess workflowAccess) {
+                                ReportOutbox outbox, WorkflowReportAccess workflowAccess, JdbcTemplate db) {
         this.reports = reports;
         this.categories = categories;
         this.attachments = attachments;
         this.photoStorage = photoStorage;
         this.outbox = outbox;
         this.workflowAccess = workflowAccess;
+        this.db = db;
     }
 
     @Transactional
@@ -89,7 +95,7 @@ public class CitizenReportService {
                 result.getNumber(), result.getSize(), result.getTotalElements(), result.getTotalPages());
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Detail get(JwtAuthenticationToken caller, UUID reportId) {
         if (isCitizen(caller)) {
             var own = reports.findByIdAndOwnerId(reportId, citizenId(caller));
@@ -139,7 +145,12 @@ public class CitizenReportService {
         var summary = summary(report);
         return new Detail(summary.id(), summary.userId(), summary.description(), summary.categoryCode(), summary.latitude(),
                 summary.longitude(), summary.severity(), summary.priority(), summary.status(), summary.createdAt(),
-                summary.updatedAt(), photos, List.of());
+                summary.updatedAt(), photos, db.query("""
+                        SELECT old_status, new_status, changed_at, public_comment
+                        FROM report.public_status_history WHERE report_id=? ORDER BY revision
+                        """, (rs, row) -> new StatusChange(Report.Status.valueOf(rs.getString("old_status")),
+                        Report.Status.valueOf(rs.getString("new_status")),
+                        rs.getObject("changed_at", OffsetDateTime.class).toInstant(), rs.getString("public_comment")), report.getId()));
     }
 
     private Summary summary(Report report) {

@@ -20,6 +20,7 @@ export class CitizenReportDetailPage {
   readonly failedPhotos = signal<ReadonlySet<string>>(new Set());
   readonly loading = signal(true);
   readonly labels = reportStatuses;
+  readonly severities = { LOW: 'Faible', MEDIUM: 'Moyenne', HIGH: 'Élevée', CRITICAL: 'Critique' };
   readonly tone = statusTone;
   readonly date = reportDate;
 
