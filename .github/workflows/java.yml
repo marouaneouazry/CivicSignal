@@ -64,7 +64,7 @@ jobs:
               "report-service": ("ReportSchemaTest", "storage.ReportPhotoStorageTest", "ReportApiTest"),
               "api-gateway": ("GatewayAuthorizationTest",),
               "notification-service": ("NotificationIntegrationTest",),
-              "workflow-service": ("WorkflowReviewTest", "WorkflowDeliveryTest"),
+              "workflow-service": ("WorkflowReviewTest", "WorkflowDeliveryTest", "IntegrationIsolationTest"),
           }
           package = service.replace("-", "")
           for test_class in suites[service]:

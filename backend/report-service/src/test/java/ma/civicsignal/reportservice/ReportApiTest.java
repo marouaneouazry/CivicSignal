@@ -380,7 +380,6 @@ class ReportApiTest {
 
     private static ConfigurableApplicationContext startApplication() {
         return new SpringApplicationBuilder(ReportServiceApplication.class).run(
-                "--spring.config.location=classpath:/application.yml", "--spring.config.import=",
                 "--spring.datasource.url=" + ReportTestFixtures.reportJdbcUrl(POSTGRES),
                 "--spring.datasource.username=" + ReportTestFixtures.REPORT_USER,
                 "--spring.datasource.password=" + POSTGRES_PASSWORD,

@@ -118,7 +118,11 @@ Open the citizen portal at [localhost:4200](http://localhost:4200) and the munic
 
 ### Citizen report browser smoke test
 
-Run the [smoke script](frontend/tests/portal-reports.smoke.cjs) against a disposable local stack with the portal at port 4200, the Gateway at port 8080, and Auth, Report, PostGIS and private MinIO available. The script creates a synthetic citizen and a report. To exercise category selection, set `CIVICSIGNAL_SMOKE_CATEGORY_LABEL` and `CIVICSIGNAL_SMOKE_CATEGORY_CODE` to the label and code of an active test category.
+Run the [write smoke script](frontend/tests/portal-reports.smoke.cjs) against a separate disposable stack. Serve the built portal on a loopback port such as 14200. Proxy its same-origin `/api` to a separate Gateway backed by disposable Auth, Report, PostgreSQL/PostGIS, RabbitMQ and MinIO. On that proxy, serve a per-run token as plain text at `/_civicsignal-smoke-fixture`. The script verifies that marker before creating the synthetic citizen and report, and blocks API calls to a different origin. Configure the proxy against the fixture services and databases before exposing the marker. The default development ports are refused.
+
+Allow the fixture origin in Auth and Gateway and apply the Auth HTTP cookie setup only to that local fixture. [Auth development settings](backend/auth-service/README.md)
+
+To exercise category selection, set `CIVICSIGNAL_SMOKE_CATEGORY_LABEL` and `CIVICSIGNAL_SMOKE_CATEGORY_CODE` to the label and code of an active test category.
 
 From the repository root in PowerShell, configure a local Playwright package and a browser executable:
 
@@ -126,6 +130,8 @@ From the repository root in PowerShell, configure a local Playwright package and
 npm install --prefix .verification/report-browser --no-save --no-package-lock playwright-core
 $env:CIVICSIGNAL_PLAYWRIGHT_DIR = (Resolve-Path .verification/report-browser).Path
 $env:CIVICSIGNAL_BROWSER_EXECUTABLE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+$env:CIVICSIGNAL_PORTAL_URL = 'http://127.0.0.1:14200'
+$env:CIVICSIGNAL_SMOKE_FIXTURE_TOKEN = '<token returned by the disposable proxy>'
 node frontend/tests/portal-reports.smoke.cjs
 ```
 

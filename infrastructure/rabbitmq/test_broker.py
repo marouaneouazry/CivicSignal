@@ -1,24 +1,22 @@
-"""Real broker integration tests; requires a fresh dedicated RabbitMQ instance."""
+"""Real broker integration tests against an owned disposable RabbitMQ instance."""
 import json
-import os
 import time
 import unittest
 
 import pika
 
 from test_contracts import fixture
+from broker_fixture import connect_disposable
 from topology import (
     CONSUMERS, EVENTS, EVENT_EXCHANGE, RETRY_EXCHANGE, RETRY_DELAYS_MS,
-    connect, declare, dead_queue, queue_name, retry_key, retry_queue,
+    declare, dead_queue, queue_name, retry_key, retry_queue,
 )
 
 
 class BrokerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if os.environ.get("RABBITMQ_TEST_ISOLATED") != "1":
-            raise RuntimeError("Use a disposable broker; set RABBITMQ_TEST_ISOLATED=1")
-        cls.connection = connect()
+        cls.connection = connect_disposable(cls.addClassCleanup)
         cls.addClassCleanup(cls.connection.close)
         cls.channel = cls.connection.channel()
         declare(cls.channel)
@@ -106,7 +104,7 @@ class BrokerTest(unittest.TestCase):
             self.assertEqual(self.count(queue_name(consumer)), 0)
         finally:
             self.channel.queue_bind(queue_name(consumer), "civicsignal.retry.return", consumer)
-        method, props, got = self.take(queue_name(consumer), timeout=int(os.environ.get("RABBITMQ_DLX_RECOVERY_TIMEOUT", "210")))
+        method, props, got = self.take(queue_name(consumer), timeout=30)
         self.assertEqual(got, event)
         self.assertEqual(props.message_id, event["eventId"])
         self.ack(method)

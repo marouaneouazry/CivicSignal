@@ -27,8 +27,6 @@ final class AuthTestSupport {
 
     static ConfigurableApplicationContext startAuth(PostgreSQLContainer postgres, TestSigningKey key) {
         return new SpringApplicationBuilder(AuthServiceApplication.class).run(
-                "--spring.config.location=classpath:/application.yml",
-                "--spring.config.import=",
                 "--spring.datasource.url=" + postgres.getJdbcUrl(),
                 "--spring.datasource.username=" + postgres.getUsername(),
                 "--spring.datasource.password=" + postgres.getPassword(),

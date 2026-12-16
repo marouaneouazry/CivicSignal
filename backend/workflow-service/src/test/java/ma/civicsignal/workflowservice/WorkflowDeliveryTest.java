@@ -76,7 +76,6 @@ class WorkflowDeliveryTest {
     @Test
     void actualBrokerReplayTransientRecoveryAndThreeAttemptLimit() throws Exception {
         try (var app = new SpringApplicationBuilder(WorkflowServiceApplication.class).run(
-                "--spring.config.location=classpath:/application.yml", "--spring.config.import=",
                 "--spring.datasource.url=" + POSTGRES.getJdbcUrl(), "--spring.datasource.username=" + POSTGRES.getUsername(),
                 "--spring.datasource.password=" + PASSWORD,
                 "--RABBITMQ_HOST=" + RABBIT.getHost(), "--RABBITMQ_PORT=" + RABBIT.getMappedPort(5672),

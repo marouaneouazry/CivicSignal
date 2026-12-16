@@ -103,8 +103,6 @@ class ReportSchemaTest {
 
     private ConfigurableApplicationContext startReportService() {
         return new SpringApplicationBuilder(ReportServiceApplication.class).run(
-                "--spring.config.location=classpath:/application.yml",
-                "--spring.config.import=",
                 "--spring.datasource.url=" + reportJdbcUrl(),
                 "--spring.datasource.username=report_test",
                 "--spring.datasource.password=" + REPORT_PASSWORD,
