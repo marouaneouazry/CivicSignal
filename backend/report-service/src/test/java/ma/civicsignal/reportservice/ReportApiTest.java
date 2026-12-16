@@ -382,11 +382,15 @@ class ReportApiTest {
 
     @Test
     void projectsOutOfOrderWorkflowEventsAndReturnsOnlyPublicHistory() throws Exception {
-        String citizen = token(UUID.randomUUID(), "CITIZEN");
+        UUID owner = UUID.randomUUID();
+        String citizen = token(owner, "CITIZEN");
         String other = token(UUID.randomUUID(), "CITIZEN");
-        var submitted = post(citizen, REPORT, "application/json", List.of(photo("projection.png")));
-        assertThat(submitted.statusCode()).isEqualTo(201);
-        UUID report = UUID.fromString(JSON.readTree(submitted.body()).path("id").asText());
+        UUID report = UUID.randomUUID();
+        // Seed only the disposable read-model fixture. The independent outbox test owns its publish sequence.
+        db().update("""
+                INSERT INTO report.reports (id, user_id, description, latitude, longitude, category_code)
+                VALUES (?, ?, 'Synthetic projection fixture', 33.59, -7.62, 'POTHOLE')
+                """, report, owner);
         UUID agent = UUID.randomUUID();
         var broker = app.getBean(Broker.class);
         var consumer = app.getBean(ReportProjectionConsumer.class);

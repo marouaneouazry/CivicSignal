@@ -1,7 +1,7 @@
 # Issues 011 / 013 — Workflow projection and citizen tracking
 
 - [Issue #11](https://github.com/marouaneouazry/CivicSignal/issues/11) · [Issue #13](https://github.com/marouaneouazry/CivicSignal/issues/13)
-- PR: https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/report-event-projection
+- PR: https://github.com/marouaneouazry/CivicSignal/pull/52
 - Owner: Yazid; reviewer: Marouane. Base develop: 0e212607111aa7f700e48b891050426712380cd4. Date: 2026-12-16.
 
 ## Implementation and decisions
@@ -21,7 +21,7 @@ Report V4, Report messaging/projector and CitizenReportService; Workflow public-
 
 ## Tests and CI
 
-ReportApiTest now exercises real disposable PostGIS, RabbitMQ and MinIO with owner/foreign JWTs; out-of-order status and metadata, shared revision, replay, public marker isolation, same-facet conflict, delayed recovery and three-attempt DLQ. WorkflowReviewTest checks explicit public-note emission and rejection reason isolation. The portal suite tests refreshing status, metadata and public history. Docker Engine unavailable locally; local compile/test limitations and hosted runs are reported on the PR. No persistent endpoints or broker test runs were used.
+ReportApiTest now exercises real disposable PostGIS, RabbitMQ and MinIO with owner/foreign JWTs; out-of-order status and metadata, shared revision, replay, public marker isolation, same-facet conflict, delayed recovery and three-attempt DLQ. WorkflowReviewTest checks explicit public-note emission and rejection reason isolation. The portal suite tests refreshing status, metadata and public history. Local git diff/whitespace and nine broker JSON structural checks passed. Local Maven could not resolve the uncached parent offline, the host Node version was below Angular’s requirement, and Docker Engine was unavailable. Initial [Angular](https://github.com/marouaneouazry/CivicSignal/actions/runs/49922981771), [RabbitMQ](https://github.com/marouaneouazry/CivicSignal/actions/runs/49922981766) and [Python](https://github.com/marouaneouazry/CivicSignal/actions/runs/49922981796) passed. Initial [Java](https://github.com/marouaneouazry/CivicSignal/actions/runs/49922981801) passed Workflow and the new Report projection test, but the latter's submitted fixture left a row that made an older outbox test order-dependent. The follow-up seeds its disposable report directly without inserting any outbox event. Recheck latest PR CI before merge. No persistent endpoints or broker test runs were used.
 
 ## Remaining work
 
