@@ -1,9 +1,9 @@
 """Explicit operator primitives. Importing this module never connects or writes."""
 
+import argparse
 import base64
 import hashlib
 import json
-import argparse
 import os
 from uuid import UUID
 
@@ -67,15 +67,23 @@ def provision(channel):
 
 
 def initialize_fresh(channel):
-    """Initialize an operator-provided empty vhost without activating any application."""
-    declare(channel)
-    for consumer in CONSUMERS:
+    """Check ready messages and consumers before provisioning a stopped vhost."""
+    for consumer in (*CONSUMERS, REPORT_PROJECTION):
         queues = [queue_name(consumer), dead_queue(consumer)]
         queues.extend(retry_queue(consumer, attempt) for attempt in RETRY_DELAYS_MS)
         for queue in queues:
-            state = channel.queue_declare(queue=queue, passive=True).method
+            # A missing queue closes its probe channel. Only that failure is safe to ignore.
+            try:
+                with channel.connection.channel() as probe:
+                    state = probe.queue_declare(queue=queue, passive=True).method
+            except pika.exceptions.ChannelClosedByBroker as error:
+                if error.reply_code != 404:
+                    raise
+                continue
             if state.message_count or state.consumer_count:
-                raise ValueError("Existing messages or consumers require the reviewed cutover procedure")
+                raise ValueError(f"{queue} has {state.message_count} ready messages and {state.consumer_count} "
+                                 "active consumers. Use the reviewed cutover procedure.")
+    declare(channel)
     provision(channel)
 
 
@@ -125,7 +133,7 @@ def publish(channel, batch):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Initialize an empty projection vhost with applications stopped")
+    parser = argparse.ArgumentParser(description="Initialize an empty projection vhost with all applications and publishers stopped")
     parser.add_argument("--fresh-vhost", required=True)
     args = parser.parse_args()
     if args.fresh_vhost in ("", "/") or args.fresh_vhost != os.environ.get("RABBITMQ_VHOST"):

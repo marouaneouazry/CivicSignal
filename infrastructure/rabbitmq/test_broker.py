@@ -12,7 +12,8 @@ from broker_fixture import connect_disposable
 from report_projection_cutover import initialize_fresh, provision, publish, verify_batch
 from topology import (
     CONSUMERS, EVENTS, EVENT_EXCHANGE, RETRY_EXCHANGE, RETRY_DELAYS_MS,
-    REPORT_PROJECTION, declare, dead_queue, queue_name, retry_key, retry_queue,
+    PROJECTION_REPLAY_EXCHANGE, REPORT_PROJECTION, declare, declare_lane, dead_queue,
+    queue_name, retry_key, retry_queue,
 )
 
 
@@ -194,6 +195,71 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(props.headers["x-death"][0]["reason"], "rejected")
         self.ack(method)
         self.assert_empty()
+
+
+class FreshProjectionTest(unittest.TestCase):
+    def setUp(self):
+        self.connection = connect_disposable(self.addCleanup)
+        self.addCleanup(self.connection.close)
+        self.channel = self.connection.channel()
+
+    @staticmethod
+    def queues(lane):
+        return (queue_name(lane), dead_queue(lane),
+                *(retry_queue(lane, attempt) for attempt in RETRY_DELAYS_MS))
+
+    def state(self, queue):
+        return self.channel.queue_declare(queue=queue, passive=True).method
+
+    def assert_legacy_empty(self):
+        for lane in CONSUMERS:
+            for queue in self.queues(lane):
+                state = self.state(queue)
+                self.assertEqual((state.message_count, state.consumer_count), (0, 0), queue)
+
+    def test_fresh_topology_creates_all_twenty_queues_and_is_idempotent(self):
+        initialize_fresh(self.channel)
+        initialize_fresh(self.channel)
+        queues = [queue for lane in (*CONSUMERS, REPORT_PROJECTION) for queue in self.queues(lane)]
+        self.assertEqual(len(set(queues)), 20)
+        for queue in queues:
+            state = self.state(queue)
+            self.assertEqual((state.message_count, state.consumer_count), (0, 0), queue)
+
+    def test_ready_messages_in_each_projection_queue_block_fresh_initialization(self):
+        declare(self.channel)
+        declare_lane(self.channel, REPORT_PROJECTION)
+        self.channel.confirm_delivery()
+        for queue in self.queues(REPORT_PROJECTION):
+            with self.subTest(queue=queue):
+                self.assert_legacy_empty()
+                body = ("Keep " + queue).encode()
+                props = pika.BasicProperties(message_id=queue, delivery_mode=2)
+                self.channel.basic_publish("", queue, body, props, mandatory=True)
+                with self.assertRaisesRegex(ValueError, queue + " has 1 ready messages"):
+                    initialize_fresh(self.channel)
+                self.assertEqual(self.state(queue).message_count, 1)
+                method, received_props, received_body = self.channel.basic_get(queue)
+                self.assertEqual((received_props.message_id, received_body), (queue, body))
+                self.channel.basic_ack(method.delivery_tag)
+
+        with self.assertRaises(pika.exceptions.ChannelClosedByBroker) as missing:
+            with self.connection.channel() as probe:
+                probe.exchange_declare(exchange=PROJECTION_REPLAY_EXCHANGE, passive=True)
+        self.assertEqual(missing.exception.reply_code, 404)
+        self.channel.basic_publish(EVENT_EXCHANGE, "workflow.status.changed", b"probe", mandatory=True)
+        self.assertEqual(self.state(queue_name("report")).message_count, 1)
+        self.assertEqual(self.state(queue_name(REPORT_PROJECTION)).message_count, 0)
+
+    def test_active_consumer_with_no_ready_messages_blocks_initialization(self):
+        declare(self.channel)
+        declare_lane(self.channel, REPORT_PROJECTION)
+        self.assert_legacy_empty()
+        for queue in self.queues(REPORT_PROJECTION):
+            with self.subTest(queue=queue), self.connection.channel() as consumer:
+                consumer.basic_consume(queue, lambda *_: None)
+                with self.assertRaisesRegex(ValueError, queue + " has 0 ready messages and 1 active consumers"):
+                    initialize_fresh(self.channel)
 
 
 if __name__ == "__main__":
