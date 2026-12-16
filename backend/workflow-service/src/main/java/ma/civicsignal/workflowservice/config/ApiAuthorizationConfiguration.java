@@ -94,6 +94,7 @@ public class ApiAuthorizationConfiguration {
                         .requestMatchers(GET, "/workflow/my-assignments").hasRole("AGENT")
                         .requestMatchers(PUT, "/workflow/cases/{id}/status").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .requestMatchers(POST, "/workflow/cases/{id}/comments").hasAnyRole("AGENT", "MANAGER", "ADMIN")
+                        .requestMatchers(GET, "/workflow/cases/{id}/comments").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .requestMatchers(POST, "/departments").hasRole("ADMIN")
                         .requestMatchers(GET, "/priority-rules").hasRole("ADMIN")
                         .requestMatchers(PUT, "/priority-rules").hasRole("ADMIN")

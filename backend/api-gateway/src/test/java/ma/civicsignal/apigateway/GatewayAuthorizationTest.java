@@ -129,6 +129,12 @@ class GatewayAuthorizationTest {
             assertThat(send(http, request(gateway, manualReview, admin)
                     .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
             assertThat(forwarded).hasValue(9);
+            String comments = "/api/workflow/cases/00000000-0000-4000-8000-000000000001/comments";
+            assertDenied(send(http, request(gateway, comments, citizen)), 403);
+            for (String staff : List.of(agent, manager, admin)) {
+                assertThat(send(http, request(gateway, comments, staff)).statusCode()).isEqualTo(204);
+            }
+            assertThat(forwarded).hasValue(12);
         } finally {
             upstream.stop(0);
         }

@@ -64,6 +64,11 @@ public class WorkflowReviewController {
     public ResponseEntity<Case> status(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,@RequestBody StatusChange input) {
         return noStore(review.status(jwt,id,input));
     }
+    @GetMapping("/workflow/cases/{id}/comments")
+    public ResponseEntity<Page<Comment>> comments(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return noStore(review.comments(jwt, id, page, size));
+    }
     @PostMapping("/workflow/cases/{id}/comments")
     public ResponseEntity<Comment> comment(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,@RequestBody CommentInput input) {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(review.comment(jwt,id,input));

@@ -1,0 +1,45 @@
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+figure { margin: 0; min-inline-size: 0; }
+figcaption { margin-block: 5px; overflow-wrap: anywhere; }
+
+.thumbnail, .placeholder {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 100%;
+  aspect-ratio: 4 / 3;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--muted);
+}
+
+.thumbnail { padding: 0; border: 1px solid var(--line); }
+.thumbnail:disabled { opacity: 1; }
+.thumbnail img { position: absolute; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.placeholder { text-align: center; box-sizing: border-box; padding: 8px; }
+.renew { justify-self: start; }
+
+dialog {
+  box-sizing: border-box;
+  max-inline-size: min(900px, 95vw);
+  max-block-size: 95dvh;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  color: var(--navy);
+}
+
+dialog::backdrop { background: rgb(12 35 51 / 72%); }
+.dialog-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.dialog-header h3 { margin: 0; overflow-wrap: anywhere; }
+.enlarged { display: block; max-inline-size: 100%; max-block-size: 75dvh; margin: 12px auto 0; object-fit: contain; }
