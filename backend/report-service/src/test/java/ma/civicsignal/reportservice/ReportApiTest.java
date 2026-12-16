@@ -485,6 +485,27 @@ class ReportApiTest {
             UUID conflict = dispatchProjection(broker, conn, consumer, report, 6, "workflow.status.changed", "ReportStatusChanged",
                     Map.of("oldStatus", "ASSIGNED", "newStatus", "IN_PROGRESS", "changedBy", agent, "comment", "conflict"));
             assertThat(disposition(conflict)).isEqualTo("DEAD");
+            UUID orphan = dispatchProjection(broker, conn, consumer, UUID.randomUUID(), 1,
+                    "workflow.status.changed", "ReportStatusChanged",
+                    Map.of("oldStatus", "SUBMITTED", "newStatus", "UNDER_ANALYSIS", "changedBy", agent, "comment", "Fixture"));
+            assertThat(disposition(orphan)).isEqualTo("DEAD");
+
+            // A misleading publicity marker must not publish a private rejection reason.
+            UUID untrusted = dispatchProjection(broker, conn, consumer, report, 9,
+                    "workflow.status.changed", "ReportStatusChanged",
+                    Map.of("oldStatus", "AWAITING_VALIDATION", "newStatus", "REJECTED", "changedBy", agent,
+                            "comment", "Private rejection reason", "publicComment", "Private rejection reason"));
+            assertThat(db().queryForObject("SELECT count(*) FROM report.projection_events WHERE event_id=?",
+                    Integer.class, untrusted)).isZero();
+
+            // Even a structurally valid body cannot reuse a successfully processed event ID.
+            var altered = projectionBody(resolved, report, 10, "ReportStatusChanged", Map.of(
+                    "oldStatus", "AWAITING_VALIDATION", "newStatus", "REJECTED", "changedBy", agent,
+                    "comment", "Altered fixture"));
+            broker.publish(conn, "civicsignal.events", "workflow.status.changed", resolved.toString(), altered, 1);
+            assertThat(consumer.pollOne()).isTrue();
+            assertThat(disposition(resolved)).isEqualTo("DONE");
+            assertThat(page("/reports/" + report, citizen).path("statusHistory").size()).isEqualTo(3);
             assertThat(page("/reports/" + report, citizen).path("status").asText()).isEqualTo("RESOLVED");
         }
     }

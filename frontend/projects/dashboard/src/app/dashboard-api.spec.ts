@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
@@ -26,6 +27,17 @@ describe('DashboardApi',()=>{
     const result=api.request('PUT','/workflow/cases/test/status',{status:'RESOLVED'}).catch(e=>e);
     http.expectOne(gateway+'/workflow/cases/test/status').flush({}, {status:409,statusText:'Conflict'});
     const error=await result;expect(errorText(error)).toContain('transition');expect(error).toBeInstanceOf(HttpErrorResponse);
+  });
+  it('opens the notification stream with credentials in headers, never the URL',async()=>{
+    await login();
+    const fetchMock=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(null,{status:200}));
+    try{
+      const cursor='00000000-0000-4000-8000-000000000001';
+      await api.notificationStream(cursor,new AbortController().signal);
+      expect(fetchMock).toHaveBeenCalledWith(gateway+'/notifications/stream',expect.objectContaining({
+        headers:{Accept:'text/event-stream',Authorization:'Bearer synthetic-token','Last-Event-ID':cursor},
+      }));
+    }finally{fetchMock.mockRestore();}
   });
   it('uses server roles for manager view',async()=>{await login('MANAGER');expect(api.manager()).toBe(true);expect(api.agent()).toBe(false);});
 });
