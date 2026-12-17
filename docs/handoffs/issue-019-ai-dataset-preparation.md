@@ -1,7 +1,7 @@
 # Issue 019 — AI dataset preparation
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/19
-- PR URL (branch/compare until opened; update afterward): pending (branch `chore/dataset` -> `develop`)
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/60
 - Responsible developer / reviewer: Both (@marouaneouazry & @yazidixon per `docs/TEAM.md`); reviewer requested on PR
 - Branch and base develop SHA: `chore/dataset` based on `origin/develop` (`ca5ac1588ee07ed20e2c1df6179c9d480a6e5c80`)
 - Status and date (verify live): Ready for review (pipeline, configs, rubric, Colab notebook, tests, and handoff complete; raw dataset execution and manual license confirmation pending in Colab) — 2026-12-17
@@ -109,9 +109,13 @@ Implemented the offline, reproducible dataset preparation pipeline for CivicSign
 - **Live dataset downloads:** Not executed locally because `ROBOFLOW_API_KEY` and `KAGGLE_USERNAME`/`KAGGLE_KEY` are not configured in this environment, and raw datasets are stored on Google Drive rather than Git.
 - **Java / Angular / RabbitMQ suites:** Not run (no Java, Angular, or Compose files modified).
 
-### CI runs
+### CI runs (commit `b87702a`, PR #60)
 
-- Pending PR creation (update this section after GitHub Actions completes).
+- **Python CI (`FastAPI checks and HTTP smoke test`):** `pass` (17s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50178182722/job/154743785851
+- **Angular CI (`Angular build and unit tests`):** `pass` (31s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50178182758/job/154743785889
+- **Java CI (all 6 Maven services):** `pass` — https://github.com/marouaneouazry/CivicSignal/actions/runs/50178182800 (`api-gateway` 24s, `auth-service` 46s, `eureka-server` 15s, `notification-service` 1m10s, `report-service` 1m25s, `workflow-service` 1m19s)
+- **RabbitMQ CI (`contracts-and-broker`):** `pass` (1m1s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50178182695/job/154743785388
+- **GitGuardian Security Checks:** `pass`
 
 ## Security and privacy
 
