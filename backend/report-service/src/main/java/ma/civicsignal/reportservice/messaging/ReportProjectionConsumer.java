@@ -13,6 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Service
 public class ReportProjectionConsumer {
+    static final String LANE = "report-projection";
     private static final long LOCK = 719431013L; // Report projection-db-local session advisory lock for the single poller.
     private final JdbcTemplate db;
     private final Broker broker;
@@ -34,7 +35,7 @@ public class ReportProjectionConsumer {
                 }
             }
             try (var connection = broker.connect(); var channel = connection.createChannel()) {
-                var message = channel.basicGet("civicsignal.report.events", false);
+                var message = channel.basicGet("civicsignal." + LANE + ".events", false);
                 if (message == null) return false;
                 long tag = message.getEnvelope().getDeliveryTag();
                 ReportProjectionEvent event;
@@ -113,7 +114,7 @@ public class ReportProjectionConsumer {
             state(event.id(), "DEAD"); channel.basicReject(tag, false); return;
         }
         state(event.id(), "RETRY");
-        broker.publish(connection, "civicsignal.retry", "report." + (event.attempt() + 1),
+        broker.publish(connection, "civicsignal.retry", LANE + "." + (event.attempt() + 1),
                 event.id().toString(), event.body(), event.attempt() + 1);
         channel.basicAck(tag, false);
     }
