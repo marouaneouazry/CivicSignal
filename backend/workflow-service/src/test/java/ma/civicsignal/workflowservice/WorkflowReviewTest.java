@@ -51,6 +51,8 @@ class WorkflowReviewTest {
     void reviewAssignReassignResolveWithScopedRolesAndAtomicEvents(@TempDir Path keys) throws Exception {
         var userKey=new RSAKeyGenerator(2048).keyID("test-user").generate();
         var workload=new RSAKeyGenerator(2048).keyID("test-workload").generate();
+        var authWorkload = new RSAKeyGenerator(2048).keyID("test-auth-guard").generate();
+        var authGuardKey = Files.writeString(keys.resolve("auth-guard-public.json"), authWorkload.toPublicJWK().toJSONString());
         var keyFile=Files.writeString(keys.resolve("workflow-private.json"),workload.toJSONString());
         var upstream=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         upstream.createContext("/jwks",e->reply(e,200,new JWKSet(userKey.toPublicJWK()).toString()));
@@ -60,6 +62,20 @@ class WorkflowReviewTest {
                 assertTrue(token.verify(new RSASSAVerifier(workload.toPublicJWK())));
                 assertEquals("staff:read",token.getJWTClaimsSet().getStringClaim("scope"));
                 assertEquals(List.of("civicsignal-auth-directory"),token.getJWTClaimsSet().getAudience());
+                if (e.getRequestURI().getPath().endsWith("/eligible-agents")) {
+                    var query = JSON.readTree(e.getRequestBody());
+                    var excluded = query.path("excluded").valueStream().map(JsonNode::asText).toList();
+                    var items = STAFF.values().stream().filter(staff -> List.of("AGENT").equals(staff.get("roles"))
+                            && Boolean.TRUE.equals(staff.get("enabled"))
+                            && query.path("departmentId").asText().equals(staff.get("departmentId").toString())
+                            && !excluded.contains(staff.get("id").toString()))
+                            .map(staff -> Map.of("id", staff.get("id"), "firstName", "Test", "lastName", "Agent"))
+                            .sorted(java.util.Comparator.comparing(item -> item.get("id").toString())).toList();
+                    int page = query.path("page").asInt(), size = query.path("size").asInt();
+                    reply(e,200,JSON.writeValueAsString(Map.of("items", items.stream().skip((long)page*size).limit(size).toList(),
+                            "page", page, "size", size, "totalItems", items.size(), "totalPages", Math.ceilDiv(items.size(), size))));
+                    return;
+                }
                 var id=UUID.fromString(e.getRequestURI().getPath().substring("/internal/workflow/staff/".length()));
                 var staff=STAFF.get(id); reply(e,staff==null?404:200,staff==null?"{}":JSON.writeValueAsString(staff));
             } catch(Exception | AssertionError ex) { reply(e,401,"{}"); }
@@ -79,7 +95,8 @@ class WorkflowReviewTest {
                 "--spring.cloud.discovery.enabled=false","--civicsignal.messaging.enabled=false","--AUTH_JWKS_URI="+url+"/jwks",
                 "--AUTH_JWT_ISSUER=https://auth.example.test","--AUTH_JWT_AUDIENCE=test-workflow",
                 "--WORKFLOW_ANALYSIS_TIMEOUT_SECONDS=3600",
-                "--WORKFLOW_AUTH_URL="+url,"--WORKFLOW_REPORT_URL="+url,"--WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE="+keyFile);
+                "--WORKFLOW_AUTH_URL="+url,"--WORKFLOW_REPORT_URL="+url,"--WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE="+keyFile,
+                "--civicsignal.eligibility.enabled=true","--AUTH_ELIGIBILITY_PUBLIC_JWK_FILE="+authGuardKey);
              var http=HttpClient.newHttpClient()) {
             String base="http://127.0.0.1:"+((WebServerApplicationContext)app).getWebServer().getPort();
             var db=app.getBean(JdbcTemplate.class);var lifecycle=app.getBean(WorkflowLifecycle.class);
@@ -281,7 +298,81 @@ class WorkflowReviewTest {
                         UUID.class, raceId));
             }
             assertEquals(2, countRoute(db, raceId, "workflow.status.changed"));
+
+            String deptPath = "/departments/" + department;
+            var inactive = Map.of("name", "Roads renamed", "active", false);
+            expect(http, base, mgr, "PUT", deptPath, inactive, 403);
+            assertEquals("UNRESOLVED_ASSIGNMENTS", expect(http, base, adm, "PUT", deptPath, inactive, 409).path("code").asText());
+            String candidates = deptPath + "/eligible-agents?size=1";
+            expect(http, base, ag, "GET", candidates, null, 403);
+            expect(http, base, outsider, "GET", candidates, null, 403);
+            assertEquals(2, expect(http, base, mgr, "GET", candidates, null, 200).path("totalItems").asInt());
+            String machine = guardToken(authWorkload, "staff-eligibility:write");
+            String internal = "/internal/auth/eligibility/";
+            var disableAgent = Map.of("staffId", agent, "current", eligibility(department, true),
+                    "requested", eligibility(department, false));
+            String blocker = internal + UUID.randomUUID();
+            expect(http, base, adm, "PUT", blocker, disableAgent, 401);
+            expect(http, base, guardToken(authWorkload, "staff-eligibility:wrong"), "PUT", blocker, disableAgent, 401);
+            assertEquals("UNRESOLVED_ASSIGNMENTS", expect(http, base, machine, "PUT", blocker, disableAgent, 409).path("code").asText());
+            expect(http, base, ag, "PUT", manualRoot + "/status", Map.of("status", "IN_PROGRESS"), 200);
+            assertEquals("UNRESOLVED_ASSIGNMENTS", expect(http, base, machine, "PUT", blocker, disableAgent, 409).path("code").asText());
+            expect(http, base, ag, "PUT", manualRoot + "/status", Map.of("status", "RESOLVED"), 200);
+
+            String pending = internal + UUID.randomUUID();
+            assertEquals("RESERVED", expect(http, base, machine, "PUT", pending, disableAgent, 200).path("state").asText());
+            expect(http, base, machine, "PUT", pending, disableAgent, 200);
+            assertEquals(1, expect(http, base, mgr, "GET", candidates, null, 200).path("totalItems").asInt());
+            assertEquals("ELIGIBILITY_CHANGE_PENDING", expect(http, base, mgr, "POST",
+                    "/workflow/cases/" + raceId + "/assign", assignment, 409).path("code").asText());
+            assertEquals("ELIGIBILITY_CHANGE_PENDING", expect(http, base, adm, "PUT", deptPath, inactive, 409).path("code").asText());
+            expect(http, base, machine, "PUT", pending + "/outcome", Map.of("change", disableAgent, "outcome", "ABORTED"), 200);
+            expect(http, base, machine, "PUT", pending + "/outcome", Map.of("change", disableAgent, "outcome", "ABORTED"), 200);
+            assertEquals("ABORTED", expect(http, base, machine, "GET", pending, null, 200).path("state").asText());
+            String delayed = internal + UUID.randomUUID();
+            expect(http, base, machine, "PUT", delayed + "/outcome", Map.of("change", disableAgent, "outcome", "ABORTED"), 200);
+            assertEquals("ABORTED", expect(http, base, machine, "PUT", delayed, disableAgent, 200).path("state").asText());
+
+            String raceRoot = "/workflow/cases/" + raceId;
+            expect(http, base, mgr, "PUT", raceRoot + "/validate",
+                    Map.of("decision", "APPROVE", "categoryCode", "POTHOLE", "severity", "LOW"), 200);
+            String eligibilityRace = internal + UUID.randomUUID();
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var reservation = pool.submit(() -> request(http, base, machine, "PUT", eligibilityRace, disableAgent).statusCode());
+                var assigned = pool.submit(() -> request(http, base, mgr, "POST", raceRoot + "/assign", assignment).statusCode());
+                int reserveStatus = reservation.get(), assignmentStatus = assigned.get();
+                assertTrue(reserveStatus == 200 && assignmentStatus == 409 || reserveStatus == 409 && assignmentStatus == 201);
+                if (assignmentStatus == 201) {
+                    expect(http, base, ag, "PUT", raceRoot + "/status", Map.of("status", "IN_PROGRESS"), 200);
+                    expect(http, base, ag, "PUT", raceRoot + "/status", Map.of("status", "RESOLVED"), 200);
+                } else {
+                    expect(http, base, machine, "PUT", eligibilityRace + "/outcome",
+                            Map.of("change", disableAgent, "outcome", "COMMITTED"), 200);
+                }
+            }
+            assertFalse(expect(http, base, adm, "PUT", deptPath, inactive, 200).path("active").asBoolean());
+            expect(http, base, adm, "GET", candidates, null, 404);
+            String badDepartment = internal + UUID.randomUUID();
+            var enter = Map.of("staffId", agent, "current", eligibility(otherDepartment, true),
+                    "requested", eligibility(department, true));
+            assertEquals("DEPARTMENT_INACTIVE", expect(http, base, machine, "PUT", badDepartment, enter, 409).path("code").asText());
+            assertTrue(expect(http, base, adm, "PUT", deptPath,
+                    Map.of("name", "Roads renamed", "active", true), 200).path("active").asBoolean());
+            assertEquals(3, db.queryForObject("SELECT count(*) FROM workflow.department_audit WHERE department_id=?", Integer.class, department));
+            assertEquals(2, db.queryForObject("SELECT count(*) FROM workflow.assignments WHERE case_id=?", Integer.class, caseId));
         } finally { upstream.stop(0);STAFF.clear(); }
+    }
+    private static Map<String, Object> eligibility(UUID department, boolean enabled) {
+        return Map.of("role", "AGENT", "departmentId", department, "enabled", enabled);
+    }
+    private static String guardToken(RSAKey key, String scope) throws Exception {
+        var now = Instant.now();
+        var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(),
+                new JWTClaimsSet.Builder().issuer("https://civicsignal.internal/auth").subject("auth-service")
+                .audience("civicsignal-workflow-eligibility").claim("scope", scope).issueTime(Date.from(now))
+                .expirationTime(Date.from(now.plusSeconds(60))).jwtID(UUID.randomUUID().toString()).build());
+        token.sign(new RSASSASigner(key));
+        return token.serialize();
     }
     private static void staff(UUID id,String role,UUID department) {
         STAFF.put(id,Map.of("id",id,"enabled",true,"roles",List.of(role),"departmentId",department));

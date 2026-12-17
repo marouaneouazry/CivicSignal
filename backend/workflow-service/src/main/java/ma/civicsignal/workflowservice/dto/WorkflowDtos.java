@@ -8,6 +8,7 @@ import ma.civicsignal.workflowservice.service.WorkflowStateMachine.Status;
 import tools.jackson.databind.JsonNode;
 
 public final class WorkflowDtos {
+    public record EligibleAgent(UUID id, String firstName, String lastName) {}
     private WorkflowDtos() {}
     public enum Decision { APPROVE, CORRECT, REJECT }
     public enum Severity { LOW, MEDIUM, HIGH, CRITICAL }

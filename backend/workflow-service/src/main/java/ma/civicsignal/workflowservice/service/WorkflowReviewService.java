@@ -30,9 +30,12 @@ public class WorkflowReviewService {
     private final JsonMapper json;
     private final WorkflowLifecycle lifecycle;
     private final StaffDirectory directory;
+    private final EligibilityReservations eligibility;
 
-    public WorkflowReviewService(JdbcTemplate db, JsonMapper json, WorkflowLifecycle lifecycle, StaffDirectory directory) {
+    public WorkflowReviewService(JdbcTemplate db, JsonMapper json, WorkflowLifecycle lifecycle, StaffDirectory directory,
+                                 EligibilityReservations eligibility) {
         this.db = db; this.json = json; this.lifecycle = lifecycle; this.directory = directory;
+        this.eligibility = eligibility;
     }
 
     private record Principal(Actor actor, UUID department) { boolean admin() { return actor.role() == Role.ADMIN; } }
@@ -54,8 +57,7 @@ public class WorkflowReviewService {
         throw denied();
     }
     private boolean activeDepartment(UUID id) {
-        return id != null && Boolean.TRUE.equals(db.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM workflow.departments WHERE id = ? AND active)", Boolean.class, id));
+        return eligibility.activeDepartment(id);
     }
     private Locked lock(UUID id) {
         var found = db.query("""
@@ -165,12 +167,15 @@ public class WorkflowReviewService {
 
     @Transactional
     public Assignment assign(Jwt jwt, UUID id, AssignmentInput input) {
+        eligibility.lock();
         var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
         if (input == null || input.departmentId() == null || input.agentId() == null) throw invalid("Department and agent are required");
         if (!actor.admin() && !input.departmentId().equals(actor.department())) throw denied();
         if (!activeDepartment(input.departmentId())) throw invalid("Department is not active");
+        eligibility.assertStaffAvailable(actor.actor().id());
+        eligibility.assertStaffAvailable(input.agentId());
         var target = directory.lookup(input.agentId());
-        if (target == null || !target.enabled() || !target.roles().contains("AGENT")
+        if (target == null || !target.enabled() || !target.roles().equals(Set.of("AGENT"))
                 || !input.departmentId().equals(target.departmentId())) throw invalid("Agent is not active in the selected department");
         var c = lock(id); var prior = current(id); scope(actor, c.status(), prior);
         if (c.status() == Status.ASSIGNED && prior != null && prior.departmentId().equals(input.departmentId())
@@ -353,14 +358,58 @@ public class WorkflowReviewService {
     }
     @Transactional
     public Department createDepartment(Jwt jwt, DepartmentWrite input) {
-        principal(jwt, Role.ADMIN);
+        var actor = principal(jwt, Role.ADMIN);
         if (input == null) throw invalid("Department is required");
         String name = text(input.name(),150,true), description = text(input.description(),1000,false);
         boolean active = input.active() == null || input.active();
         UUID id = UUID.randomUUID();
         try { db.update("INSERT INTO workflow.departments(id,name,description,active) VALUES (?,?,?,?)",id,name,description,active); }
         catch (DuplicateKeyException ex) { throw conflict("Department name already exists"); }
-        return new Department(id,name,description,active);
+        var created = new Department(id,name,description,active);
+        auditDepartment(actor.actor().id(), null, created);
+        return created;
+    }
+
+    @Transactional
+    public Department updateDepartment(Jwt jwt, UUID id, DepartmentWrite input) {
+        eligibility.lock();
+        var actor = principal(jwt, Role.ADMIN);
+        if (input == null || input.active() == null) throw invalid("Department and active state are required");
+        var updated = new Department(id, text(input.name(), 150, true), text(input.description(), 1000, false), input.active());
+        var previous = db.query("SELECT name,description,active FROM workflow.departments WHERE id=? FOR UPDATE",
+                (rows, index) -> new Department(id, rows.getString(1), rows.getString(2), rows.getBoolean(3)), id)
+                .stream().findFirst().orElseThrow(() -> problem(org.springframework.http.HttpStatus.NOT_FOUND,
+                        "DEPARTMENT_NOT_FOUND", "Department not found"));
+        if (previous.equals(updated)) return previous;
+        if (previous.active() && !updated.active()) eligibility.assertDepartmentCanDeactivate(id);
+        try {
+            db.update("UPDATE workflow.departments SET name=?,description=?,active=? WHERE id=?",
+                    updated.name(), updated.description(), updated.active(), id);
+        } catch (DuplicateKeyException ex) {
+            throw conflict("Department name already exists");
+        }
+        auditDepartment(actor.actor().id(), previous, updated);
+        return updated;
+    }
+
+    @Transactional
+    public Page<EligibleAgent> eligibleAgents(Jwt jwt, UUID id, int page, int size) {
+        eligibility.lock();
+        var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
+        checkPage(page, size);
+        if (!actor.admin() && !id.equals(actor.department())) throw denied();
+        if (!activeDepartment(id)) throw problem(org.springframework.http.HttpStatus.NOT_FOUND,
+                "DEPARTMENT_NOT_FOUND", "Active department not found");
+        eligibility.assertStaffAvailable(actor.actor().id());
+        return directory.eligibleAgents(id, page, size, eligibility.reservedStaff());
+    }
+
+    private void auditDepartment(UUID actor, Department previous, Department updated) {
+        db.update("""
+                INSERT INTO workflow.department_audit(department_id,actor_id,previous_state,new_state)
+                VALUES (?,?,CAST(? AS jsonb),CAST(? AS jsonb))
+                """, updated.id(), actor, previous == null ? null : json.writeValueAsString(previous),
+                json.writeValueAsString(updated));
     }
     @Transactional(readOnly = true)
     public List<PriorityRule> rules(Jwt jwt) {

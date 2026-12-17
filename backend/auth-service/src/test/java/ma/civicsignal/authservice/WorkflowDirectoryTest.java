@@ -16,6 +16,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -69,9 +71,29 @@ class WorkflowDirectoryTest {
             assertEquals(401,get(http,base+agent,token(workload,"wrong-audience","staff:read",60)).statusCode());
             assertEquals(401,get(http,base+agent,token(workload,"civicsignal-auth-directory","wrong:scope",60)).statusCode());
             assertEquals(401,get(http,base+agent,token(workload,"civicsignal-auth-directory","staff:read",600)).statusCode());
+            var query = Map.of("departmentId", department, "page", 0, "size", 1, "excluded", List.of());
+            var candidates = agents(http, base, valid, query);
+            assertEquals(200, candidates.statusCode(), candidates.body());
+            var page = JsonMapper.builder().build().readTree(candidates.body());
+            assertEquals(1, page.path("totalItems").asInt());
+            assertEquals(agent.toString(), page.path("items").get(0).path("id").asText());
+            assertEquals(3, page.path("items").get(0).size());
+            var excluded = agents(http, base, valid, Map.of("departmentId", department, "page", 0, "size", 1,
+                    "excluded", List.of(agent)));
+            assertEquals(200, excluded.statusCode(), excluded.body());
+            assertEquals(0, JsonMapper.builder().build().readTree(excluded.body()).path("totalItems").asInt());
+            assertEquals(401, agents(http, base, token(other,"civicsignal-auth-directory","staff:read",60),
+                    query).statusCode());
             db.update("UPDATE users SET enabled=false WHERE id=?",agent);
             assertFalse(JsonMapper.builder().build().readTree(get(http,base+agent,valid).body()).path("enabled").asBoolean());
+            assertEquals(0, JsonMapper.builder().build().readTree(agents(http, base, valid, query).body()).path("totalItems").asInt());
         }
+    }
+    private static HttpResponse<String> agents(HttpClient http, String base, String token, Map<String, ?> body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(base + "eligible-agents")).header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(
+                        JsonMapper.builder().build().writeValueAsString(body))).build();
+        return http.send(request, HttpResponse.BodyHandlers.ofString());
     }
     private static String token(RSAKey key,String audience,String scope,int seconds) throws Exception {
         var now=Instant.now();
