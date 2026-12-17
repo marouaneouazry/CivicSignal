@@ -2,6 +2,7 @@
 
 - Related work includes [Workflow and assignment #15](https://github.com/marouaneouazry/CivicSignal/issues/15), [dashboard #16](https://github.com/marouaneouazry/CivicSignal/issues/16) and [API contracts #2](https://github.com/marouaneouazry/CivicSignal/issues/2).
 - Base `origin/develop` is `ca5ac15`, including merged [PR #55](https://github.com/marouaneouazry/CivicSignal/pull/55). Preparation branch is `codex/docs/auth-staff-administration-contract`.
+- Yazid's review is requested on [draft PR #57](https://github.com/marouaneouazry/CivicSignal/pull/57). [Hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/57/checks)
 - Marouane owns Auth, Gateway and Report. Yazid owns Workflow and the municipal dashboard. The project deadline is December 24, 2026. See the [scope audit](https://github.com/marouaneouazry/CivicSignal/issues/15#issuecomment-7810579479) and [approved-scope coordination](https://github.com/marouaneouazry/CivicSignal/issues/15#issuecomment-7810743720).
 
 ## Existing implementation and gaps
