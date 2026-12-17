@@ -3,7 +3,7 @@
 - [Issue #15](https://github.com/marouaneouazry/CivicSignal/issues/15) and [temporary ownership record](https://github.com/marouaneouazry/CivicSignal/issues/15#issuecomment-7811862898)
 - Implementation temporarily handled for Marouane while Yazid is unavailable. Yazid retains Workflow ownership and remains the requested reviewer.
 - Branch `codex/feature/workflow-staff-eligibility`, stacked on [PR #57](https://github.com/marouaneouazry/CivicSignal/pull/57) at `0a824a4`. Develop baseline `ca5ac15`.
-- [Dependent branch review](https://github.com/marouaneouazry/CivicSignal/compare/develop...codex/feature/workflow-staff-eligibility) and [hosted CI](https://github.com/marouaneouazry/CivicSignal/actions?query=branch%3Acodex%2Ffeature%2Fworkflow-staff-eligibility).
+- [Draft PR #58](https://github.com/marouaneouazry/CivicSignal/pull/58) and [hosted CI](https://github.com/marouaneouazry/CivicSignal/pull/58/checks).
 
 ## Behavior and ownership
 
