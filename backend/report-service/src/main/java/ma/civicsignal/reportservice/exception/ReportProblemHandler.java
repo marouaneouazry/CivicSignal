@@ -54,7 +54,7 @@ public class ReportProblemHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ResponseEntity<ProblemDetail> invalidFields(MethodArgumentNotValidException failure) {
-        var problem = problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Report fields are invalid");
+        var problem = problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request fields are invalid");
         problem.setProperty("violations", failure.getBindingResult().getFieldErrors().stream()
                 .map(error -> new Violation(error.getField(), "INVALID_FIELD", error.getDefaultMessage()))
                 .toList());
@@ -63,7 +63,7 @@ public class ReportProblemHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<ProblemDetail> invalidBody() {
-        return response(problem(HttpStatus.BAD_REQUEST, "INVALID_BODY", "The report JSON is invalid"));
+        return response(problem(HttpStatus.BAD_REQUEST, "INVALID_BODY", "The request JSON is invalid"));
     }
 
     @ExceptionHandler({MultipartException.class, MissingServletRequestPartException.class})
