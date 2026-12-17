@@ -96,6 +96,8 @@ public class ApiAuthorizationConfiguration {
                         .requestMatchers(POST, "/workflow/cases/{id}/comments").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .requestMatchers(GET, "/workflow/cases/{id}/comments").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .requestMatchers(POST, "/departments").hasRole("ADMIN")
+                        .requestMatchers(PUT, "/departments/{id}").hasRole("ADMIN")
+                        .requestMatchers(GET, "/departments/{id}/eligible-agents").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(GET, "/priority-rules").hasRole("ADMIN")
                         .requestMatchers(PUT, "/priority-rules").hasRole("ADMIN")
                         .requestMatchers(GET, "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").hasRole("ADMIN")

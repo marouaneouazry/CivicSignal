@@ -92,6 +92,15 @@ public class Account {
         return true;
     }
 
+    public void updateEligibility(Role role, UUID departmentId, boolean enabled) {
+        if (!roles.contains(role)) {
+            roles.clear();
+            roles.add(role);
+        }
+        this.departmentId = departmentId;
+        this.enabled = enabled;
+    }
+
     public UUID getId() {
         return id;
     }

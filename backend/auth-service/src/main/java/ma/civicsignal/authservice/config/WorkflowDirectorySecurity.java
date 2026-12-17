@@ -56,6 +56,7 @@ public class WorkflowDirectorySecurity {
                 .csrf(AbstractHttpConfigurer::disable).requestCache(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a.requestMatchers(HttpMethod.GET, "/internal/workflow/staff/{id}").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/internal/workflow/staff/eligible-agents").authenticated()
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(o -> o.jwt(j -> j.decoder(decoder))).build();
     }

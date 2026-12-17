@@ -22,4 +22,11 @@ class StaffAudit {
         db.update("INSERT INTO staff_admin_audit(actor_id, account_id, invitation_id, action) VALUES (?, ?, ?, ?)",
                 actor, account, invitation, action.name());
     }
+
+    void recordEligibility(UUID actor, UUID account, UUID operation) {
+        db.update("""
+                INSERT INTO staff_admin_audit(actor_id,account_id,operation_id,action)
+                VALUES (?,?,?,'ELIGIBILITY_CHANGED')
+                """, actor, account, operation);
+    }
 }

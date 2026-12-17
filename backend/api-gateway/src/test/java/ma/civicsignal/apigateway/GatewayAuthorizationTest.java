@@ -151,7 +151,6 @@ class GatewayAuthorizationTest {
 
             String invitations = "/api/users/invitations";
             String acceptance = "/api/auth/invitations/accept";
-
             assertDenied(send(http, request(gateway, invitations, manager)), 403);
             assertDenied(send(http, request(gateway, invitations, null)
                     .POST(HttpRequest.BodyPublishers.noBody())), 401);
@@ -159,8 +158,18 @@ class GatewayAuthorizationTest {
                     .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
             assertThat(send(http, request(gateway, acceptance, expired)
                     .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
-
             assertThat(forwarded).hasValue(14);
+
+            String department = "/api/departments/00000000-0000-4000-8000-000000000001";
+            assertDenied(send(http, request(gateway, department, manager)
+                    .PUT(HttpRequest.BodyPublishers.noBody())), 403);
+            assertDenied(send(http, request(gateway, department + "/eligible-agents", agent)), 403);
+            assertDenied(send(http, request(gateway, "/api/internal/auth/eligibility/00000000-0000-4000-8000-000000000001",
+                    admin)), 403);
+            assertThat(send(http, request(gateway, department, admin)
+                    .PUT(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, department + "/eligible-agents", manager)).statusCode()).isEqualTo(204);
+            assertThat(forwarded).hasValue(16);
 
             for (String nonAdmin : List.of(citizen, agent, manager)) {
                 assertDenied(send(http, request(gateway, "/api/categories/admin", nonAdmin)), 403);
@@ -173,8 +182,7 @@ class GatewayAuthorizationTest {
             assertThat(send(http, request(gateway, "/api/categories/import", admin)
                     .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
 
-            assertThat(forwarded).hasValue(17);
-
+            assertThat(forwarded).hasValue(19);
         } finally {
             upstream.stop(0);
         }

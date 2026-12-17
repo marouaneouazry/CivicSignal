@@ -1,7 +1,6 @@
 package ma.civicsignal.authservice.service;
 
 import java.time.Clock;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import ma.civicsignal.authservice.dto.StaffDirectory.*;
@@ -9,6 +8,7 @@ import ma.civicsignal.authservice.entity.RoleName;
 import ma.civicsignal.authservice.exception.AuthFailure;
 import ma.civicsignal.authservice.repository.AccountRepository;
 import ma.civicsignal.authservice.repository.RefreshTokenRepository;
+import ma.civicsignal.authservice.service.WorkflowEligibilityClient.Eligibility;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -22,14 +22,17 @@ public class StaffAdministration {
     private final RefreshTokenRepository refreshTokens;
     private final StaffAudit audit;
     private final Clock clock;
+    private final StaffEligibilityOperations operations;
 
     public StaffAdministration(StaffAdminAuthorization authorization, AccountRepository accounts,
-                               RefreshTokenRepository refreshTokens, StaffAudit audit, Clock clock) {
+                               RefreshTokenRepository refreshTokens, StaffAudit audit, Clock clock,
+                               StaffEligibilityOperations operations) {
         this.authorization = authorization;
         this.accounts = accounts;
         this.refreshTokens = refreshTokens;
         this.audit = audit;
         this.clock = clock;
+        this.operations = operations;
     }
 
     @Transactional
@@ -49,53 +52,32 @@ public class StaffAdministration {
         return Staff.from(authorization.staff(id));
     }
 
-    @Transactional
     public Staff update(JwtAuthenticationToken caller, UUID id, Profile profile) {
-        UUID actor = authorization.requireAdmin(caller);
-        var account = authorization.staff(id);
-        if (account.isEnabled() != profile.enabled()) {
-            throw new AuthFailure(AuthFailure.Reason.WORKFLOW_SAFEGUARD_UNAVAILABLE);
-        }
-        if (account.updateProfile(profile.firstName(), profile.lastName(), profile.phone())) {
-            audit.record(actor, id, null, StaffAudit.Action.PROFILE_UPDATED);
-        }
-        return Staff.from(account);
+        return operations.execute(caller, id, current -> new Eligibility(current.role(), profile.enabled(),
+                current.departmentId()), profile, false);
     }
 
-    @Transactional
     public Staff changeRole(JwtAuthenticationToken caller, UUID id, Roles input) {
-        authorization.requireAdmin(caller);
-        var staff = authorization.staff(id);
-        RoleName role = StaffAdminAuthorization.validateRole(input.roles().getFirst());
-        if (staff.getRoles().iterator().next().getName() != role) {
-            throw new AuthFailure(AuthFailure.Reason.WORKFLOW_SAFEGUARD_UNAVAILABLE);
-        }
-        return Staff.from(staff);
+        return operations.execute(caller, id, current -> new Eligibility(
+                StaffAdminAuthorization.validateRole(input.roles().getFirst()), current.enabled(), current.departmentId()),
+                null, false);
     }
 
-    @Transactional
     public Staff changeDepartment(JwtAuthenticationToken caller, UUID id, Department input) {
-        authorization.requireAdmin(caller);
-        var staff = authorization.staff(id);
-        if (!Objects.equals(staff.getDepartmentId(), input.departmentId())) {
-            throw new AuthFailure(AuthFailure.Reason.WORKFLOW_SAFEGUARD_UNAVAILABLE);
-        }
-        return Staff.from(staff);
+        return operations.execute(caller, id, current -> new Eligibility(current.role(), current.enabled(),
+                input.departmentId()), null, false);
     }
 
-    @Transactional
     public void disable(JwtAuthenticationToken caller, UUID id) {
-        UUID actor = authorization.requireAdmin(caller);
-        if (authorization.staff(id).isEnabled()) {
-            throw new AuthFailure(AuthFailure.Reason.WORKFLOW_SAFEGUARD_UNAVAILABLE);
-        }
-        revokeSessions(actor, id);
+        operations.execute(caller, id, current -> new Eligibility(current.role(), false, current.departmentId()),
+                null, true);
     }
 
     @Transactional
     public void revokeSessions(JwtAuthenticationToken caller, UUID id) {
         UUID actor = authorization.requireAdmin(caller);
         authorization.staff(id);
+        operations.requireNoPending(id);
         revokeSessions(actor, id);
     }
 
