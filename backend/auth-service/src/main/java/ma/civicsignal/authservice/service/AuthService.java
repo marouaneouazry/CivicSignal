@@ -1,20 +1,13 @@
 package ma.civicsignal.authservice.service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import ma.civicsignal.authservice.config.AuthProperties;
 import ma.civicsignal.authservice.dto.Credentials;
 import ma.civicsignal.authservice.dto.RegisterRequest;
@@ -41,8 +34,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthService {
     public static final String REFRESH_COOKIE_NAME = "civicsignal_refresh";
     private static final Duration REFRESH_LIFETIME = Duration.ofDays(7);
-    private static final SecureRandom RANDOM = new SecureRandom();
-    private static final Pattern REFRESH_TOKEN_FORMAT = Pattern.compile("[A-Za-z0-9_-]{43}");
 
     private final AccountRepository accounts;
     private final RoleRepository roles;
@@ -62,7 +53,7 @@ public class AuthService {
         this.accessTokens = accessTokens;
         this.properties = properties;
         this.clock = clock;
-        this.missingAccountHash = passwords.encode(randomToken());
+        this.missingAccountHash = passwords.encode(OpaqueToken.generate());
     }
 
     @Transactional
@@ -75,8 +66,7 @@ public class AuthService {
         try {
             accounts.saveAndFlush(account);
         } catch (DataIntegrityViolationException error) {
-            if (error.getCause() instanceof ConstraintViolationException violation
-                    && "users_normalized_email_key".equals(violation.getConstraintName())) {
+            if (emailConflict(error)) {
                 throw new AuthFailure(AuthFailure.Reason.EMAIL_ALREADY_REGISTERED);
             }
             throw error;
@@ -100,7 +90,7 @@ public class AuthService {
 
     @Transactional
     public SessionResult login(Credentials request) {
-        Account account = accounts.findByNormalizedEmail(request.email()).orElse(null);
+        Account account = accounts.findIdByNormalizedEmail(request.email()).flatMap(accounts::findLockedById).orElse(null);
         String hash = account == null ? missingAccountHash : account.getPasswordHash();
         boolean passwordMatches = passwords.matches(request.password(), hash);
         if (account == null || !passwordMatches || !account.isEnabled()) {
@@ -145,10 +135,10 @@ public class AuthService {
     }
 
     private Optional<LockedSession> lockSession(String refreshValue) {
-        if (refreshValue == null || !REFRESH_TOKEN_FORMAT.matcher(refreshValue).matches()) {
+        if (!OpaqueToken.valid(refreshValue)) {
             return Optional.empty();
         }
-        String tokenDigest = digest(refreshValue);
+        String tokenDigest = OpaqueToken.digest(refreshValue);
         // Read only the ID before locking so the token entity is loaded after any competing transaction commits.
         return refreshTokens.findAccountIdByDigest(tokenDigest)
                 .flatMap(accounts::findLockedById)
@@ -161,8 +151,8 @@ public class AuthService {
     }
 
     private SessionResult issueSession(Account account, UUID familyId, Instant issuedAt, Instant expiresAt) {
-        String refreshValue = randomToken();
-        refreshTokens.save(new RefreshToken(account, familyId, digest(refreshValue), issuedAt, expiresAt));
+        String refreshValue = OpaqueToken.generate();
+        refreshTokens.save(new RefreshToken(account, familyId, OpaqueToken.digest(refreshValue), issuedAt, expiresAt));
         return new SessionResult(accessTokens.issue(account, issuedAt),
                 refreshCookie(refreshValue, Duration.between(issuedAt, expiresAt)));
     }
@@ -177,19 +167,9 @@ public class AuthService {
                 .build();
     }
 
-    private static String randomToken() {
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    private static String digest(String value) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.US_ASCII));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException error) {
-            throw new IllegalStateException("SHA-256 is unavailable", error);
-        }
+    static boolean emailConflict(DataIntegrityViolationException error) {
+        return error.getCause() instanceof ConstraintViolationException violation
+                && "users_normalized_email_key".equals(violation.getConstraintName());
     }
 
     private record LockedSession(Account account, RefreshToken token) {

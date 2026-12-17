@@ -24,4 +24,11 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
             where token.account.id = :accountId and token.familyId = :familyId and token.revoked = false
             """)
     int revokeFamily(@Param("accountId") UUID accountId, @Param("familyId") UUID familyId, @Param("now") Instant now);
+
+    @Modifying
+    @Query("""
+            update RefreshToken token set token.revoked = true, token.revokedAt = greatest(token.createdAt, :now)
+            where token.account.id = :accountId and token.revoked = false
+            """)
+    int revokeAllSessions(@Param("accountId") UUID accountId, @Param("now") Instant now);
 }

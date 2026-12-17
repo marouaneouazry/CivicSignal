@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class AuthRequestGuard {
     public enum Operation {
-        REGISTER(5), LOGIN(10);
+        REGISTER(5), LOGIN(10), ACCEPT_INVITATION(10);
 
         private final int limit;
 

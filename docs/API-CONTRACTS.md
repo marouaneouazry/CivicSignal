@@ -34,11 +34,20 @@ Notation for role cells: C = `CITIZEN`, M = `MANAGER`, G = `AGENT`, A = `ADMIN`.
 | `POST /auth/refresh` | Valid refresh cookie, no access token required | No body → 200 `Session` and replacement cookie. |
 | `POST /auth/logout` | Refresh cookie when present | No body → 204, revoke the presented session and expire cookie. Repeating logout is safe. |
 | `GET /users/me` | Authenticated | → 200 `User` for token subject. |
-| `GET /users`, `POST /users` | A | Page and optional role/enabled filter → 200 page of `User`. `Register` plus allowed admin account fields → 201 `User`. |
-| `PUT /users/{id}`, `DELETE /users/{id}` | A | ID paths resolve the §3.3 shorthand. `UserUpdate{firstName,lastName,phone?,enabled}` → 200 `User`. DELETE → 204, disable the account and revoke its refresh sessions. |
-| `PUT /users/{id}/roles` | A | `RoleUpdate{roles[]}` → 200 `User`. |
+| `GET /users`, `GET /users/{id}` | Live A | Staff directory restricted to single-role M/G accounts. List accepts page, size and optional role/enabled filters, ordered by email then ID → 200 page of `User`. Detail → 200 `User` or 404. |
+| `PUT /users/{id}`, `DELETE /users/{id}` | Live A | `UserUpdate{firstName,lastName,phone?,enabled}` → 200 `User`. DELETE → 204. Changing enabled state requires the Workflow safeguard below. |
+| `PUT /users/{id}/roles`, `PUT /users/{id}/department` | Live A | `RoleUpdate{roles[]}` carries exactly one M/G role. `DepartmentUpdate{departmentId}` uses a Workflow UUID. → 200 `User`. Changes require the Workflow safeguard below. |
+| `POST /users/{id}/sessions/revoke` | Live A | No body → 204. Revoke all active staff refresh sessions. Repetition is safe. |
+| `GET /users/invitations` | Live A | Page and size → 200 page of invitation metadata, newest issue first. |
+| `POST /users/invitations` | Live A | `Invite{email,role}` with M/G → 201 `IssuedInvitation`. This implements the v2.1 administrator onboarding capability through private invitations. |
+| `POST /users/invitations/{id}/reissue`, `DELETE /users/invitations/{id}` | Live A | Reissue an unaccepted invitation → 200 `IssuedInvitation` with a new token. Revoke an unaccepted invitation → 204. An accepted invitation returns 409 for both actions. |
+| `POST /auth/invitations/accept` | Public, rate limited | `AcceptInvitation{token,password,firstName,lastName,phone?}` → 204 without minting access or refresh credentials. Auth creates a disabled staff account without a department. |
 
 `User{id,email,firstName,lastName,phone?,enabled,roles[],departmentId?}`. Passwords, hashes and refresh secrets stay out of response DTOs.
+
+**Decision.** Staff administration checks the verified ADMIN claim and the current enabled ADMIN account in Auth. An unavailable Workflow safeguard returns 503 `WORKFLOW_SAFEGUARD_UNAVAILABLE` before any effective role, department or enabled-state change. Once coordinated, an unresolved assignment conflict will return 409. Profile-only updates and refresh revocation operate entirely within Auth. Existing access JWTs retain their usual maximum lifetime. Administrative routes still check live Auth authorization on every call.
+
+`Invitation{id,email,role,issuedAt,expiresAt,state}` has state `PENDING`, `EXPIRED`, `REVOKED` or `ACCEPTED`. `IssuedInvitation{invitation,token}` carries the raw token only on creation or reissuance. Treat the token as a credential and deliver it through a trusted private channel. Send it in the acceptance request body. Auth stores a digest and applies a 24-hour expiry. Unknown, expired, revoked and spent tokens produce the same 400 `INVALID_INVITATION`. Use an allowed browser Origin when present. First-admin provisioning is a non-HTTP operator command.
 
 ### Report
 

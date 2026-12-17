@@ -52,3 +52,20 @@ Use `/api/auth/register` and `/api/auth/login` through the Gateway. Direct local
 - Validation and authentication errors use `application/problem+json`. The service enforces an Origin allowlist when an Origin header is present. A per-process guard limits each direct peer to five registration and ten login attempts per minute. It ignores forwarding headers. Trusted client-level throttling and browser CORS through the Gateway are follow-up integration work.
 
 Run `./mvnw verify` on Linux/macOS or `.\mvnw.cmd verify` on Windows. Integration tests use disposable PostgreSQL 17.12 containers and temporary test keys. They cover migrations, Auth HTTP behavior, token verification after restart, health, and refresh and logout behavior. CI fails if any Auth PostgreSQL test report is missing, empty or skipped.
+
+## Provision the first administrator
+
+Use an interactive terminal on a trusted host with the target `auth_db` connection and Auth signing-key location configured in the environment. Confirm the target database before running the command. Startup applies the service's Flyway migrations.
+
+```powershell
+.\mvnw.cmd -B -ntp package
+java -jar target/auth-service-0.1.0-SNAPSHOT.jar bootstrap-admin
+```
+
+The command prompts for email, name and password twice with input hidden. It creates one active administrator and records an audit entry. Concurrent attempts are serialized in PostgreSQL. Any existing administrator, including a disabled one, stops provisioning. An existing account with the same email cannot be adopted by this command. The command exits after provisioning and does not start an HTTP listener or register with Eureka.
+
+## Municipal staff administration
+
+An active administrator can issue a MANAGER or AGENT invitation through `POST /api/users/invitations`. Copy the returned token to a trusted private channel. An invitee chooses a password and redeems the token in the JSON body of `POST /api/auth/invitations/accept`. Invitations expire after 24 hours and may be revoked or reissued until redeemed. Staff accounts created this way are disabled with no department until the Workflow safeguards are available. The API records invitation, profile and session actions in the Auth audit table.
+
+Staff directory reads, profile-only changes and session revocation are available immediately. Role, department and enabled-state changes return 503 while Workflow coordination remains pending. See the [Auth API contracts](../../docs/API-CONTRACTS.md#auth) and [municipal administration handoff](../../docs/handoffs/issue-015-municipal-administration-scope.md) for the API and integration sequence.

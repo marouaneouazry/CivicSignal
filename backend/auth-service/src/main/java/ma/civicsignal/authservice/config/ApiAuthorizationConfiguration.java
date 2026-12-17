@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -41,6 +42,7 @@ import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import tools.jackson.databind.json.JsonMapper;
 
 @Configuration(proxyBeanMethods = false)
+@ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class ApiAuthorizationConfiguration {
     private static final Set<String> ROLES = Set.of("CITIZEN", "MANAGER", "AGENT", "ADMIN");
     private static final Pattern SUBJECT = Pattern.compile(
@@ -73,7 +75,7 @@ public class ApiAuthorizationConfiguration {
                 paths.matcher(GET, "/actuator/info"),
                 paths.matcher(GET, "/.well-known/jwks.json"), paths.matcher(POST, "/auth/register"),
                 paths.matcher(POST, "/auth/login"), paths.matcher(POST, "/auth/refresh"),
-                paths.matcher(POST, "/auth/logout"));
+                paths.matcher(POST, "/auth/logout"), paths.matcher(POST, "/auth/invitations/accept"));
         var bearer = new DefaultBearerTokenResolver();
         var authorities = new JwtGrantedAuthoritiesConverter();
         authorities.setAuthoritiesClaimName("roles");
@@ -92,10 +94,11 @@ public class ApiAuthorizationConfiguration {
                 .authorizeHttpRequests(routes -> routes.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(publicRequests).permitAll()
                         .requestMatchers(GET, "/users/me").authenticated()
-                        .requestMatchers(GET, "/users").hasRole("ADMIN")
-                        .requestMatchers(POST, "/users").hasRole("ADMIN")
-                        .requestMatchers(PUT, "/users/{id}", "/users/{id}/roles").hasRole("ADMIN")
-                        .requestMatchers(DELETE, "/users/{id}").hasRole("ADMIN")
+                        .requestMatchers(GET, "/users", "/users/{id}", "/users/invitations").hasRole("ADMIN")
+                        .requestMatchers(POST, "/users/invitations", "/users/invitations/{id}/reissue",
+                                "/users/{id}/sessions/revoke").hasRole("ADMIN")
+                        .requestMatchers(PUT, "/users/{id}", "/users/{id}/roles", "/users/{id}/department").hasRole("ADMIN")
+                        .requestMatchers(DELETE, "/users/{id}", "/users/invitations/{id}").hasRole("ADMIN")
                         .requestMatchers(GET, "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").hasRole("ADMIN")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(resource -> resource

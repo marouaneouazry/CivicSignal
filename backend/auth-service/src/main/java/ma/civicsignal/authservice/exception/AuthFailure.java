@@ -8,6 +8,16 @@ public final class AuthFailure extends RuntimeException {
         INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "Refresh session is invalid"),
         ACCOUNT_NOT_FOUND(HttpStatus.NOT_FOUND, "Account was not found"),
         EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "An account already uses this email"),
+        FORBIDDEN(HttpStatus.FORBIDDEN, "Access is forbidden"),
+        STAFF_NOT_FOUND(HttpStatus.NOT_FOUND, "Municipal staff account was not found"),
+        INVALID_STAFF_ROLE(HttpStatus.BAD_REQUEST, "Choose a manager or agent role"),
+        INVALID_QUERY(HttpStatus.BAD_REQUEST, "The pagination parameters are invalid"),
+        INVALID_INVITATION(HttpStatus.BAD_REQUEST, "The invitation is invalid or no longer available"),
+        INVITATION_NOT_FOUND(HttpStatus.NOT_FOUND, "Staff invitation was not found"),
+        INVITATION_CONFLICT(HttpStatus.CONFLICT, "This invitation cannot be issued or changed"),
+        WORKFLOW_SAFEGUARD_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Workflow must verify assignment safety before this change"),
+        ADMIN_ALREADY_EXISTS(HttpStatus.CONFLICT, "Administrator provisioning has already been completed"),
+        INVALID_BOOTSTRAP_INPUT(HttpStatus.BAD_REQUEST, "Administrator provisioning input is invalid"),
         ORIGIN_FORBIDDEN(HttpStatus.FORBIDDEN, "Origin is not allowed"),
         RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "Too many authentication requests");
 

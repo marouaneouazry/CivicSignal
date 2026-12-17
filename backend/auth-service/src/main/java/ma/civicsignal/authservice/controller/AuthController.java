@@ -7,9 +7,11 @@ import ma.civicsignal.authservice.config.AuthRequestGuard;
 import ma.civicsignal.authservice.dto.Credentials;
 import ma.civicsignal.authservice.dto.RegisterRequest;
 import ma.civicsignal.authservice.dto.SessionResponse;
+import ma.civicsignal.authservice.dto.StaffDirectory;
 import ma.civicsignal.authservice.dto.UserResponse;
 import ma.civicsignal.authservice.exception.AuthFailure;
 import ma.civicsignal.authservice.service.AuthService;
+import ma.civicsignal.authservice.service.StaffInvitations;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -25,10 +27,19 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
     private final AuthService auth;
     private final AuthRequestGuard guard;
+    private final StaffInvitations invitations;
 
-    public AuthController(AuthService auth, AuthRequestGuard guard) {
+    public AuthController(AuthService auth, AuthRequestGuard guard, StaffInvitations invitations) {
         this.auth = auth;
         this.guard = guard;
+        this.invitations = invitations;
+    }
+
+    @PostMapping(path = "/invitations/accept", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Void> acceptInvitation(@Valid @RequestBody StaffDirectory.Accept body, HttpServletRequest request) {
+        guard.check(AuthRequestGuard.Operation.ACCEPT_INVITATION, request.getRemoteAddr(), request.getHeader(HttpHeaders.ORIGIN));
+        invitations.accept(body);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @PostMapping(path = "/register", consumes = MediaType.APPLICATION_JSON_VALUE)
