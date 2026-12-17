@@ -7,7 +7,7 @@
 
 ## Behavior and ownership
 
-Workflow owns department metadata, active state, audit entries, assignments and eligibility reservations. Auth owns staff membership, role, enabled state and sessions. Department updates and assignment use the same transaction-scoped Workflow PostgreSQL advisory lock as reservations. The lock is taken before directory reads or case row locks. Current assignments on ASSIGNED or IN_PROGRESS cases block routine deactivation and staff eligibility changes. Resolved cases and historical assignment rows are preserved. No status transition, routing key or payload changes.
+Workflow owns department metadata, active state, audit entries, assignments and eligibility reservations. Auth owns staff membership, role, enabled state and sessions. Department updates, assignment, manual review, validation, intervention status changes and comment creation use the same transaction-scoped Workflow PostgreSQL advisory lock as reservations. Staff case writes take the advisory lock, authorize against the live directory, check the actor’s reservation, then take the case row lock. A reserved, otherwise authorized actor receives 409 `ELIGIBILITY_CHANGE_PENDING`. Broker lifecycle handlers take case locks without acquiring the eligibility lock. Current assignments on ASSIGNED or IN_PROGRESS cases block routine deactivation and staff eligibility changes. Resolved cases and historical assignment rows are preserved. No status transition, routing key or payload changes.
 
 On the browser API a live ADMIN can edit departments. A live ADMIN or scoped MANAGER can page eligible agents in an active department. The list exposes the staff UUID and display names. Workflow supplies currently reserved IDs to the workload-only Auth directory query so pagination and totals exclude them. Auth checks enabled state, exact AGENT role and membership. Workflow repeats the eligibility check on assignment. See [public DTOs and error codes](../API-CONTRACTS.md).
 
@@ -40,3 +40,8 @@ The shared lock serializes municipal assignment and lifecycle writes across Work
 
 - Auth `mvnw.cmd -B -ntp -o test` passed 10 tests with zero skips on disposable PostgreSQL. Regression coverage rejects invalid origins and non-loopback HTTP, accepts configured HTTPS and loopback origins, fails closed on redirects, blocks competing writes during a paused reservation, and aborts when the initiating ADMIN loses access before apply.
 - Workflow `mvnw.cmd -B -ntp -o test` passed 8 tests with zero skips using disposable PostgreSQL and RabbitMQ. Gateway passed its integration test with zero skips and retained all category, invitation and Workflow route checks. The Report category tests match the merged develop versions.
+
+### Workflow staff mutation follow-up
+
+- The disposable Workflow regression pauses a manager’s live directory lookup during comment creation and observes the same manager’s reservation waiting in PostgreSQL. The authorized comment commits before the reservation. While reservations are active, manual review, validation, intervention status changes and comment creation return 409 for the reserved actor without writing case data. After the manager is disabled and the reservation completes, the previous token receives 403.
+- `mvnw.cmd -B -ntp -o test` passed 8 Workflow tests and 1 Gateway test with zero skips. Workflow used disposable PostgreSQL and RabbitMQ. Gateway used a loopback upstream. See the [PR head checks](https://github.com/marouaneouazry/CivicSignal/pull/58/checks).

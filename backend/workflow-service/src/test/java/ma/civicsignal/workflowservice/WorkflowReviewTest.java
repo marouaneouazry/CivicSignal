@@ -20,13 +20,17 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import ma.civicsignal.workflowservice.service.WorkflowLifecycle;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -54,6 +58,7 @@ class WorkflowReviewTest {
         var authWorkload = new RSAKeyGenerator(2048).keyID("test-auth-guard").generate();
         var authGuardKey = Files.writeString(keys.resolve("auth-guard-public.json"), authWorkload.toPublicJWK().toJSONString());
         var keyFile=Files.writeString(keys.resolve("workflow-private.json"),workload.toJSONString());
+        var directoryPause = new AtomicReference<DirectoryPause>();
         var upstream=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
         upstream.createContext("/jwks",e->reply(e,200,new JWKSet(userKey.toPublicJWK()).toString()));
         upstream.createContext("/internal/workflow/staff/",e->{
@@ -77,7 +82,13 @@ class WorkflowReviewTest {
                     return;
                 }
                 var id=UUID.fromString(e.getRequestURI().getPath().substring("/internal/workflow/staff/".length()));
-                var staff=STAFF.get(id); reply(e,staff==null?404:200,staff==null?"{}":JSON.writeValueAsString(staff));
+                var staff=STAFF.get(id);
+                var pause = directoryPause.get();
+                if (pause != null && pause.staffId().equals(id) && directoryPause.compareAndSet(pause, null)) {
+                    pause.entered().countDown();
+                    assertTrue(pause.release().await(4, TimeUnit.SECONDS), "Directory fixture barrier timed out");
+                }
+                reply(e,staff==null?404:200,staff==null?"{}":JSON.writeValueAsString(staff));
             } catch(Exception | AssertionError ex) { reply(e,401,"{}"); }
         });
         upstream.createContext("/categories",e->{
@@ -326,6 +337,10 @@ class WorkflowReviewTest {
             assertEquals("ELIGIBILITY_CHANGE_PENDING", expect(http, base, mgr, "POST",
                     "/workflow/cases/" + raceId + "/assign", assignment, 409).path("code").asText());
             assertEquals("ELIGIBILITY_CHANGE_PENDING", expect(http, base, adm, "PUT", deptPath, inactive, 409).path("code").asText());
+            assertEquals("ELIGIBILITY_CHANGE_PENDING", expect(http, base, ag, "PUT", manualRoot + "/status",
+                    Map.of("status", "IN_PROGRESS"), 409).path("code").asText());
+            assertEquals("ELIGIBILITY_CHANGE_PENDING", expect(http, base, ag, "POST", manualRoot + "/comments",
+                    Map.of("message", "Reserved agent cannot write"), 409).path("code").asText());
             expect(http, base, machine, "PUT", pending + "/outcome", Map.of("change", disableAgent, "outcome", "ABORTED"), 200);
             expect(http, base, machine, "PUT", pending + "/outcome", Map.of("change", disableAgent, "outcome", "ABORTED"), 200);
             assertEquals("ABORTED", expect(http, base, machine, "GET", pending, null, 200).path("state").asText());
@@ -360,7 +375,67 @@ class WorkflowReviewTest {
                     Map.of("name", "Roads renamed", "active", true), 200).path("active").asBoolean());
             assertEquals(3, db.queryForObject("SELECT count(*) FROM workflow.department_audit WHERE department_id=?", Integer.class, department));
             assertEquals(2, db.queryForObject("SELECT count(*) FROM workflow.assignments WHERE case_id=?", Integer.class, caseId));
+
+            // A mutation that wins the lock must finish before a reservation can invalidate its live authorization.
+            String managerReservation = internal + UUID.randomUUID();
+            var disableManager = Map.of("staffId", manager,
+                    "current", Map.of("role", "MANAGER", "enabled", true, "departmentId", department),
+                    "requested", Map.of("role", "MANAGER", "enabled", false, "departmentId", department));
+            var pause = new DirectoryPause(manager, new CountDownLatch(1), new CountDownLatch(1));
+            directoryPause.set(pause);
+            try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                var mutation = pool.submit(() -> request(http, base, mgr, "POST", manualRoot + "/comments",
+                        Map.of("message", "Authorized before reservation")));
+                try {
+                    assertTrue(pause.entered().await(4, TimeUnit.SECONDS));
+                    var reservation = pool.submit(() -> request(http, base, machine, "PUT", managerReservation, disableManager));
+                    assertTrue(awaitEligibilityWaiter(db), "Reservation must wait while live authorization is in flight");
+                    pause.release().countDown();
+                    assertEquals(201, mutation.get(8, TimeUnit.SECONDS).statusCode());
+                    assertEquals(200, reservation.get(8, TimeUnit.SECONDS).statusCode());
+                } finally {
+                    pause.release().countDown();
+                }
+            }
+            assertEquals("ELIGIBILITY_CHANGE_PENDING", expect(http, base, mgr, "POST", manualRoot + "/comments",
+                    Map.of("message", "Reserved manager cannot write"), 409).path("code").asText());
+
+            UUID reviewReport = UUID.randomUUID();
+            lifecycle.applyEvent(UUID.randomUUID(), reviewReport, REPORT_CREATED);
+            var reviewId = UUID.fromString(expect(http, base, adm, "GET", "/workflow/cases?reportId=" + reviewReport,
+                    null, 200).path("id").asText());
+            db.update("UPDATE workflow.status_history SET changed_at=now()-interval '2 hours' WHERE case_id=?", reviewId);
+            var reviewRoot = "/workflow/cases/" + reviewId;
+            assertEquals("ELIGIBILITY_CHANGE_PENDING", expect(http, base, mgr, "POST", reviewRoot + "/manual-review",
+                    null, 409).path("code").asText());
+            assertEquals(1, countRoute(db, reviewId, "workflow.status.changed"));
+            expect(http, base, adm, "POST", reviewRoot + "/manual-review", null, 200);
+            var validation = Map.of("decision", "APPROVE", "categoryCode", "POTHOLE", "severity", "LOW");
+            assertEquals("ELIGIBILITY_CHANGE_PENDING", expect(http, base, mgr, "PUT", reviewRoot + "/validate",
+                    validation, 409).path("code").asText());
+            assertEquals(0, countRoute(db, reviewId, "workflow.validated"));
+            assertEquals(1, db.queryForObject("SELECT count(*) FROM workflow.comments WHERE case_id=?", Integer.class, manualId));
+
+            STAFF.put(manager, Map.of("id", manager, "enabled", false, "roles", List.of("MANAGER"), "departmentId", department));
+            expect(http, base, machine, "PUT", managerReservation + "/outcome",
+                    Map.of("change", disableManager, "outcome", "COMMITTED"), 200);
+            expect(http, base, mgr, "PUT", reviewRoot + "/validate", validation, 403);
+            expect(http, base, adm, "PUT", reviewRoot + "/validate", validation, 200);
         } finally { upstream.stop(0);STAFF.clear(); }
+    }
+
+    private record DirectoryPause(UUID staffId, CountDownLatch entered, CountDownLatch release) {}
+
+    private static boolean awaitEligibilityWaiter(JdbcTemplate db) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        do {
+            if (Boolean.TRUE.equals(db.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
+                    AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))
+                    """, Boolean.class))) return true;
+            Thread.sleep(20);
+        } while (System.nanoTime() < deadline);
+        return false;
     }
     private static Map<String, Object> eligibility(UUID department, boolean enabled) {
         return Map.of("role", "AGENT", "departmentId", department, "enabled", enabled);
@@ -392,7 +467,8 @@ class WorkflowReviewTest {
         e.sendResponseHeaders(status,bytes.length);try(var out=e.getResponseBody()){out.write(bytes);}
     }
     private static HttpResponse<String> request(HttpClient http,String base,String token,String method,String path,Object body) throws Exception {
-        var b=HttpRequest.newBuilder(URI.create(base+path)).header("Authorization","Bearer "+token).header("Content-Type","application/json");
+        var b=HttpRequest.newBuilder(URI.create(base+path)).timeout(Duration.ofSeconds(10))
+                .header("Authorization","Bearer "+token).header("Content-Type","application/json");
         b.method(method,body==null?HttpRequest.BodyPublishers.noBody():HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
         return http.send(b.build(),HttpResponse.BodyHandlers.ofString());
     }

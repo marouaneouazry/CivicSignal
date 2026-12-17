@@ -37,7 +37,7 @@ public class EligibilityReservations {
     public record Completion(Change change, State outcome) {}
     public record Result(State state) {}
 
-    // All assignment initiation and department lifecycle writes take this lock before row locks or directory reads.
+    // Staff-authorized case writes and department lifecycle writes take this lock before row locks or directory reads.
     public void lock() {
         db.query("SELECT pg_advisory_xact_lock(?)", rows -> { }, ELIGIBILITY_LOCK);
     }

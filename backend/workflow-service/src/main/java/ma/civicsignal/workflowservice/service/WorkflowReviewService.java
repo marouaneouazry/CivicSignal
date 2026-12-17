@@ -56,6 +56,14 @@ public class WorkflowReviewService {
         }
         throw denied();
     }
+
+    private Principal mutationPrincipal(Jwt jwt, Role... allowed) {
+        // Take the eligibility lock before live authorization and before any case row lock.
+        eligibility.lock();
+        var actor = principal(jwt, allowed);
+        eligibility.assertStaffAvailable(actor.actor().id());
+        return actor;
+    }
     private boolean activeDepartment(UUID id) {
         return eligibility.activeDepartment(id);
     }
@@ -109,7 +117,7 @@ public class WorkflowReviewService {
 
     @Transactional
     public Case requestManualReview(Jwt jwt, UUID id) {
-        var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
+        var actor = mutationPrincipal(jwt, Role.ADMIN, Role.MANAGER);
         var c = lock(id);
         scope(actor, c.status(), current(id));
         lifecycle.requestManualReview(c.reportId(), actor.actor());
@@ -118,7 +126,7 @@ public class WorkflowReviewService {
 
     @Transactional
     public Case validate(Jwt jwt, UUID id, Validation input) {
-        var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
+        var actor = mutationPrincipal(jwt, Role.ADMIN, Role.MANAGER);
         if (input == null || input.decision() == null) throw invalid("Decision is required");
         String reason = text(input.reason(), 1000, false);
         var c = lock(id); scope(actor, c.status(), current(id));
@@ -167,12 +175,10 @@ public class WorkflowReviewService {
 
     @Transactional
     public Assignment assign(Jwt jwt, UUID id, AssignmentInput input) {
-        eligibility.lock();
-        var actor = principal(jwt, Role.ADMIN, Role.MANAGER);
+        var actor = mutationPrincipal(jwt, Role.ADMIN, Role.MANAGER);
         if (input == null || input.departmentId() == null || input.agentId() == null) throw invalid("Department and agent are required");
         if (!actor.admin() && !input.departmentId().equals(actor.department())) throw denied();
         if (!activeDepartment(input.departmentId())) throw invalid("Department is not active");
-        eligibility.assertStaffAvailable(actor.actor().id());
         eligibility.assertStaffAvailable(input.agentId());
         var target = directory.lookup(input.agentId());
         if (target == null || !target.enabled() || !target.roles().equals(Set.of("AGENT"))
@@ -200,7 +206,7 @@ public class WorkflowReviewService {
 
     @Transactional
     public Case status(Jwt jwt, UUID id, StatusChange input) {
-        var actor = principal(jwt, Role.AGENT);
+        var actor = mutationPrincipal(jwt, Role.AGENT);
         if (input == null || input.status() == null) throw invalid("Status is required");
         var c = lock(id); scope(actor, c.status(), current(id));
         Trigger trigger = switch (input.status()) {
@@ -214,7 +220,7 @@ public class WorkflowReviewService {
 
     @Transactional
     public Comment comment(Jwt jwt, UUID id, CommentInput input) {
-        var actor = principal(jwt, Role.ADMIN, Role.MANAGER, Role.AGENT);
+        var actor = mutationPrincipal(jwt, Role.ADMIN, Role.MANAGER, Role.AGENT);
         String message = text(input == null ? null : input.message(), 1000, true);
         var c = lock(id); scope(actor, c.status(), current(id));
         UUID comment = UUID.randomUUID();
