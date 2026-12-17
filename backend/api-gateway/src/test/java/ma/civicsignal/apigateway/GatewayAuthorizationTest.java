@@ -135,6 +135,15 @@ class GatewayAuthorizationTest {
                 assertThat(send(http, request(gateway, comments, staff)).statusCode()).isEqualTo(204);
             }
             assertThat(forwarded).hasValue(12);
+            for (String nonAdmin : List.of(citizen, agent, manager)) {
+                assertDenied(send(http, request(gateway, "/api/categories/admin", nonAdmin)), 403);
+                assertDenied(send(http, request(gateway, "/api/categories/import", nonAdmin)
+                        .POST(HttpRequest.BodyPublishers.noBody())), 403);
+            }
+            assertThat(send(http, request(gateway, "/api/categories", citizen)).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, "/api/categories/admin", admin)).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, "/api/categories/import", admin)
+                    .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
         } finally {
             upstream.stop(0);
         }
