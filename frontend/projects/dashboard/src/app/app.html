@@ -6,6 +6,12 @@
       <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{exact:true}"><mat-icon fontSet="material-symbols-outlined">space_dashboard</mat-icon> Vue d’ensemble</a>
       <a routerLink="/signalements" routerLinkActive="active"><mat-icon fontSet="material-symbols-outlined">flag</mat-icon> Signalements</a>
       <a routerLink="/notifications" routerLinkActive="active"><mat-icon fontSet="material-symbols-outlined">notifications</mat-icon> Notifications</a>
+      @if(api.admin()){
+        <a routerLink="/administration" routerLinkActive="active">
+          <mat-icon fontSet="material-symbols-outlined">admin_panel_settings</mat-icon>
+          <span i18n>Administration</span>
+        </a>
+      }
     </nav>
     <div class="sidebar-foot"><mat-icon fontSet="material-symbols-outlined">location_on</mat-icon> Casablanca, Maroc</div>
   </aside>

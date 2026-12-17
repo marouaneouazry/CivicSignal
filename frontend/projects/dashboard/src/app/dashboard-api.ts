@@ -16,6 +16,7 @@ export interface Case { id:string; reportId:string; categoryCode?:string; severi
 export interface CaseRow { detail:Case; assignment?:Assignment; createdAt:string }
 export interface Stats { totals:Record<string,number>; byStatus:Record<string,number>; byCategory:Record<string,number>; byDay:Record<string,number> }
 export interface Department { id:string; name:string; active:boolean }
+export interface EligibleAgent { id: string; firstName: string; lastName: string }
 export interface ReportPhoto { id:string; fileName:string; downloadUrl:string; expiresAt:string }
 export interface ReportDetail { description:string; latitude:number; longitude:number; attachments:ReportPhoto[] }
 export interface CaseComment { id:string; message:string; authorId:string; createdAt:string }
@@ -42,6 +43,10 @@ export class DashboardApi {
   private version=0;
   readonly user=signal<User|null>(null);
   manager():boolean { return !!this.user()?.roles.some(r=>r==='ADMIN'||r==='MANAGER'); }
+  admin(): boolean {
+    const user = this.user();
+    return !!user?.enabled && user.roles.includes('ADMIN');
+  }
   agent():boolean { return !this.manager() && !!this.user()?.roles.includes('AGENT'); }
   private clear():void { this.version++; this.token=null; this.user.set(null); }
   private async identify():Promise<void> {
@@ -118,6 +123,14 @@ export class DashboardApi {
     return connect(this.token);
   }
   categories() { return this.request<Category[]>('GET','/categories'); }
+  acceptInvitation(input: { token: string; password: string; firstName: string; lastName: string; phone?: string }) {
+    return firstValueFrom(this.http.post<void>(gateway + '/auth/invitations/accept', input));
+  }
+  eligibleAgents(departmentId: string, page: number, size = 20) {
+    return this.request<Page<EligibleAgent>>('GET',
+      '/departments/' + encodeURIComponent(departmentId) + '/eligible-agents', undefined,
+      { page: String(page), size: String(size) });
+  }
   stats() { return this.request<Stats>('GET','/stats/dashboard'); }
   departments(page=0) { return this.request<Page<Department>>('GET','/departments',undefined,{page:String(page),size:'100'}); }
 }
