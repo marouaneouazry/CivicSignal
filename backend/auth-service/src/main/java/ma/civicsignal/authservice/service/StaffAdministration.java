@@ -77,6 +77,7 @@ public class StaffAdministration {
     public void revokeSessions(JwtAuthenticationToken caller, UUID id) {
         UUID actor = authorization.requireAdmin(caller);
         authorization.staff(id);
+        operations.requireNoPending(id);
         revokeSessions(actor, id);
     }
 

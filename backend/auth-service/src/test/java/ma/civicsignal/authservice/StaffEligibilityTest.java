@@ -1,6 +1,7 @@
 package ma.civicsignal.authservice;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
@@ -19,9 +20,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import ma.civicsignal.authservice.service.StaffEligibilityOperations;
+import ma.civicsignal.authservice.service.WorkflowEligibilityClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -42,6 +46,24 @@ class StaffEligibilityTest {
             .withDatabaseName("auth_db").withUsername("eligibility_test").withPassword(UUID.randomUUID().toString());
 
     @Test
+    void validatesWorkflowOriginBeforeAnyWorkloadCanUseIt() {
+        for (String origin : List.of("http://127.0.0.1:8083", "http://localhost:8083/", "http://[::1]:8083",
+                "https://workflow.example.test", "https://workflow.example.test:8443/")) {
+            assertThat(new WorkflowEligibilityClient(JSON, origin, "").configured()).isFalse();
+        }
+        for (String origin : List.of("http://workflow.example.test", "http://192.168.1.10",
+                "http://127.0.0.1.example.test", "http://localhost.example.test", "ftp://localhost",
+                "https://fixture-secret@workflow.example.test", "https://workflow.example.test/path",
+                "https://workflow.example.test/?redirect=fixture-secret", "https://workflow.example.test/#x",
+                "http://127.0.0.1:65536", "https://fixture secret")) {
+            assertThatThrownBy(() -> new WorkflowEligibilityClient(JSON, origin, ""))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessage("AUTH_WORKFLOW_URL must be an HTTPS origin or a loopback HTTP origin")
+                    .hasNoCause();
+        }
+    }
+
+    @Test
     void commitsOnlyAfterReservationAndRecoversCommittedAndAbortedOutcomes(@TempDir Path keys) throws Exception {
         var signing = AuthTestSupport.createSigningKey(keys);
         var workload = new RSAKeyGenerator(2048).keyID("auth-eligibility-test").generate();
@@ -51,7 +73,15 @@ class StaffEligibilityTest {
         var rejection = new AtomicReference<String>();
         var reserveUnavailable = new AtomicBoolean();
         var completionUnavailable = new AtomicBoolean();
+        var nextPause = new AtomicReference<ReservationPause>();
+        var redirected = new AtomicBoolean();
+        var redirectReserve = new AtomicBoolean();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/unexpected-redirect", exchange -> {
+            redirected.set(true);
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
         server.createContext("/internal/auth/eligibility/", exchange -> {
             int status = 200;
             String response;
@@ -77,7 +107,16 @@ class StaffEligibilityTest {
                     }
                 } else {
                     mostRecent.set(id);
-                    if (reserveUnavailable.get()) {
+                    var pause = nextPause.getAndSet(null);
+                    if (pause != null) {
+                        pause.entered().countDown();
+                        if (!pause.release().await(8, TimeUnit.SECONDS)) throw new IllegalStateException("Fixture barrier timed out");
+                    }
+                    if (redirectReserve.get()) {
+                        exchange.getResponseHeaders().set("Location", "/unexpected-redirect");
+                        status = 307;
+                        response = "{}";
+                    } else if (reserveUnavailable.get()) {
                         outcomes.put(id, "RESERVED");
                         status = 503;
                         response = "{}";
@@ -106,7 +145,7 @@ class StaffEligibilityTest {
                 "--spring.datasource.password=" + POSTGRES.getPassword(), "--civicsignal.auth.private-key=" + signing.location().toUri(),
                 "--civicsignal.auth.allowed-origins=https://portal.example.test", "--server.port=0",
                 "--eureka.client.enabled=false", "--spring.cloud.discovery.enabled=false",
-                "--AUTH_WORKFLOW_URL=http://127.0.0.1:" + server.getAddress().getPort(),
+                "--AUTH_WORKFLOW_URL=http://localhost:" + server.getAddress().getPort(),
                 "--AUTH_ELIGIBILITY_PRIVATE_JWK_FILE=" + privateKey);
              var http = HttpClient.newHttpClient()) {
             var db = app.getBean(JdbcTemplate.class);
@@ -162,9 +201,67 @@ class StaffEligibilityTest {
             assertThat(send(http, base, null, "POST", "/auth/refresh", null, cookie).statusCode()).isEqualTo(401);
             assertThat(db.queryForObject("SELECT count(*) FROM staff_admin_audit WHERE action='ELIGIBILITY_CHANGED'",
                     Integer.class)).isEqualTo(3);
+
+            UUID otherAdmin = UUID.randomUUID(), competingAgent = UUID.randomUUID();
+            account(db, otherAdmin, hash, "ADMIN", true);
+            account(db, competingAgent, hash, "AGENT", false);
+            String otherToken = login(http, base, otherAdmin).path("accessToken").asString();
+            String competingPath = "/users/" + competingAgent;
+            redirectReserve.set(true);
+            assertThat(send(http, base, admin, "PUT", competingPath + "/department",
+                    Map.of("departmentId", department), null).statusCode()).isEqualTo(503);
+            redirectReserve.set(false);
+            assertThat(redirected).isFalse();
+
+            var firstPause = ReservationPause.create();
+            nextPause.set(firstPause);
+            var firstRequest = http.sendAsync(request(base, admin, "PUT", competingPath + "/department",
+                    Map.of("departmentId", department), null), HttpResponse.BodyHandlers.ofString());
+            try {
+                assertThat(firstPause.entered().await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(state(db, mostRecent.get())).isEqualTo("PENDING");
+                assertEligibilityConflict(send(http, base, otherToken, "PUT", competingPath,
+                        Map.of("firstName", "Concurrent", "lastName", "Staff", "enabled", false), null));
+                assertEligibilityConflict(send(http, base, otherToken, "PUT", competingPath + "/roles",
+                        Map.of("roles", List.of("MANAGER")), null));
+                assertEligibilityConflict(send(http, base, otherToken, "POST", competingPath + "/sessions/revoke", null, null));
+                assertEligibilityConflict(send(http, base, otherToken, "DELETE", competingPath, null, null));
+                assertThat(db.queryForObject("SELECT count(*) FROM staff_eligibility_operations WHERE staff_id=? AND state='PENDING'",
+                        Integer.class, competingAgent)).isEqualTo(1);
+            } finally {
+                firstPause.release().countDown();
+            }
+            assertThat(firstRequest.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(200);
+            assertThat(db.queryForObject("SELECT first_name FROM users WHERE id=?", String.class, competingAgent)).isEqualTo("Test");
+            assertThat(db.queryForObject("SELECT department_id FROM users WHERE id=?", UUID.class, competingAgent)).isEqualTo(department);
+
+            var stalePause = ReservationPause.create();
+            nextPause.set(stalePause);
+            var staleRequest = http.sendAsync(request(base, admin, "PUT", competingPath + "/roles",
+                    Map.of("roles", List.of("MANAGER")), null), HttpResponse.BodyHandlers.ofString());
+            try {
+                assertThat(stalePause.entered().await(5, TimeUnit.SECONDS)).isTrue();
+                db.update("UPDATE users SET enabled=false WHERE id=?", actor);
+            } finally {
+                stalePause.release().countDown();
+            }
+            assertThat(staleRequest.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(403);
+            assertThat(state(db, mostRecent.get())).isEqualTo("ABORTED");
+            assertThat(outcomes.get(mostRecent.get())).isEqualTo("ABORTED");
+            assertThat(JSON.readTree(send(http, base, otherToken, "GET", competingPath, null, null).body())
+                    .path("roles").get(0).asString()).isEqualTo("AGENT");
         } finally {
             server.stop(0);
         }
+    }
+
+    private record ReservationPause(CountDownLatch entered, CountDownLatch release) {
+        static ReservationPause create() { return new ReservationPause(new CountDownLatch(1), new CountDownLatch(1)); }
+    }
+
+    private static void assertEligibilityConflict(HttpResponse<String> response) {
+        assertThat(response.statusCode()).isEqualTo(409);
+        assertThat(JSON.readTree(response.body()).path("code").asString()).isEqualTo("ELIGIBILITY_CONFLICT");
     }
 
     private static void retry(JdbcTemplate db, StaffEligibilityOperations recovery, UUID id) {
@@ -196,11 +293,15 @@ class StaffEligibilityTest {
 
     private static HttpResponse<String> send(HttpClient http, String base, String token, String method,
                                              String path, Object body, String cookie) throws Exception {
+        return http.send(request(base, token, method, path, body, cookie), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpRequest request(String base, String token, String method, String path, Object body, String cookie) {
         var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20))
                 .header("Origin", "https://portal.example.test").header("Content-Type", "application/json");
         if (token != null) request.header("Authorization", "Bearer " + token);
         if (cookie != null) request.header("Cookie", cookie);
-        return http.send(request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))).build(), HttpResponse.BodyHandlers.ofString());
+        return request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body))).build();
     }
 }

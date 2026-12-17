@@ -49,6 +49,7 @@ public class StaffEligibilityOperations {
         var prepared = transactions.execute(tx -> {
             UUID actor = authorization.requireAdmin(caller);
             var account = authorization.staff(staffId);
+            requireNoPending(staffId);
             var current = eligibility(account);
             var requested = proposed.apply(current);
             if (current.equals(requested)) {
@@ -64,9 +65,11 @@ public class StaffEligibilityOperations {
             }
             var id = UUID.randomUUID();
             var change = new Change(staffId, current, requested);
-            db.update("""
+            int inserted = db.update("""
                     INSERT INTO staff_eligibility_operations(id,staff_id,request,state) VALUES (?,?,CAST(? AS jsonb),'PENDING')
+                    ON CONFLICT (staff_id) WHERE state='PENDING' DO NOTHING
                     """, id, staffId, json.writeValueAsString(change));
+            if (inserted != 1) throw new AuthFailure(AuthFailure.Reason.ELIGIBILITY_CONFLICT);
             return new Prepared(id, change, null);
         });
         if (prepared.id() == null) return prepared.result();
@@ -85,12 +88,13 @@ public class StaffEligibilityOperations {
     }
 
     private Staff apply(JwtAuthenticationToken caller, Prepared prepared, Profile profile) {
-        var state = db.queryForObject("SELECT state FROM staff_eligibility_operations WHERE id=? FOR UPDATE",
-                String.class, prepared.id());
-        if (!"PENDING".equals(state)) throw new AuthFailure(AuthFailure.Reason.ELIGIBILITY_CONFLICT);
+        // Every staff writer acquires actor, target, then operation. Recovery only locks operation rows.
         UUID actor = authorization.requireAdmin(caller);
         var change = prepared.change();
         var staff = authorization.staff(change.staffId());
+        var state = db.queryForObject("SELECT state FROM staff_eligibility_operations WHERE id=? FOR UPDATE",
+                String.class, prepared.id());
+        if (!"PENDING".equals(state)) throw new AuthFailure(AuthFailure.Reason.ELIGIBILITY_CONFLICT);
         if (!eligibility(staff).equals(change.current())) throw new AuthFailure(AuthFailure.Reason.ELIGIBILITY_CONFLICT);
         var target = change.requested();
         staff.updateEligibility(roles.findByName(target.role()).orElseThrow(), target.departmentId(), target.enabled());
@@ -99,6 +103,15 @@ public class StaffEligibilityOperations {
         audit.recordEligibility(actor, staff.getId(), prepared.id());
         db.update("UPDATE staff_eligibility_operations SET state='COMMITTED' WHERE id=?", prepared.id());
         return Staff.from(staff);
+    }
+
+    // The caller must already hold the target account lock.
+    void requireNoPending(UUID staffId) {
+        if (Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM staff_eligibility_operations WHERE staff_id=? AND state='PENDING')
+                """, Boolean.class, staffId))) {
+            throw new AuthFailure(AuthFailure.Reason.ELIGIBILITY_CONFLICT);
+        }
     }
 
     public void recover() {

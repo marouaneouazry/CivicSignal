@@ -6,6 +6,7 @@ import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -15,7 +16,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import ma.civicsignal.authservice.entity.RoleName;
 import ma.civicsignal.authservice.exception.AuthFailure;
@@ -29,16 +32,40 @@ public class WorkflowEligibilityClient {
     public record Change(UUID staffId, Eligibility current, Eligibility requested) {}
 
     private final JsonMapper json;
-    private final String workflowUrl;
+    private final URI workflowOrigin;
     private final String keyFile;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+            .proxy(ProxySelector.of(null)).followRedirects(HttpClient.Redirect.NEVER).build();
 
     public WorkflowEligibilityClient(JsonMapper json,
             @Value("${AUTH_WORKFLOW_URL:http://127.0.0.1:8083}") String workflowUrl,
             @Value("${AUTH_ELIGIBILITY_PRIVATE_JWK_FILE:}") String keyFile) {
         this.json = json;
-        this.workflowUrl = workflowUrl.replaceAll("/+$", "");
+        this.workflowOrigin = validateOrigin(workflowUrl);
         this.keyFile = keyFile;
+    }
+
+    private static URI validateOrigin(String value) {
+        var invalid = new IllegalArgumentException("AUTH_WORKFLOW_URL must be an HTTPS origin or a loopback HTTP origin");
+        URI origin;
+        try {
+            origin = URI.create(value);
+        } catch (IllegalArgumentException failure) {
+            throw invalid; // Configuration errors can contain credentials. Report only the setting name.
+        }
+        String host = origin.getHost();
+        boolean http = "http".equalsIgnoreCase(origin.getScheme());
+        boolean loopback = host != null && Set.of("localhost", "127.0.0.1", "[::1]").contains(host.toLowerCase(Locale.ROOT));
+        if (host == null || origin.getRawUserInfo() != null || origin.getRawQuery() != null
+                || origin.getRawFragment() != null || !Set.of("", "/").contains(origin.getRawPath())
+                || origin.getPort() == 0 || origin.getPort() > 65535
+                || !("https".equalsIgnoreCase(origin.getScheme()) || (http && loopback))) {
+            throw invalid;
+        }
+        if (http && "localhost".equalsIgnoreCase(host)) {
+            return URI.create("http://127.0.0.1" + (origin.getPort() == -1 ? "" : ":" + origin.getPort()));
+        }
+        return origin;
     }
 
     public boolean configured() {
@@ -77,7 +104,7 @@ public class WorkflowEligibilityClient {
 
     private HttpResponse<String> send(UUID id, String suffix, Object body) {
         try {
-            var request = HttpRequest.newBuilder(URI.create(workflowUrl + "/internal/auth/eligibility/" + id + suffix))
+            var request = HttpRequest.newBuilder(workflowOrigin.resolve("/internal/auth/eligibility/" + id + suffix))
                     .header("Authorization", "Bearer " + token()).header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(5))
                     .PUT(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
