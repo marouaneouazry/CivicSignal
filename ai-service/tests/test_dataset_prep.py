@@ -1,0 +1,589 @@
+"""Lightweight automated tests for the Issue #19 dataset preparation pipeline.
+
+Uses only synthetic PNG fixtures and the Python 3.12 standard library so it runs
+without network access, raw datasets, credentials, or a running FastAPI server.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import struct
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+AI_SERVICE_DIR = Path(__file__).resolve().parents[1]
+TRAINING_DIR = AI_SERVICE_DIR / "training"
+if str(TRAINING_DIR) not in sys.path:
+    sys.path.insert(0, str(TRAINING_DIR))
+
+from dataset_prep.acquire import acquire_source  # noqa: E402
+from dataset_prep.cli import main as cli_main  # noqa: E402
+from dataset_prep.config import (  # noqa: E402
+    load_class_mapping,
+    load_pipeline_config,
+    load_sources,
+)
+from dataset_prep.dedup import detect_duplicates  # noqa: E402
+from dataset_prep.grouping import assign_incident_groups, extract_base_stem  # noqa: E402
+from dataset_prep.inventory import build_source_inventory  # noqa: E402
+from dataset_prep.manifests import read_records_jsonl, write_all_manifests  # noqa: E402
+from dataset_prep.models import PipelineConfig  # noqa: E402
+from dataset_prep.parsers import parse_all_sources  # noqa: E402
+from dataset_prep.severity import (  # noqa: E402
+    compute_inter_annotator_agreement,
+    export_severity_review_queue,
+    merge_severity_reviews,
+    summarize_severity,
+)
+from dataset_prep.splitting import LeakageError, assign_grouped_splits, verify_no_leakage  # noqa: E402
+from dataset_prep.stats import compute_dataset_stats  # noqa: E402
+from dataset_prep.validation import validate_image_file, validate_records  # noqa: E402
+
+
+def _make_png_bytes(width: int, height: int, pixel_fn) -> bytes:
+    """Create a valid 8-bit grayscale PNG using stdlib zlib + struct."""
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)  # filter type None
+        for x in range(width):
+            raw.append(max(0, min(255, int(pixel_fn(x, y)))))
+
+    def chunk(ctype: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(bytes(raw)))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _write_textured_png(path: Path, seed_offset: int, width: int = 32, height: int = 32) -> None:
+    """Write a distinct, textured synthetic PNG with unique dHash pattern."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Deterministic pseudo-random per-cell pattern so distinct seed_offsets differ strongly.
+    def px(x: int, y: int) -> int:
+        val = ((x * 37 + y * 73 + seed_offset * 197) ^ ((x + seed_offset) * (y + 11))) & 0xFF
+        return 40 + (val % 180)
+
+    path.write_bytes(_make_png_bytes(width, height, px))
+
+
+def _test_config(**overrides) -> PipelineConfig:
+    defaults = dict(
+        seed=42,
+        min_dimension=16,
+        apply_target_caps=False,
+        dhash_hamming_threshold=4,
+    )
+    defaults.update(overrides)
+    return PipelineConfig(**defaults)
+
+
+class ConfigAndInvariantTests(unittest.TestCase):
+    def test_default_sources_and_unverified_licenses(self) -> None:
+        sources = load_sources()
+        expected = {
+            "smartathon_visual_pollution",
+            "rdd2022",
+            "kaggle_annotated_potholes_severity",
+            "roboflow_illegal_dumping",
+            "roboflow_damaged_lights",
+        }
+        self.assertEqual(set(sources.keys()), expected)
+        for spec in sources.values():
+            self.assertFalse(spec.license_verified, f"{spec.source_id} must start unverified")
+            self.assertTrue(spec.url.startswith("https://"))
+
+    def test_other_is_model_only_and_never_auto_rejects(self) -> None:
+        mapping = load_class_mapping()
+        self.assertFalse(mapping["classes"]["OTHER"]["is_report_category"])
+        self.assertFalse(mapping["classes"]["OTHER"]["auto_reject_report"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_path = Path(tmp) / "bad_mapping.json"
+            mapping["classes"]["OTHER"]["is_report_category"] = True
+            bad_path.write_text(json.dumps(mapping), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_class_mapping(bad_path)
+
+    def test_pipeline_defaults(self) -> None:
+        cfg = load_pipeline_config()
+        self.assertEqual(cfg.seed, 42)
+        self.assertEqual(cfg.split_ratios, {"train": 0.70, "val": 0.15, "test": 0.15})
+        self.assertEqual(
+            cfg.target_counts,
+            {"POTHOLE": 800, "WASTE": 800, "STREETLIGHT": 400, "OTHER": 600},
+        )
+
+    def test_notebook_is_valid_json_without_outputs_or_secrets(self) -> None:
+        nb_path = TRAINING_DIR / "notebooks" / "civicsignal_issue19_dataset_prep.ipynb"
+        raw = nb_path.read_text(encoding="utf-8")
+        nb = json.loads(raw)
+        self.assertEqual(nb["nbformat"], 4)
+        self.assertGreaterEqual(len(nb["cells"]), 10)
+        for cell in nb["cells"]:
+            if cell["cell_type"] == "code":
+                self.assertEqual(cell.get("outputs", []), [])
+                self.assertIsNone(cell.get("execution_count"))
+
+
+class ValidationTests(unittest.TestCase):
+    def test_image_validation_cases(self) -> None:
+        cfg = _test_config(min_dimension=24)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            good = root / "good.png"
+            _write_textured_png(good, 1, 32, 32)
+            info, dhash = validate_image_file(good, cfg, require_pillow=False)
+            self.assertTrue(info.is_valid, info.rejection_reasons)
+            self.assertEqual(info.detected_format, "PNG")
+            self.assertEqual(info.width, 32)
+            self.assertIsNotNone(dhash)
+            self.assertEqual(len(dhash), 16)
+
+            empty = root / "empty.png"
+            empty.write_bytes(b"")
+            info, _ = validate_image_file(empty, cfg, require_pillow=False)
+            self.assertFalse(info.is_valid)
+            self.assertIn("file_empty", info.rejection_reasons)
+
+            corrupt = root / "corrupt.png"
+            corrupt.write_bytes(b"\x89PNG\r\n\x1a\n" + b"not_a_real_png")
+            info, _ = validate_image_file(corrupt, cfg, require_pillow=False)
+            self.assertFalse(info.is_valid)
+            self.assertTrue(any(r.startswith("decode_failed") for r in info.rejection_reasons))
+
+            tiny = root / "tiny.png"
+            _write_textured_png(tiny, 2, 12, 12)
+            info, _ = validate_image_file(tiny, cfg, require_pillow=False)
+            self.assertFalse(info.is_valid)
+            self.assertIn("resolution_too_low", info.rejection_reasons)
+
+            blank = root / "blank.png"
+            blank.write_bytes(_make_png_bytes(32, 32, lambda x, y: 128))
+            info, _ = validate_image_file(blank, cfg, require_pillow=False)
+            self.assertFalse(info.is_valid)
+            self.assertIn("near_constant_image", info.rejection_reasons)
+
+            pitch_black = root / "black.png"
+            pitch_black.write_bytes(_make_png_bytes(32, 32, lambda x, y: 0))
+            info, _ = validate_image_file(pitch_black, cfg, require_pillow=False)
+            self.assertFalse(info.is_valid)
+            self.assertIn("too_dark_pitch_black", info.rejection_reasons)
+
+            # Dim night streetlight with contrast should WARN, not reject.
+            dim_light = root / "night.png"
+            dim_light.write_bytes(_make_png_bytes(32, 32, lambda x, y: 10 if (x + y) % 2 == 0 else 22))
+            info, _ = validate_image_file(dim_light, cfg, category="STREETLIGHT", require_pillow=False)
+            self.assertTrue(info.is_valid, info.rejection_reasons)
+            self.assertIn("low_brightness_night_streetlight", info.warnings)
+
+            # Extension mismatch warning (PNG bytes with .jpg extension).
+            mismatch = root / "png_as_jpg.jpg"
+            _write_textured_png(mismatch, 3, 32, 32)
+            info, _ = validate_image_file(mismatch, cfg, require_pillow=False)
+            self.assertTrue(info.is_valid)
+            self.assertIn("extension_mismatch:JPEG_vs_PNG", info.warnings)
+
+            # Non-image text bytes rejected.
+            fake = root / "fake.png"
+            fake.write_text("hello world", encoding="utf-8")
+            info, _ = validate_image_file(fake, cfg, require_pillow=False)
+            self.assertFalse(info.is_valid)
+            self.assertIn("unrecognized_magic_bytes", info.rejection_reasons)
+
+
+class StemAndParserTests(unittest.TestCase):
+    def test_extract_base_stem_variants(self) -> None:
+        self.assertEqual(
+            extract_base_stem("IMG_1234_jpg.rf.0a1b2c3d4e5f.jpg"),
+            ("img_1234", True),
+        )
+        self.assertEqual(
+            extract_base_stem("photo_01_crop_2_flip_h.png"),
+            ("photo_01", True),
+        )
+        self.assertEqual(
+            extract_base_stem("photo_01.png"),
+            ("photo_01", False),
+        )
+
+    def test_all_four_parsers_and_unverified_severity_hint(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp)
+
+            # 1. COCO (smartathon): target_over_other, conflict, unmapped
+            sm_dir = raw / "smartathon_visual_pollution" / "train"
+            _write_textured_png(sm_dir / "a.png", 10)
+            _write_textured_png(sm_dir / "b.png", 11)
+            _write_textured_png(sm_dir / "c.png", 12)
+            coco = {
+                "images": [
+                    {"id": 1, "file_name": "a.png"},
+                    {"id": 2, "file_name": "b.png"},
+                    {"id": 3, "file_name": "c.png"},
+                ],
+                "categories": [
+                    {"id": 1, "name": "POTHOLES"},
+                    {"id": 2, "name": "GRAFFITI"},
+                    {"id": 3, "name": "GARBAGE"},
+                    {"id": 4, "name": "MYSTERY_CLASS"},
+                ],
+                "annotations": [
+                    {"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 10, 10]},
+                    {"id": 2, "image_id": 1, "category_id": 2, "bbox": [5, 5, 5, 5]},
+                    {"id": 3, "image_id": 2, "category_id": 1, "bbox": [0, 0, 10, 10]},
+                    {"id": 4, "image_id": 2, "category_id": 3, "bbox": [0, 0, 10, 10]},
+                    {"id": 5, "image_id": 3, "category_id": 4, "bbox": [0, 0, 10, 10]},
+                ],
+            }
+            (sm_dir / "_annotations.coco.json").write_text(json.dumps(coco), encoding="utf-8")
+
+            # 2. Pascal VOC (rdd2022): D40, D00, unlabeled test skipped, XML entity ignored
+            rdd_tr = raw / "rdd2022" / "India" / "train"
+            _write_textured_png(rdd_tr / "images" / "r1.png", 20)
+            _write_textured_png(rdd_tr / "images" / "r2.png", 21)
+            _write_textured_png(raw / "rdd2022" / "India" / "test" / "images" / "unlabeled.png", 22)
+            xml_dir = rdd_tr / "annotations" / "xmls"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "r1.xml").write_text(
+                "<annotation><filename>r1.png</filename><object><name>D40</name></object></annotation>",
+                encoding="utf-8",
+            )
+            (xml_dir / "r2.xml").write_text(
+                "<annotation><filename>r2.png</filename><object><name>D00</name></object></annotation>",
+                encoding="utf-8",
+            )
+
+            # 3. Kaggle Pascal VOC with severity labels (must stay unverified!)
+            kg_dir = raw / "kaggle_annotated_potholes_severity"
+            _write_textured_png(kg_dir / "images" / "k1.png", 30)
+            (kg_dir / "annotations").mkdir(parents=True)
+            (kg_dir / "annotations" / "k1.xml").write_text(
+                "<annotation><filename>k1.png</filename>"
+                "<object><name>minor_pothole</name></object>"
+                "<object><name>major_pothole</name></object>"
+                "</annotation>",
+                encoding="utf-8",
+            )
+
+            # 4. YOLO (damaged_lights)
+            dl_dir = raw / "roboflow_damaged_lights"
+            _write_textured_png(dl_dir / "train" / "images" / "l1.png", 40)
+            _write_textured_png(dl_dir / "train" / "images" / "l2.png", 41)
+            (dl_dir / "train" / "labels").mkdir(parents=True)
+            (dl_dir / "train" / "labels" / "l1.txt").write_text("0 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+            (dl_dir / "train" / "labels" / "l2.txt").write_text("1 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+            (dl_dir / "data.yaml").write_text("names: ['Not Working', 'Working']\n", encoding="utf-8")
+
+            # 5. CSV (illegal_dumping)
+            id_dir = raw / "roboflow_illegal_dumping"
+            _write_textured_png(id_dir / "w1.png", 50)
+            (id_dir / "labels.csv").write_text(
+                "filename,class,incident_id\nw1.png,rubbish,inc_99\n",
+                encoding="utf-8",
+            )
+
+            records = parse_all_sources(sources, raw, mapping, cfg)
+            by_file = {r.filename: r for r in records}
+
+            self.assertNotIn("unlabeled.png", by_file)
+            self.assertEqual(by_file["a.png"].category, "POTHOLE")
+            self.assertEqual(by_file["a.png"].label_status, "target_over_other")
+            self.assertIsNone(by_file["b.png"].category)
+            self.assertTrue(by_file["b.png"].has_target_conflict)
+            self.assertEqual(by_file["c.png"].unmapped_raw_labels, ["MYSTERY_CLASS"])
+            self.assertEqual(by_file["r1.png"].category, "POTHOLE")
+            self.assertEqual(by_file["r2.png"].category, "OTHER")
+            self.assertFalse(by_file["r2.png"].is_report_category)
+            self.assertEqual(by_file["r2.png"].severity_verification_status, "not_applicable")
+
+            # Severity hint is HIGH (max of minor/major), NOT verified!
+            k1 = by_file["k1.png"]
+            self.assertEqual(k1.category, "POTHOLE")
+            self.assertEqual(k1.source_severity_hint, "HIGH")
+            self.assertIsNone(k1.severity_label)
+            self.assertEqual(k1.severity_verification_status, "source_hint_unverified")
+
+            self.assertEqual(by_file["l1.png"].category, "STREETLIGHT")
+            self.assertEqual(by_file["l2.png"].category, "OTHER")
+            self.assertEqual(by_file["w1.png"].category, "WASTE")
+            self.assertEqual(by_file["w1.png"].explicit_incident_id, "inc_99")
+
+
+class EndToEndGroupingSplittingAndReproducibilityTests(unittest.TestCase):
+    def _build_synthetic_raw(self, raw: Path) -> None:
+        sm = raw / "smartathon_visual_pollution"
+        rows = []
+        # 20 distinct potholes, 20 distinct waste, 20 distinct streetlights, 20 distinct other
+        idx = 100
+        for label, count in (("POTHOLES", 20), ("GARBAGE", 20), ("BAD_STREETLIGHT", 20), ("GRAFFITI", 20)):
+            for i in range(count):
+                fn = f"{label.lower()}_{i:02d}.png"
+                _write_textured_png(sm / fn, idx)
+                rows.append((fn, label, ""))
+                idx += 1
+
+        # Roboflow augmentation pair of same stem
+        _write_textured_png(sm / "augpair_jpg.rf.aaaa111111.png", 900)
+        _write_textured_png(sm / "augpair_jpg.rf.bbbb222222.png", 901)
+        rows.append(("augpair_jpg.rf.aaaa111111.png", "POTHOLES", ""))
+        rows.append(("augpair_jpg.rf.bbbb222222.png", "POTHOLES", ""))
+
+        # Crop pair of same stem
+        _write_textured_png(sm / "croppair.png", 902)
+        _write_textured_png(sm / "croppair_crop_1.png", 903)
+        rows.append(("croppair.png", "GARBAGE", ""))
+        rows.append(("croppair_crop_1.png", "GARBAGE", ""))
+
+        # Explicit shared filename `0001.png` across two datasets with different bytes
+        _write_textured_png(sm / "0001.png", 950)
+        rows.append(("0001.png", "POTHOLES", ""))
+
+        with (sm / "annotations.csv").open("w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["filename", "class", "incident_id"])
+            w.writerows(rows)
+
+        # Second dataset with exact duplicate of pothole_00.png + distinct 0001.png
+        kg = raw / "kaggle_annotated_potholes_severity"
+        kg.mkdir(parents=True)
+        (kg / "dup_of_pothole00.png").write_bytes((sm / "potholes_00.png").read_bytes())
+        _write_textured_png(kg / "0001.png", 999)
+        with (kg / "annotations.csv").open("w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["filename", "class"])
+            w.writerow(["dup_of_pothole00.png", "minor_pothole"])
+            w.writerow(["0001.png", "major_pothole"])
+
+    def test_no_leakage_cross_dataset_and_reproducibility(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config(seed=42, apply_target_caps=False)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "raw"
+            out1 = root / "out1"
+            out2 = root / "out2"
+            self._build_synthetic_raw(raw)
+
+            # Run twice via full pipeline
+            for out_dir in (out1, out2):
+                recs = parse_all_sources(sources, raw, mapping, cfg)
+                recs = validate_records(recs, raw, cfg, require_pillow=False)
+                recs = detect_duplicates(recs, raw, cfg)
+                recs = assign_incident_groups(recs)
+                recs = assign_grouped_splits(recs, cfg)
+                write_all_manifests(recs, out_dir, cfg, sources)
+                stats = compute_dataset_stats(recs, cfg, sources)
+                self.assertTrue(stats["leakage_check"]["passed"])
+
+            # Byte-identical deterministic outputs
+            for fname in ("manifest_all.jsonl", "train.csv", "val.csv", "test.csv", "manifests_checksums.sha256"):
+                self.assertEqual((out1 / fname).read_bytes(), (out2 / fname).read_bytes(), fname)
+
+            recs = read_records_jsonl(out1 / "manifest_all.jsonl")
+            by_rel = {r.relative_path: r for r in recs}
+
+            # Cross-dataset exact duplicate grouped & one excluded
+            p0 = by_rel["smartathon_visual_pollution/potholes_00.png"]
+            dup = by_rel["kaggle_annotated_potholes_severity/dup_of_pothole00.png"]
+            self.assertEqual(p0.incident_group_id, dup.incident_group_id)
+            self.assertEqual(p0.exact_dup_cluster_id, dup.exact_dup_cluster_id)
+            self.assertEqual(
+                int(p0.is_exact_duplicate_non_canonical) + int(dup.is_exact_duplicate_non_canonical),
+                1,
+            )
+
+            # Roboflow augmentation pair grouped in same split
+            a1 = by_rel["smartathon_visual_pollution/augpair_jpg.rf.aaaa111111.png"]
+            a2 = by_rel["smartathon_visual_pollution/augpair_jpg.rf.bbbb222222.png"]
+            self.assertEqual(a1.incident_group_id, a2.incident_group_id)
+            self.assertEqual(a1.split, a2.split)
+
+            # Crop pair grouped in same incident group (and if in val/test, crop excluded)
+            c1 = by_rel["smartathon_visual_pollution/croppair.png"]
+            c2 = by_rel["smartathon_visual_pollution/croppair_crop_1.png"]
+            self.assertEqual(c1.incident_group_id, c2.incident_group_id)
+            self.assertIn(c2.split, (c1.split, "excluded"))
+
+            # Distinct `0001.png` across datasets NOT falsely merged
+            s1 = by_rel["smartathon_visual_pollution/0001.png"]
+            s2 = by_rel["kaggle_annotated_potholes_severity/0001.png"]
+            self.assertNotEqual(s1.incident_group_id, s2.incident_group_id)
+
+            # Forced leakage must raise LeakageError
+            a1.split = "train"
+            a2.split = "test"
+            with self.assertRaises(LeakageError):
+                verify_no_leakage(recs)
+
+    def test_target_capping_moves_surplus_to_pool_unused(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config(
+            seed=42,
+            apply_target_caps=True,
+            target_counts={"POTHOLE": 5, "WASTE": 5, "STREETLIGHT": 5, "OTHER": 5},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+            self._build_synthetic_raw(raw)
+            recs = parse_all_sources(sources, raw, mapping, cfg)
+            recs = validate_records(recs, raw, cfg, require_pillow=False)
+            recs = detect_duplicates(recs, raw, cfg)
+            recs = assign_incident_groups(recs)
+            recs = assign_grouped_splits(recs, cfg)
+            stats = compute_dataset_stats(recs, cfg, sources)
+            self.assertGreater(stats["split_counts"].get("pool_unused", 0), 0)
+            self.assertEqual(stats["target_comparison"]["POTHOLE"]["shortfall"], 0)
+
+
+class SeverityWorkflowTests(unittest.TestCase):
+    def test_export_merge_and_cohens_kappa(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config(seed=42)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "raw"
+            kg = raw / "kaggle_annotated_potholes_severity"
+            for i in range(6):
+                _write_textured_png(kg / f"p{i}.png", 200 + i)
+            with (kg / "labels.csv").open("w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["filename", "class"])
+                for i in range(6):
+                    w.writerow([f"p{i}.png", "major_pothole"])
+
+            recs = parse_all_sources(sources, raw, mapping, cfg)
+            recs = validate_records(recs, raw, cfg, require_pillow=False)
+            recs = detect_duplicates(recs, raw, cfg)
+            recs = assign_incident_groups(recs)
+            recs = assign_grouped_splits(recs, cfg)
+
+            q_csv, q_ls, count = export_severity_review_queue(recs, root / "sev", seed=42)
+            self.assertEqual(count, 6)
+            self.assertTrue(q_ls.exists())
+
+            with q_csv.open("r", encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle))
+            # Hints hidden by default
+            self.assertEqual(rows[0]["source_severity_raw"], "[hidden_to_prevent_bias]")
+            self.assertEqual(rows[0]["source_severity_hint"], "")
+
+            # Row 0: single reviewer -> human_verified
+            rows[0]["reviewer_1_id"] = "marouane"
+            rows[0]["reviewer_1_label"] = "MEDIUM"
+            # Row 1: two agree -> human_verified
+            rows[1]["reviewer_1_id"] = "marouane"
+            rows[1]["reviewer_1_label"] = "HIGH"
+            rows[1]["reviewer_2_id"] = "yazid"
+            rows[1]["reviewer_2_label"] = "HIGH"
+            # Row 2: two disagree -> disputed
+            rows[2]["reviewer_1_id"] = "marouane"
+            rows[2]["reviewer_1_label"] = "LOW"
+            rows[2]["reviewer_2_id"] = "yazid"
+            rows[2]["reviewer_2_label"] = "CRITICAL"
+            # Row 3: two disagree + adjudicated -> human_verified
+            rows[3]["reviewer_1_id"] = "marouane"
+            rows[3]["reviewer_1_label"] = "LOW"
+            rows[3]["reviewer_2_id"] = "yazid"
+            rows[3]["reviewer_2_label"] = "MEDIUM"
+            rows[3]["adjudicated_label"] = "MEDIUM"
+            rows[3]["adjudicated_by"] = "marouane"
+            # Row 4: left blank -> must remain source_hint_unverified!
+
+            done_csv = root / "sev" / "done.csv"
+            with done_csv.open("w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(rows)
+
+            merged, report = merge_severity_reviews(recs, [done_csv])
+            by_id = {r.record_id: r for r in merged}
+
+            self.assertEqual(by_id[rows[0]["record_id"]].severity_verification_status, "human_verified")
+            self.assertEqual(by_id[rows[0]["record_id"]].severity_label, "MEDIUM")
+            self.assertEqual(by_id[rows[1]["record_id"]].severity_verification_status, "human_verified")
+            self.assertEqual(by_id[rows[1]["record_id"]].severity_agreement_status, "agreed")
+            self.assertEqual(by_id[rows[2]["record_id"]].severity_verification_status, "disputed")
+            self.assertIsNone(by_id[rows[2]["record_id"]].severity_label)
+            self.assertEqual(by_id[rows[3]["record_id"]].severity_verification_status, "human_verified")
+            self.assertEqual(by_id[rows[3]["record_id"]].severity_agreement_status, "adjudicated")
+            self.assertEqual(by_id[rows[4]["record_id"]].severity_verification_status, "source_hint_unverified")
+            self.assertIsNone(by_id[rows[4]["record_id"]].severity_label)
+
+            self.assertEqual(report["inter_annotator_agreement"]["paired_count"], 3)
+            summary = summarize_severity(merged)
+            self.assertEqual(summary["human_verified_total"], 3)
+
+            # Perfect agreement kappa = 1.0
+            iaa = compute_inter_annotator_agreement([("LOW", "LOW"), ("HIGH", "HIGH"), ("MEDIUM", "MEDIUM")])
+            self.assertEqual(iaa["cohens_kappa"], 1.0)
+
+
+class InventoryAndAcquireTests(unittest.TestCase):
+    def test_empty_inventory_never_invents_counts(self) -> None:
+        sources = load_sources()
+        with tempfile.TemporaryDirectory() as tmp:
+            inv = build_source_inventory(sources, Path(tmp))
+            self.assertEqual(inv["source_count"], 5)
+            self.assertEqual(inv["present_source_count"], 0)
+            for s in inv["sources"]:
+                self.assertEqual(s["status"], "not_downloaded")
+                self.assertEqual(s["image_file_count"], 0)
+
+    def test_acquire_dry_run_never_leaks_secret_values(self) -> None:
+        sources = load_sources()
+        secret = "super_secret_test_token_do_not_leak"
+        old = os.environ.get("ROBOFLOW_API_KEY")
+        os.environ["ROBOFLOW_API_KEY"] = secret
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                res = acquire_source(sources["smartathon_visual_pollution"], Path(tmp), dry_run=True)
+                self.assertEqual(res.status, "dry_run")
+                self.assertNotIn(secret, res.message)
+                self.assertNotIn(secret, res.action_required or "")
+        finally:
+            if old is None:
+                os.environ.pop("ROBOFLOW_API_KEY", None)
+            else:
+                os.environ["ROBOFLOW_API_KEY"] = old
+
+    def test_cli_strict_licenses_blocks_unverified_present_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+            _write_textured_png(raw / "rdd2022" / "a.png", 1)
+            rc = cli_main(
+                [
+                    "run-all",
+                    "--raw-root",
+                    str(raw),
+                    "--output-dir",
+                    str(Path(tmp) / "out"),
+                    "--strict-licenses",
+                    "--allow-stdlib-png-fallback",
+                ]
+            )
+            self.assertEqual(rc, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,59 @@
+# CivicSignal AI Label & Severity Rubric (Issue #19)
+
+This rubric governs dataset harmonization for Issue #19 and downstream baseline training (Issues #20 and #21). It aligns with `docs/API-CONTRACTS.md`, `report-service` / `workflow-service` database constraints, and Architecture v2.1.
+
+## 1. Category taxonomy
+
+| Class | Report category? | Initial target | Included examples | Excluded / notes |
+| --- | --- | ---: | --- | --- |
+| `POTHOLE` | Yes | 800 | Road surface cavities, potholes, localized deep pavement depressions (`D40`, `POTHOLES`, `*_pothole`). | Simple linear/transverse/alligator cracks without a pothole (`D00`, `D10`, `D20`) map to `OTHER` as hard negatives. |
+| `WASTE` | Yes | 800 | Illegal dumping, accumulated garbage, rubbish, discarded bulky items (`pallet`, `tyre`, `mattress`, `furniture`), overflowing waste piles. | Single tiny litter item with no dump/pile should be reviewed during audit. |
+| `STREETLIGHT` | Yes | 400 | Damaged, broken, tilted, fallen, or non-working public streetlights (`BAD_STREETLIGHT`, `Not Working`). | Intact/working streetlights (`Working`) map to `OTHER` as hard negatives. |
+| `OTHER` | **No (model-only)** | 600 | Other urban visual issues (graffiti, broken signage, bad billboard, construction road, sand on road, unkept facade), non-pothole road cracks, intact working streetlights. | **Never** insert `OTHER` into `report.categories`. **Never** auto-reject a citizen report predicted as `OTHER`; route to municipal staff manual validation (`AWAITING_VALIDATION`). |
+
+Targets are adjustable based on verified data availability after running `run-all` in Colab and inspecting `dataset_report.md`.
+
+### Image-level category extraction (multi-box images)
+
+Because the initial datasets contain object-detection annotations (multiple boxes per image):
+
+1. Only mapped classes are considered; unknown raw labels are logged in `unmapped_raw_labels` for explicit review.
+2. If an image has **only `OTHER`** boxes -> `OTHER`.
+3. If an image has **exactly one** report target class (`POTHOLE`, `WASTE`, or `STREETLIGHT`), with or without `OTHER` boxes -> that target class (`target_over_other`).
+4. If an image has **two or more** distinct report target classes (e.g. `POTHOLE` + `WASTE`) -> flagged `has_target_conflict = true` and excluded by default (`multi_target_conflict`) into `multi_target_conflicts.csv` so a single-label baseline is not trained on ambiguous images. (Configurable to `largest_area` in `pipeline.json` if needed.)
+5. Empty/unannotated images are marked `background_empty` and excluded by default (`include_background_as_other = false`).
+
+## 2. Severity rubric (4 levels)
+
+Severity levels and base priority mappings match `API-CONTRACTS.md` (v2.1 §6.3):
+
+| Severity | Base priority | General safety & impact rule | `POTHOLE` guidance | `WASTE` guidance | `STREETLIGHT` guidance |
+| --- | --- | --- | --- | --- | --- |
+| `LOW` | `P4` | Minor nuisance, no immediate hazard, routine maintenance. | Shallow/small surface depression on low-speed lane or shoulder; easily avoided. | Small localized pile of litter/bags not blocking sidewalk or road. | Minor cosmetic casing damage or flickering lamp with surrounding area still lit. |
+| `MEDIUM` | `P3` | Moderate degradation, partial inconvenience or early damage risk. | Medium-width/depth pothole in a travel lane or crosswalk causing drivers/cyclists to swerve. | Noticeable illegal dump (several bags, bulky item) partially narrowing a sidewalk or curb. | Single streetlight visibly out in a residential or secondary street. |
+| `HIGH` | `P2` | Significant hazard to vehicles/pedestrians or sanitation risk. | Deep or wide pothole(s) or cluster likely to damage tires/suspension or trip pedestrians on a busy street. | Large dump blocking a sidewalk/lane, decomposing/organic waste, or construction debris/tyres. | Multiple adjacent streetlights out, badly bent pole, or exposed lamp housing at an intersection/crosswalk. |
+| `CRITICAL` | `P1` | Imminent danger requiring urgent intervention. | Massive road collapse/sinkhole-like pothole obstructing a lane or causing immediate accident risk. | Hazardous/burning/toxic waste, medical waste, or full roadway blockage. | Fallen/downed pole blocking road/sidewalk or visibly exposed/sparking live electrical wires. |
+
+Additional review-only choices during human annotation:
+- `NOT_APPLICABLE`: Image is actually `OTHER`, mislabeled, or not an inspectable incident (e.g. too blurry/dark to judge severity).
+- `UNCERTAIN`: Reviewer cannot decide confidently; flags item for second reviewer / adjudication (`pending_human_review`).
+
+### Strict verification rule for source-provided severity labels
+
+- Source-provided severity labels (such as `minor_pothole`, `medium_pothole`, `major_pothole` in Kaggle's *Annotated Potholes with Severity Levels*) are recorded **only** in `source_severity_raw` and `source_severity_hint` with `severity_verification_status = "source_hint_unverified"`.
+- They are **never** automatically written to `severity_label` or treated as `human_verified` ground truth.
+- By default, `severity-init` hides source hints (`[hidden_to_prevent_bias]`) during human review to avoid anchoring bias.
+- Downstream severity model training (Issue #21) must filter strictly to `severity_verification_status == "human_verified"`.
+- Target at least 20% double-annotated overlap between Marouane and Yazid to measure inter-annotator agreement (Cohen's kappa). Disagreements become `disputed` until adjudicated.
+
+## 3. Incident grouping & leakage prevention
+
+The split is **70% train / 15% validation / 15% test** with default fixed seed `42`. All of the following are merged into the same atomic `incident_group_id` before splitting:
+
+1. **Exact duplicates** (identical SHA-256 bytes, **across all datasets**). Only one canonical record is retained in splits.
+2. **Near-duplicates** (64-bit dHash Hamming distance ≤ 6, **across all datasets**).
+3. **Roboflow augmentation exports** (`<stem>_jpg.rf.<hex>.jpg` within the same source).
+4. **Crops, tiles, patches, flips, rotations, and copies** (e.g. `_crop1`, `_tile_2`, `_aug3`, `_flip_h`, `_rot90`, `(1)` within the same source).
+5. **Explicit incident/group IDs** when provided in a source CSV.
+
+The pipeline runs `verify_no_leakage()` after splitting and raises `LeakageError` if any `incident_group_id`, `sha256`, `near_dup_cluster_id`, or `(source_id, base_stem)` crosses split boundaries.

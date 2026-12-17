@@ -9,6 +9,8 @@
 secrets/
 credentials.json
 *-credentials.json
+kaggle.json
+*.kaggle.json
 *.pem
 *.jwk
 *.key

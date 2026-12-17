@@ -1,0 +1,112 @@
+{
+  "schema_version": "1.0.0",
+  "notes": "Canonical category mapping for CivicSignal Issue #19. OTHER is a model-only class, NOT a Report category, and must NEVER trigger automatic citizen report rejection. Unknown raw labels remain UNMAPPED for explicit human review.",
+  "classes": {
+    "POTHOLE": {
+      "is_report_category": true,
+      "auto_reject_report": false,
+      "description": "Road surface cavity, pothole, or localized deep pavement depression (e.g. D40, POTHOLES)."
+    },
+    "WASTE": {
+      "is_report_category": true,
+      "auto_reject_report": false,
+      "description": "Illegal dumping, accumulated garbage, rubbish, overflowing waste, discarded bulky items."
+    },
+    "STREETLIGHT": {
+      "is_report_category": true,
+      "auto_reject_report": false,
+      "description": "Damaged, broken, tilted, fallen, or non-working public streetlight."
+    },
+    "OTHER": {
+      "is_report_category": false,
+      "auto_reject_report": false,
+      "description": "Model-only catch-all / hard-negative class (other urban issues, road cracks without potholes, intact streetlights). Routes to staff manual validation; NEVER added to report.categories and NEVER auto-rejects citizen reports."
+    }
+  },
+  "severity_levels": ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
+  "severity_to_base_priority": {
+    "LOW": "P4",
+    "MEDIUM": "P3",
+    "HIGH": "P2",
+    "CRITICAL": "P1"
+  },
+  "source_mappings": {
+    "smartathon_visual_pollution": {
+      "potholes": {"category": "POTHOLE"},
+      "pothole": {"category": "POTHOLE"},
+      "garbage": {"category": "WASTE"},
+      "bad_streetlight": {"category": "STREETLIGHT"},
+      "graffiti": {"category": "OTHER"},
+      "bad_billboard": {"category": "OTHER"},
+      "broken_signage": {"category": "OTHER"},
+      "faded_signage": {"category": "OTHER"},
+      "faded signage": {"category": "OTHER"},
+      "construction_road": {"category": "OTHER"},
+      "sand_on_road": {"category": "OTHER"},
+      "clutter_sidewalk": {"category": "OTHER"},
+      "unkept_facade": {"category": "OTHER"}
+    },
+    "rdd2022": {
+      "d40": {"category": "POTHOLE"},
+      "d00": {"category": "OTHER"},
+      "d10": {"category": "OTHER"},
+      "d20": {"category": "OTHER"},
+      "d43": {"category": "OTHER"},
+      "d44": {"category": "OTHER"},
+      "d50": {"category": "OTHER"},
+      "repair": {"category": "OTHER"},
+      "block crack": {"category": "OTHER"},
+      "block_crack": {"category": "OTHER"}
+    },
+    "kaggle_annotated_potholes_severity": {
+      "minor_pothole": {
+        "category": "POTHOLE",
+        "source_severity_hint": "LOW"
+      },
+      "medium_pothole": {
+        "category": "POTHOLE",
+        "source_severity_hint": "MEDIUM"
+      },
+      "major_pothole": {
+        "category": "POTHOLE",
+        "source_severity_hint": "HIGH"
+      },
+      "pothole": {
+        "category": "POTHOLE",
+        "source_severity_hint": null
+      }
+    },
+    "roboflow_illegal_dumping": {
+      "rubbish": {"category": "WASTE"},
+      "pallet": {"category": "WASTE"},
+      "tyre": {"category": "WASTE"},
+      "tire": {"category": "WASTE"},
+      "dump": {"category": "WASTE"},
+      "illegal_dumping": {"category": "WASTE"},
+      "garbage": {"category": "WASTE"},
+      "trash": {"category": "WASTE"},
+      "waste": {"category": "WASTE"},
+      "litter": {"category": "WASTE"},
+      "furniture": {"category": "WASTE"},
+      "mattress": {"category": "WASTE"},
+      "debris": {"category": "WASTE"},
+      "trolley": {"category": "WASTE"}
+    },
+    "roboflow_damaged_lights": {
+      "not working": {"category": "STREETLIGHT"},
+      "not_working": {"category": "STREETLIGHT"},
+      "notworking": {"category": "STREETLIGHT"},
+      "damaged": {"category": "STREETLIGHT"},
+      "broken": {"category": "STREETLIGHT"},
+      "damaged_light": {"category": "STREETLIGHT"},
+      "broken_light": {"category": "STREETLIGHT"},
+      "damaged_streetlight": {"category": "STREETLIGHT"},
+      "faulty": {"category": "STREETLIGHT"},
+      "off": {"category": "STREETLIGHT"},
+      "working": {"category": "OTHER"},
+      "ok": {"category": "OTHER"},
+      "normal": {"category": "OTHER"},
+      "good": {"category": "OTHER"}
+    }
+  }
+}
