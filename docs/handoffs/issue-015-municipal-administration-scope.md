@@ -1,11 +1,11 @@
-# Municipal administration scope review
+# Municipal administration scope and Auth implementation
 
 - Related work includes [Workflow and assignment #15](https://github.com/marouaneouazry/CivicSignal/issues/15), [dashboard #16](https://github.com/marouaneouazry/CivicSignal/issues/16) and [API contracts #2](https://github.com/marouaneouazry/CivicSignal/issues/2).
 - Base `origin/develop` is `ca5ac15`, including merged [PR #55](https://github.com/marouaneouazry/CivicSignal/pull/55). Preparation branch is `codex/docs/auth-staff-administration-contract`.
 - Yazid's review is requested on [draft PR #57](https://github.com/marouaneouazry/CivicSignal/pull/57). [Hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/57/checks)
 - Marouane owns Auth, Gateway and Report. Yazid owns Workflow and the municipal dashboard. The project deadline is December 24, 2026. See the [scope audit](https://github.com/marouaneouazry/CivicSignal/issues/15#issuecomment-7810579479) and [approved-scope coordination](https://github.com/marouaneouazry/CivicSignal/issues/15#issuecomment-7810743720).
 
-## Existing implementation and gaps
+## Baseline and original gaps
 
 | Area | Existing behavior | Work required |
 | --- | --- | --- |
@@ -22,12 +22,22 @@ Source rules are [architecture v2.1](../CivicSignal_Conception_UML_Architecture_
 2. Mutations require live `ADMIN` authorization. Staff management applies to `MANAGER` and `AGENT` only. Auth revokes affected sessions. Routine changes that strand unresolved assignments return 409. Emergency recovery transitions require separate approval.
 3. Report owns the starter catalog and explicit repeatable import. Codes stay immutable. The approved values are `POTHOLE` / Nid-de-poule, `WASTE` / Déchets et dépôts sauvages, and `STREETLIGHT` / Éclairage public. Existing entries and their activation state take precedence.
 
-## Auth implementation preparation
+## Auth implementation in draft PR #57
 
-- **Bootstrap.** Use an explicitly invoked Auth operator command without an HTTP listener. Obtain the administrator identity and chosen password through protected operator input. Reuse Auth email normalization, password validation and BCrypt. Serialize bootstrap with a database-local lock and reject it once any administrator exists, including disabled administrators. Record a bootstrap audit event.
-- **Invitations.** Add admin issue, revoke and reissue operations and a rate-limited redemption endpoint. The administrator receives the secret once for private delivery. Redemption accepts it in a request body and gives one generic failure for invalid, expired, revoked or spent secrets. Persist only a digest with the intended email, role, department, issuer and expiry. Consume it in the same transaction as account creation. Reissue atomically invalidates the previous invitation. Coordinate additive routes and DTOs with Gateway and Yazid.
-- **Account lifecycle.** Recheck live admin status, keep the account UUID and history, and revoke all refresh sessions in the same Auth transaction as each security-sensitive mutation. Validate staff roles against the manager and agent allowlist. Use the live directory for assignment eligibility and keep authentication and invitation secrets out of normal account responses and audit.
-- **Cross-service guard for Yazid to review.** Workflow checks and reserves the eligibility boundary under the same service-local lock used by assignment. Before a staff move, role change or disable, Auth asks Workflow to reserve the staff subject under a unique operation ID. Workflow rejects existing `ASSIGNED` or `IN_PROGRESS` work and blocks new assignments while the reservation is held. Auth applies and audits the mutation, then confirms the committed outcome. Repeated requests are idempotent. Keep a reservation on ambiguous failure until the outcome can be verified. Workflow owns the equivalent lock and guard for department deactivation. Department validation on invitation redemption and member updates must respect the same lifecycle boundary. Get Yazid's agreement on the workload scope and recovery contract before implementing these cross-service writes.
+- **Bootstrap.** The explicit `bootstrap-admin` command uses a hidden interactive password prompt, the existing normalization, password policy and BCrypt, and a PostgreSQL transaction advisory lock. It exits if any ADMIN already exists, including disabled administrators, and refuses to adopt an existing email. It records the first-admin audit within the transaction and starts no HTTP or discovery listener.
+- **Invitations.** Auth V3 adds `staff_invitations` and `staff_admin_audit`. A CSPRNG token is returned only on issue and reissue. Auth stores its SHA-256 digest. Expiry is absolute at 24 hours. A row lock serializes redemption, revocation and reissuance. Password hashing, account creation, consumption and audit commit together. Invalid, expired, revoked and spent credentials receive a generic error. If citizen registration wins the email uniqueness race, the existing account keeps its citizen role and redemption fails. Redemption creates a disabled MANAGER or AGENT with no department and issues no session. This limits enrollment to an Auth-owned operation until Workflow can guarantee eligibility. Administrators distribute tokens through a trusted private channel.
+- **Account lifecycle.** Auth checks the signed ADMIN role and locks and rechecks the live administrator record for each request. The directory exposes only single-role MANAGER or AGENT records. Profile changes and explicit refresh-session revocation are audited. Login, refresh and administrative revocation serialize on the target account row. Current access tokens keep their normal expiry. Operations that would change a staff member's role, department or enabled state fail with 503 before modifying account or session data. Read APIs, profile-only edits and refresh-session revocation are available.
+- **Affected files.** Auth's command, controllers, DTOs, services, repositories, security, tests, README and V3 migration implement the change. Gateway matches the new public and administrator-only routes and tests their authorization. The Java CI workflow requires the new PostgreSQL test report. The [Auth API contract](../API-CONTRACTS.md#auth) records the wire formats, and the [operator instructions](../../backend/auth-service/README.md#provision-the-first-administrator) document bootstrap.
+
+## Workflow guard proposal for Yazid
+
+This internal contract is pending review. Proposed actions are reserve, complete and inspect for a unique Auth-generated operation UUID. Authenticate them with a dedicated Auth workload JWT restricted to a Workflow audience and guard scope. Keep them outside the Gateway. Use IDs and eligibility attributes only. Candidate reservation fields are operation UUID, staff UUID, current role, enabled state and department UUID, and their requested values.
+
+1. Workflow locks the same eligibility boundary used by assignment. It checks the active destination department for moves or activation, rejects an unresolved `ASSIGNED` or `IN_PROGRESS` assignment that would be stranded with 409, then durably reserves the staff and department boundary. New affected assignments conflict while held. Repeating the same operation is idempotent. Reusing an ID with different data conflicts.
+2. After reservation, Auth locks and rechecks its actor and target, applies the approved eligibility change, revokes refresh sessions, and records the operation ID and audit atomically. Auth reports committed or aborted only when the outcome is known.
+3. Workflow releases after authoritative confirmation. If a response times out or the outcome is ambiguous, keep the reservation until recovered by operation ID. A timeout cannot authorize the write or release the reservation. Workflow owns the equivalent guard for department deactivation. Preserve assignment history and use no emergency transitions.
+
+Agree with Yazid on the workload scope, lock order and recovery mechanism before enabling these operations. Auth currently performs no cross-service eligibility write. Downstream activation and assignment require verified live membership.
 
 ## Proposed delivery and acceptance
 
@@ -36,4 +46,14 @@ Source rules are [architecture v2.1](../CivicSignal_Conception_UML_Architecture_
 3. **Report category administration and initial configuration** implements the approved category writes, administrator visibility of inactive entries and the starter catalog import. Validate repeated imports and historical reports with disposable PostGIS.
 4. **Workflow agent picker and Angular administration** adds the department-scoped picker and French administration screens after the provider APIs are available. Return only the minimum staff identity needed for selection. Test stale selections, loading and empty states, live role enforcement, and administrator and manager flows on the disposable browser stack. Keep strings extractable for Arabic and Darija and use direction-aware layout.
 
-The Auth preparation is a contract handoff with no Auth application or schema changes. Future disposable tests must cover bootstrap races, double redemption, expiry boundaries, reissuance, privilege escalation, stale JWTs, session revocation and assignment races. Keep persistent projection disabled.
+Assignment races and recovery from ambiguous outcomes belong to the coordinated Workflow guard implementation. Keep persistent projection disabled.
+
+## Verification on December 17, 2026
+
+| Check | Result |
+| --- | --- |
+| Auth from `backend/auth-service`, `.\mvnw.cmd -B -ntp -o test` | 8 passed, zero failures or skips. Disposable PostgreSQL 17.12 with temporary RSA keys covered first-admin concurrency, V3 migration and restart, invitation expiry and replay, staff privilege boundaries, live administrator checks, refresh revocation and existing authentication. |
+| Gateway from `backend/api-gateway`, `.\mvnw.cmd -B -ntp -o test` | 1 passed, zero failures or skips. The isolated upstream fixture verified the public redemption route and administrator-only invitation routes alongside the existing gateway checks. |
+| Hosted CI | New Auth PostgreSQL suite is mandatory. Exact-head results are recorded in the [PR checks](https://github.com/marouaneouazry/CivicSignal/pull/57/checks). |
+
+The first local run exposed a test assertion comparing unique Problem Details trace IDs. The rerun compares the stable error contract and passed. No provisioning command or migration ran against persistent infrastructure. Workflow eligibility mutations and assignment coordination remain gated.

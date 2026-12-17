@@ -74,6 +74,24 @@ public class Account {
         this.roles.addAll(roles);
     }
 
+    public static Account pendingStaff(String email, String passwordHash, String firstName,
+                                       String lastName, String phone, Role role) {
+        var account = new Account(email, passwordHash, firstName, lastName, phone, Set.of(role));
+        account.enabled = false;
+        return account;
+    }
+
+    public boolean updateProfile(String firstName, String lastName, String phone) {
+        if (this.firstName.equals(firstName) && this.lastName.equals(lastName)
+                && java.util.Objects.equals(this.phone, phone)) {
+            return false;
+        }
+        this.firstName = firstName;
+        this.lastName = lastName;
+        this.phone = phone;
+        return true;
+    }
+
     public UUID getId() {
         return id;
     }

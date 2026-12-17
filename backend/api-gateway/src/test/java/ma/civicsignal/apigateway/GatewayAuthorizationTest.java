@@ -135,6 +135,17 @@ class GatewayAuthorizationTest {
                 assertThat(send(http, request(gateway, comments, staff)).statusCode()).isEqualTo(204);
             }
             assertThat(forwarded).hasValue(12);
+
+            String invitations = "/api/users/invitations";
+            String acceptance = "/api/auth/invitations/accept";
+            assertDenied(send(http, request(gateway, invitations, manager)), 403);
+            assertDenied(send(http, request(gateway, invitations, null)
+                    .POST(HttpRequest.BodyPublishers.noBody())), 401);
+            assertThat(send(http, request(gateway, invitations, admin)
+                    .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, acceptance, expired)
+                    .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(forwarded).hasValue(14);
         } finally {
             upstream.stop(0);
         }
