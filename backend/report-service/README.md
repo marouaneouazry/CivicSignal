@@ -57,6 +57,20 @@ The Gateway enforces the 26 MiB request limit, including chunked uploads. Report
 
 Set `REPORT_WORKFLOW_URL` to the trusted direct Workflow origin. It defaults to `http://127.0.0.1:8083` for local development. Use HTTPS for a remote origin. Report forwards the verified staff bearer token to Workflow's existing case-by-report lookup on every staff detail request. Workflow checks live Auth role and department membership and its current assignment record. Admins have cross-department scope, managers follow Workflow's department and unassigned-case rules, and agents require their current assignment in their active department. Staff access requires a Workflow case.
 
+## Category administration
+
+Set `REPORT_AUTH_URL` to the trusted direct Auth origin. It defaults to `http://127.0.0.1:8081`. Remote origins require HTTPS. Report rechecks the caller's enabled state and administrator role with Auth before every administration request.
+
+Use the Gateway with an administrator access token. `GET /api/categories/admin?page=0&size=20` includes inactive categories. Create with `POST /api/categories` and edit with `PUT /api/categories/{id}`. Both take `{code,label,active}`. Keep the original code on updates. Set `active` to false to retire a category from the active catalog without removing historical references.
+
+Run `POST /api/categories/import` explicitly to add missing entries from the starter catalog. It returns the numbers created and already present. Startup runs the audit migration and leaves the catalog as configured.
+
+| Code | French label |
+| --- | --- |
+| `POTHOLE` | Nid-de-poule |
+| `WASTE` | Déchets et dépôts sauvages |
+| `STREETLIGHT` | Éclairage public |
+
 Reassignment or access revocation blocks further detail requests as soon as Workflow denies access. A MinIO link issued earlier stays usable until its one-minute expiry. Citizen detail keeps its own database ownership check and remains available during a Workflow outage.
 
 ### Reconciling staged objects
