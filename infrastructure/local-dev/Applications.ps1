@@ -36,6 +36,8 @@ function Get-AppEnvironment([string]$Name, $Config) {
     $values = @{
         SERVER_ADDRESS = '127.0.0.1'; SERVER_PORT = "$($Apps[$Name])"
         SERVICE_HOSTNAME = '127.0.0.1'; EUREKA_URL = 'http://127.0.0.1:8761/eureka/'
+        AUTH_ELIGIBILITY_PRIVATE_JWK_FILE = $null
+        AUTH_ELIGIBILITY_PUBLIC_JWK_FILE = $null
     }
     $names = @()
     if ($Name -in @('auth-service', 'api-gateway', 'report-service', 'workflow-service', 'notification-service')) {
@@ -59,12 +61,16 @@ function Get-AppEnvironment([string]$Name, $Config) {
             $values['AUTH_REFRESH_COOKIE_SECURE'] = 'false'
             $values['WORKFLOW_DIRECTORY_ENABLED'] = 'true'
             $values['CIVICSIGNAL_NOTIFICATION_DIRECTORY_ENABLED'] = 'true'
+            $values['AUTH_WORKFLOW_URL'] = 'http://127.0.0.1:8083'
             $names += 'AUTH_JWT_PRIVATE_KEY_LOCATION', 'AUTH_JWT_RETIRED_PUBLIC_KEYS',
-                'WORKFLOW_DIRECTORY_PUBLIC_JWK_FILE', 'NOTIFICATION_DIRECTORY_PUBLIC_JWK_FILE'
+                'WORKFLOW_DIRECTORY_PUBLIC_JWK_FILE', 'NOTIFICATION_DIRECTORY_PUBLIC_JWK_FILE',
+                'AUTH_ELIGIBILITY_PRIVATE_JWK_FILE'
         }
         'report-service' {
             $values['REPORT_PHOTO_ENABLED'] = 'true'
+            $values['REPORT_PROJECTION_ENABLED'] = 'false'
             $values['CIVICSIGNAL_NOTIFICATION_DIRECTORY_ENABLED'] = 'true'
+            $values['REPORT_AUTH_URL'] = 'http://127.0.0.1:8081'
             $values['REPORT_WORKFLOW_URL'] = 'http://127.0.0.1:8083'
             $names += 'REPORT_PHOTO_ENDPOINT', 'REPORT_PHOTO_BUCKET', 'REPORT_PHOTO_ACCESS_KEY',
                 'REPORT_PHOTO_SECRET_KEY', 'REPORT_PHOTO_REGION', 'NOTIFICATION_DIRECTORY_PUBLIC_JWK_FILE'
@@ -72,7 +78,8 @@ function Get-AppEnvironment([string]$Name, $Config) {
         'workflow-service' {
             $values['WORKFLOW_AUTH_URL'] = 'http://127.0.0.1:8081'
             $values['WORKFLOW_REPORT_URL'] = 'http://127.0.0.1:8082'
-            $names += 'WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE'
+            $values['WORKFLOW_ELIGIBILITY_ENABLED'] = 'true'
+            $names += 'WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE', 'AUTH_ELIGIBILITY_PUBLIC_JWK_FILE'
         }
         'notification-service' {
             $values['NOTIFICATION_AUTH_URL'] = 'http://127.0.0.1:8081'
