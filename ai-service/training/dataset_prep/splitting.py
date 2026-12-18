@@ -1,0 +1,215 @@
+"""Group-based stratified 70/15/15 splitting and leakage verification."""
+
+from __future__ import annotations
+
+import random
+from collections import Counter, defaultdict
+
+from .models import CANONICAL_CATEGORIES, ImageRecord, PipelineConfig, SPLIT_NAMES
+
+
+class LeakageError(RuntimeError):
+    """Raised when a duplicate, augmentation, or incident group crosses splits."""
+
+
+def _group_category_counts(members: list[ImageRecord]) -> Counter[str]:
+    return Counter(r.category for r in members if r.category is not None)
+
+
+def _select_groups_toward_targets(
+    groups: dict[str, list[ImageRecord]],
+    config: PipelineConfig,
+) -> tuple[set[str], set[str]]:
+    """Deterministically select groups up to configured per-class target counts.
+
+    Returns ``(selected_group_ids, pool_unused_group_ids)``.
+    Groups are kept atomic so no incident group is ever split during subsampling.
+    """
+    all_ids = sorted(groups.keys())
+    if not config.apply_target_caps or not config.target_counts:
+        return set(all_ids), set()
+
+    rng = random.Random(config.seed)
+    # Round-robin across sources to preserve multi-source diversity when capping.
+    by_primary_source: dict[str, list[str]] = defaultdict(list)
+    for gid in all_ids:
+        primary_src = sorted(r.source_id for r in groups[gid])[0]
+        by_primary_source[primary_src].append(gid)
+    for src in by_primary_source:
+        rng.shuffle(by_primary_source[src])
+
+    interleaved: list[str] = []
+    source_keys = sorted(by_primary_source.keys())
+    while any(by_primary_source[s] for s in source_keys):
+        for s in source_keys:
+            if by_primary_source[s]:
+                interleaved.append(by_primary_source[s].pop())
+
+    selected: set[str] = set()
+    unused: set[str] = set()
+    counts: Counter[str] = Counter()
+
+    # Keep groups that contribute to at least one category still below target.
+    for gid in interleaved:
+        g_counts = _group_category_counts(groups[gid])
+        needed = any(
+            counts[cat] < config.target_counts.get(cat, 0)
+            for cat in g_counts
+        )
+        if needed:
+            selected.add(gid)
+            counts.update(g_counts)
+        else:
+            unused.add(gid)
+
+    return selected, unused
+
+
+def assign_grouped_splits(
+    records: list[ImageRecord],
+    config: PipelineConfig,
+) -> list[ImageRecord]:
+    """Assign eligible records to train/val/test preserving incident groups."""
+    sorted_recs = sorted(records, key=lambda r: r.record_id)
+    eligible: list[ImageRecord] = []
+
+    for rec in sorted_recs:
+        if rec.split == "excluded":
+            continue
+        if not rec.validation.get("is_valid"):
+            rec.split = "excluded"
+            rec.exclusion_reason = rec.exclusion_reason or "validation_failed"
+            continue
+        if rec.category not in CANONICAL_CATEGORIES:
+            rec.split = "excluded"
+            rec.exclusion_reason = rec.exclusion_reason or f"label_excluded:{rec.label_status}"
+            continue
+        if config.drop_exact_duplicates and rec.is_exact_duplicate_non_canonical:
+            rec.split = "excluded"
+            rec.exclusion_reason = rec.exclusion_reason or "exact_duplicate"
+            continue
+        if config.drop_near_duplicates and rec.is_near_duplicate_non_canonical:
+            rec.split = "excluded"
+            rec.exclusion_reason = rec.exclusion_reason or "near_duplicate"
+            continue
+        eligible.append(rec)
+
+    if not eligible:
+        return sorted_recs
+
+    groups: dict[str, list[ImageRecord]] = defaultdict(list)
+    for rec in eligible:
+        gid = rec.incident_group_id or f"singleton_{rec.record_id}"
+        rec.incident_group_id = gid
+        groups[gid].append(rec)
+
+    selected_ids, unused_ids = _select_groups_toward_targets(groups, config)
+    for gid in unused_ids:
+        for rec in groups[gid]:
+            rec.split = "pool_unused"
+            rec.exclusion_reason = "above_target_cap"
+
+    if not selected_ids:
+        return sorted_recs
+
+    # Compute desired per-split x per-category counts.
+    total_by_cat: Counter[str] = Counter()
+    for gid in selected_ids:
+        total_by_cat.update(_group_category_counts(groups[gid]))
+
+    desired: dict[str, dict[str, float]] = {
+        split: {cat: total_by_cat[cat] * config.split_ratios[split] for cat in CANONICAL_CATEGORIES}
+        for split in SPLIT_NAMES
+    }
+    current: dict[str, Counter[str]] = {split: Counter() for split in SPLIT_NAMES}
+    total_desired: dict[str, float] = {
+        split: sum(total_by_cat.values()) * config.split_ratios[split] for split in SPLIT_NAMES
+    }
+    total_current: dict[str, int] = {split: 0 for split in SPLIT_NAMES}
+
+    # Place largest groups first, with deterministic random tie-breaking.
+    rng = random.Random(config.seed + 1009)
+    tie_breaker = {gid: rng.random() for gid in sorted(selected_ids)}
+    ordered_groups = sorted(
+        selected_ids,
+        key=lambda gid: (-len(groups[gid]), tie_breaker[gid], gid),
+    )
+
+    for gid in ordered_groups:
+        members = groups[gid]
+        g_counts = _group_category_counts(members)
+        g_size = len(members)
+        best_split = "train"
+        best_score: float | None = None
+
+        for split in SPLIT_NAMES:
+            # Penalty = sum of squared relative errors across classes + small overall ratio term.
+            score = 0.0
+            for cat, total_c in total_by_cat.items():
+                if total_c == 0:
+                    continue
+                target_sc = desired[split][cat]
+                new_val = current[split][cat] + g_counts.get(cat, 0)
+                old_val = current[split][cat]
+                denom = max(1.0, target_sc)
+                # Marginal increase in normalized squared error.
+                score += ((new_val - target_sc) ** 2 - (old_val - target_sc) ** 2) / denom
+            denom_t = max(1.0, total_desired[split])
+            score += 0.25 * (
+                (total_current[split] + g_size - total_desired[split]) ** 2
+                - (total_current[split] - total_desired[split]) ** 2
+            ) / denom_t
+
+            if best_score is None or score < best_score:
+                best_score = score
+                best_split = split
+
+        current[best_split].update(g_counts)
+        total_current[best_split] += g_size
+        for rec in members:
+            if (
+                config.drop_augmented_in_eval
+                and best_split in ("val", "test")
+                and rec.is_augmented_variant
+                and any(not m.is_augmented_variant for m in members)
+            ):
+                rec.split = "excluded"
+                rec.exclusion_reason = f"augmented_variant_in_{best_split}"
+            else:
+                rec.split = best_split
+
+    verify_no_leakage(sorted_recs)
+    return sorted_recs
+
+
+def verify_no_leakage(records: list[ImageRecord]) -> None:
+    """Assert zero overlap of groups, exact hashes, near-dup clusters or base stems across splits."""
+    active = [r for r in records if r.split in SPLIT_NAMES]
+    group_splits: dict[str, set[str]] = defaultdict(set)
+    sha_splits: dict[str, set[str]] = defaultdict(set)
+    near_splits: dict[str, set[str]] = defaultdict(set)
+    stem_splits: dict[tuple[str, str], set[str]] = defaultdict(set)
+
+    for rec in active:
+        if rec.incident_group_id:
+            group_splits[rec.incident_group_id].add(rec.split)
+        if rec.sha256:
+            sha_splits[rec.sha256].add(rec.split)
+        if rec.near_dup_cluster_id:
+            near_splits[rec.near_dup_cluster_id].add(rec.split)
+        if rec.base_stem:
+            stem_splits[(rec.source_id, rec.base_stem)].add(rec.split)
+
+    violations: list[str] = []
+    for label, mapping in (
+        ("incident_group", group_splits),
+        ("sha256", sha_splits),
+        ("near_dup_cluster", near_splits),
+        ("source_base_stem", stem_splits),
+    ):
+        bad = [str(k) for k, splits in mapping.items() if len(splits) > 1]
+        if bad:
+            violations.append(f"{label} leakage ({len(bad)}): {', '.join(sorted(bad)[:5])}")
+
+    if violations:
+        raise LeakageError("Split leakage detected: " + "; ".join(violations))
