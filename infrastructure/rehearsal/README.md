@@ -33,3 +33,16 @@ try {
 The rehearsal runs the Angular portal and dashboard through the real Gateway and Java services. It submits a synthetic report, verifies a signed photo and unsigned denial, performs staff review and assignment, checks recipient-scoped dashboard SSE, resolves the report and confirms citizen tracking and privacy. The script then stops its application processes, captures application-table fingerprints and outbox IDs and body hashes, and reads quorum queue positions and exact body hashes. It captures PostgreSQL logical dumps and a stopped RabbitMQ node data directory. Restoration uses a new PostgreSQL container and new RabbitMQ volume at the same pinned version and node identity. The restored fingerprints must match exactly.
 
 Use the [cutover handoff](../../docs/handoffs/chore-report-projection-cutover.md) for the approval-gated persistent procedure. The synthetic restore establishes the mechanics. The eventual maintenance window still requires validating the actual approved backup in isolation before changing live routing or enabling the consumer.
+
+## Municipal administration rehearsal
+
+Package six backend JARs with the API changes from PRs #56, #57 and #58 in the scratch layout above. Build the portal and dashboard from the administration frontend branch. Run from the repository root with the same Python, Docker images and browser prerequisites.
+
+```powershell
+& .local-dev/python/Scripts/python.exe infrastructure/rehearsal/administration.py `
+    --backend-jars "$build/backend" `
+    --browser 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' `
+    --playwright-dir .verification
+```
+
+This rehearsal provisions the first administrator through the production Auth bootstrap service in a non-web fixture. It drives the dashboard with a mobile browser and routes requests through the real Gateway and service databases. A loopback-only relay simulates a lost Workflow response while genuine Auth and Workflow services keep and recover the reservation. A fresh broker and private MinIO bucket belong only to this run. Report projection stays disabled. Generated signing keys are removed at exit, and application logs stay under ignored `.verification/`.
