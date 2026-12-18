@@ -36,5 +36,7 @@ management:
         include: health,info
 
 civicsignal:
+  eligibility:
+    enabled: ${WORKFLOW_ELIGIBILITY_ENABLED:false}
   messaging:
     enabled: ${RABBITMQ_ENABLED:false}

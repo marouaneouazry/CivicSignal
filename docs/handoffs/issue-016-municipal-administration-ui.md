@@ -1,7 +1,7 @@
 # Issue 16 — Municipal administration dashboard
 
 - [Issue #16](https://github.com/marouaneouazry/CivicSignal/issues/16) and [ownership coordination](https://github.com/marouaneouazry/CivicSignal/issues/16#issuecomment-7822341613).
-- Branch `codex/feature/municipal-administration-ui` starts from `origin/develop` at `ca5ac15`. Yazid retains dashboard ownership and is the requested reviewer.
+- Branch `codex/feature/municipal-administration-ui` started at `ca5ac15` and now incorporates `origin/develop` at `151815a`. Yazid retains dashboard ownership and is the requested reviewer.
 - [Draft PR #59](https://github.com/marouaneouazry/CivicSignal/pull/59) and [hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/59/checks).
 - Depends on [Report #56](https://github.com/marouaneouazry/CivicSignal/pull/56), [Auth #57](https://github.com/marouaneouazry/CivicSignal/pull/57) and [Workflow #58](https://github.com/marouaneouazry/CivicSignal/pull/58).
 
@@ -14,11 +14,11 @@
 
 ## Dependencies and rollout
 
-Review and merge #56 and #57 first. Synchronize and reverify #58 after #57 lands, then merge #58. After all three dependencies are in `develop`, synchronize this frontend branch and rerun the browser rehearsal before its merge. Deploy the backend routes and migrations before the dashboard. Staff activation requires the dedicated Auth eligibility workload key and enabled Workflow verifier from the [Workflow rollout handoff](issue-015-workflow-staff-eligibility.md). First-admin creation remains an operator action.
+The three dependencies are merged into `develop` in the required order. Report #56 merged at `5894a66`, Auth #57 at `b89137c`, and Workflow #58 at `151815a`. Review this frontend branch after its synchronized checks. Deploy the backend routes and migrations before the dashboard. Staff activation requires the dedicated Auth eligibility workload key and enabled Workflow verifier from the [Workflow rollout handoff](issue-015-workflow-staff-eligibility.md). First-admin creation remains an operator action.
 
 Frontend changes are confined to the dashboard and its matching Angular localization dependency. No public wire changes or database migrations originate here. The isolated browser harness lives under `infrastructure/rehearsal/` and keeps Report projection disabled. See the [rehearsal instructions](../../infrastructure/rehearsal/README.md#municipal-administration-rehearsal).
 
-For the pre-merge smoke, the scratch JARs used Workflow and Auth from #58 at `e4cd89f`, Report from #56 at `672d1fc`, and the Gateway routes from both. #58 already includes #57 at `0a824a4`. The Gateway authorization file was combined against `ca5ac15` in scratch before packaging. No dependency branch was changed.
+The initial rehearsal used combined scratch JARs from the dependency branches. The synchronized rehearsal packages all six JARs directly from `151815a`. The merge completed without conflicts, and the dashboard branch’s backend, environment defaults and Java CI workflow match that develop revision.
 
 ## Verification
 
@@ -28,3 +28,9 @@ For the pre-merge smoke, the scratch JARs used Workflow and Auth from #58 at `e4
 - The complete mobile Chromium rehearsal passed against six disposable Java services, PostgreSQL/PostGIS, RabbitMQ and private MinIO. It exercised the Auth bootstrap service, department creation and lifecycle, repeatable starter import that preserved an inactive edit, staff invite/revoke/reissue/redeem, profile and role changes, active membership, admin and staff denial, scoped agent search, manager assignment, and agent start and resolution.
 - A test relay withheld Workflow reservation and outcome requests in turn. The real Auth API returned 503 before changing membership when it could not reserve. When Auth committed but could not confirm the outcome, the real Workflow API excluded the reserved agent until Auth’s durable retry completed. Department deactivation returned 409 while the case was assigned and succeeded after resolution.
 - The first browser attempts exposed a save-during-load race and fixture timing around manual review. The controls now wait for their initial load, and the rehearsal retries only the server’s specific not-yet-elapsed response. The final rehearsal kept `REPORT_PROJECTION_ENABLED=false` and used no persistent services.
+
+### Synchronized verification
+
+- `npm run build` and `npm test -- --watch=false` passed again after the merge. All 35 Angular tests passed with zero skips.
+- `infrastructure/rehearsal/administration.py` passed with all six backend JARs packaged from `151815a` and the synchronized dashboard and portal builds. The mobile Chromium run verified first-admin bootstrap, department editing and activation, staff invitations and role changes, membership and activation, starter category import and editing, the department-scoped picker, manager assignment, and agent resolution. It exercised authorization denials, a 409 on an unresolved assignment, and recovery from interrupted Auth-to-Workflow reservation and completion calls.
+- The rehearsal ran against newly created PostgreSQL/PostGIS, RabbitMQ and private MinIO resources. It kept Report projection disabled and cleaned up the disposable resources at exit. [Hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/59/checks)

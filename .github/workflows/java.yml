@@ -78,7 +78,7 @@ jobs:
 
           service = os.environ["SERVICE"]
           suites = {
-              "auth-service": ("AuthSchemaTest", "AuthLoginTest", "AuthSessionTest"),
+              "auth-service": ("AuthSchemaTest", "AuthLoginTest", "AuthSessionTest", "StaffAdministrationTest", "StaffEligibilityTest", "WorkflowDirectoryTest"),
               "report-service": ("ReportSchemaTest", "storage.ReportPhotoStorageTest", "ReportApiTest"),
               "api-gateway": ("GatewayAuthorizationTest",),
               "notification-service": ("NotificationIntegrationTest",),

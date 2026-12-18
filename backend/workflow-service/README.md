@@ -26,3 +26,9 @@ The deadline defaults to 60 seconds after Workflow recorded receipt of the repor
 - Existing RabbitMQ dispatcher publishes persisted events after confirmation; workflowRevision per case advances on review and status mutations. Events sharing a revision update distinct projections; Report projection runtime and Notification delivery remain separate integration tasks. Status comments in status-changed events are public-facing; use comments for internal staff notes. Dashboard statistics, map, duplicate merge/dismiss and AI runtime are deferred to their issues.
 
 Use the standard application startup and `RABBITMQ_ENABLED=true` after provisioning the #11 broker topology. Test with `./mvnw verify` (real PostgreSQL required); Auth/Report repository suites verify their integrations. Review the PR and handoff before deploying the internal Auth lookup.
+
+## Municipal administration
+
+Use `PUT /api/departments/{id}` to edit or change the active state of a department. Workflow audits creation and edits. A live manager can page eligible agents in their own active department. A live administrator can query any active department. Assignment rechecks the selected agent and the department at write time.
+
+To support Auth eligibility changes set `WORKFLOW_ELIGIBILITY_ENABLED=true` and point `AUTH_ELIGIBILITY_PUBLIC_JWK_FILE` at the dedicated Auth workload public JWK. The internal route stays off the Gateway. Follow the [rollout and recovery instructions](../../docs/handoffs/issue-015-workflow-staff-eligibility.md) before enabling it.

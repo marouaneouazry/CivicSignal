@@ -71,7 +71,8 @@ public class GatewayAuthorizationConfiguration {
     SecurityWebFilterChain gatewaySecurity(ServerHttpSecurity http, JsonMapper json,
             @Value("${AUTH_ALLOWED_ORIGINS:http://localhost:4200,http://localhost:4201}") String allowedOrigins) {
         var publicRoutes = matchers(pathMatchers(GET, "/actuator/health", "/actuator/info"),
-                pathMatchers(POST, "/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout"));
+                pathMatchers(POST, "/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout",
+                        "/api/auth/invitations/accept"));
         var bearer = new ServerBearerTokenAuthenticationConverter();
         var authorities = new JwtGrantedAuthoritiesConverter();
         authorities.setAuthoritiesClaimName("roles");
@@ -90,16 +91,18 @@ public class GatewayAuthorizationConfiguration {
                         .accessDeniedHandler((exchange, error) -> problem(exchange, json, HttpStatus.FORBIDDEN)))
                 .authorizeExchange(routes -> routes.matchers(publicRoutes).permitAll()
                         .pathMatchers(GET, "/api/users/me").authenticated()
-                        .pathMatchers(GET, "/api/users").hasRole("ADMIN")
-                        .pathMatchers(POST, "/api/users").hasRole("ADMIN")
-                        .pathMatchers(PUT, "/api/users/{id}", "/api/users/{id}/roles").hasRole("ADMIN")
-                        .pathMatchers(DELETE, "/api/users/{id}").hasRole("ADMIN")
+                        .pathMatchers(GET, "/api/users", "/api/users/{id}", "/api/users/invitations").hasRole("ADMIN")
+                        .pathMatchers(POST, "/api/users/invitations", "/api/users/invitations/{id}/reissue",
+                                "/api/users/{id}/sessions/revoke").hasRole("ADMIN")
+                        .pathMatchers(PUT, "/api/users/{id}", "/api/users/{id}/roles", "/api/users/{id}/department").hasRole("ADMIN")
+                        .pathMatchers(DELETE, "/api/users/{id}", "/api/users/invitations/{id}").hasRole("ADMIN")
                         .pathMatchers(GET, "/api/reports/nearby").denyAll()
                         .pathMatchers(POST, "/api/reports").hasRole("CITIZEN")
                         .pathMatchers(GET, "/api/reports/my").hasRole("CITIZEN")
                         .pathMatchers(GET, "/api/reports", "/api/reports/map").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .pathMatchers(GET, "/api/reports/{id}", "/api/categories").authenticated()
-                        .pathMatchers(POST, "/api/categories").hasRole("ADMIN")
+                        .pathMatchers(GET, "/api/categories/admin").hasRole("ADMIN")
+                        .pathMatchers(POST, "/api/categories", "/api/categories/import").hasRole("ADMIN")
                         .pathMatchers(PUT, "/api/categories/{id}").hasRole("ADMIN")
                         .pathMatchers(GET, "/api/workflow/pending-validation", "/api/stats/dashboard", "/api/departments").hasAnyRole("MANAGER", "ADMIN")
                         .pathMatchers(GET, "/api/workflow/cases").hasAnyRole("MANAGER", "ADMIN", "AGENT")
@@ -111,6 +114,8 @@ public class GatewayAuthorizationConfiguration {
                         .pathMatchers(POST, "/api/workflow/cases/{id}/comments").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .pathMatchers(GET, "/api/workflow/cases/{id}/comments").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .pathMatchers(POST, "/api/departments").hasRole("ADMIN")
+                        .pathMatchers(PUT, "/api/departments/{id}").hasRole("ADMIN")
+                        .pathMatchers(GET, "/api/departments/{id}/eligible-agents").hasAnyRole("MANAGER", "ADMIN")
                         .pathMatchers(GET, "/api/priority-rules").hasRole("ADMIN")
                         .pathMatchers(PUT, "/api/priority-rules").hasRole("ADMIN")
                         .pathMatchers(GET, "/api/notifications", "/api/notifications/stream", "/api/notifications/preferences").authenticated()
