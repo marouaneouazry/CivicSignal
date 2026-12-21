@@ -114,8 +114,13 @@ Implemented the offline, reproducible dataset preparation pipeline for CivicSign
 
 ### CI runs (PR #60)
 
-- **Historical baseline (commit `b87702a`, 2026-12-17):** All 10/10 checks passed (`Python CI`, `Angular CI`, all 6 `Java CI` services, `RabbitMQ CI`, `GitGuardian Security Checks`).
-- **Latest synchronized commit (with `origin/develop` merge + `Python CI` dataset tests):** pending push (updated below after checks finish).
+- **Latest synchronized implementation commit (`7b3b886`, 2026-12-21, all 10/10 checks passed):**
+  - **Python CI (`FastAPI checks and HTTP smoke test`):** `pass` (12s; verified steps `Standalone dependency and syntax checks`, `Dataset preparation unit tests`, and `HTTP smoke test with Uvicorn` all `success`) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50858622996/job/156974186083
+  - **Angular CI (`Angular build and unit tests`):** `pass` (38s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50858621346/job/156974178386
+  - **Java CI (all 6 Maven services):** `pass` — https://github.com/marouaneouazry/CivicSignal/actions/runs/50858621490 (`api-gateway` 1m0s, `auth-service` 1m13s, `eureka-server` 12s, `notification-service` 1m5s, `report-service` 1m21s, `workflow-service` 1m33s)
+  - **RabbitMQ CI (`contracts-and-broker`):** `pass` (1m2s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50858621354/job/156974178717
+  - **GitGuardian Security Checks:** `pass` (4s)
+- **Historical initial baseline (commit `b87702a`, 2026-12-17):** All 10/10 checks passed.
 
 ## Security and privacy
 
