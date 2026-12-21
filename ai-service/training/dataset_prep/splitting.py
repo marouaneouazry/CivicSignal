@@ -9,7 +9,7 @@ from .models import CANONICAL_CATEGORIES, ImageRecord, PipelineConfig, SPLIT_NAM
 
 
 class LeakageError(RuntimeError):
-    """Raised when a duplicate, augmentation, or incident group crosses splits."""
+    """Raised when a duplicate, augmentation, sequence, or incident group crosses splits."""
 
 
 def _group_category_counts(members: list[ImageRecord]) -> Counter[str]:
@@ -22,15 +22,14 @@ def _select_groups_toward_targets(
 ) -> tuple[set[str], set[str]]:
     """Deterministically select groups up to configured per-class target counts.
 
-    Returns ``(selected_group_ids, pool_unused_group_ids)``.
-    Groups are kept atomic so no incident group is ever split during subsampling.
+    Round-robins across sources to reduce dataset-source bias while keeping
+    every incident group atomic.
     """
     all_ids = sorted(groups.keys())
     if not config.apply_target_caps or not config.target_counts:
         return set(all_ids), set()
 
     rng = random.Random(config.seed)
-    # Round-robin across sources to preserve multi-source diversity when capping.
     by_primary_source: dict[str, list[str]] = defaultdict(list)
     for gid in all_ids:
         primary_src = sorted(r.source_id for r in groups[gid])[0]
@@ -49,7 +48,6 @@ def _select_groups_toward_targets(
     unused: set[str] = set()
     counts: Counter[str] = Counter()
 
-    # Keep groups that contribute to at least one category still below target.
     for gid in interleaved:
         g_counts = _group_category_counts(groups[gid])
         needed = any(
@@ -74,7 +72,15 @@ def assign_grouped_splits(
     eligible: list[ImageRecord] = []
 
     for rec in sorted_recs:
-        if rec.split == "excluded":
+        if rec.split in ("excluded", "quarantined"):
+            continue
+        if rec.annotation_qa_status == "quarantined_pending_review":
+            rec.split = "quarantined"
+            rec.exclusion_reason = rec.exclusion_reason or rec.annotation_qa_reason or "quarantined_pending_review"
+            continue
+        if rec.annotation_qa_status == "human_rejected":
+            rec.split = "excluded"
+            rec.exclusion_reason = rec.exclusion_reason or "qa_rejected"
             continue
         if not rec.validation.get("is_valid"):
             rec.split = "excluded"
@@ -83,6 +89,10 @@ def assign_grouped_splits(
         if rec.category not in CANONICAL_CATEGORIES:
             rec.split = "excluded"
             rec.exclusion_reason = rec.exclusion_reason or f"label_excluded:{rec.label_status}"
+            continue
+        if config.exclude_uncertain_augmentations and rec.augmentation_provenance != "verified_original":
+            rec.split = "excluded"
+            rec.exclusion_reason = rec.exclusion_reason or f"uncertain_augmentation:{rec.augmentation_provenance}"
             continue
         if config.drop_exact_duplicates and rec.is_exact_duplicate_non_canonical:
             rec.split = "excluded"
@@ -112,7 +122,6 @@ def assign_grouped_splits(
     if not selected_ids:
         return sorted_recs
 
-    # Compute desired per-split x per-category counts.
     total_by_cat: Counter[str] = Counter()
     for gid in selected_ids:
         total_by_cat.update(_group_category_counts(groups[gid]))
@@ -127,7 +136,6 @@ def assign_grouped_splits(
     }
     total_current: dict[str, int] = {split: 0 for split in SPLIT_NAMES}
 
-    # Place largest groups first, with deterministic random tie-breaking.
     rng = random.Random(config.seed + 1009)
     tie_breaker = {gid: rng.random() for gid in sorted(selected_ids)}
     ordered_groups = sorted(
@@ -143,7 +151,6 @@ def assign_grouped_splits(
         best_score: float | None = None
 
         for split in SPLIT_NAMES:
-            # Penalty = sum of squared relative errors across classes + small overall ratio term.
             score = 0.0
             for cat, total_c in total_by_cat.items():
                 if total_c == 0:
@@ -152,7 +159,6 @@ def assign_grouped_splits(
                 new_val = current[split][cat] + g_counts.get(cat, 0)
                 old_val = current[split][cat]
                 denom = max(1.0, target_sc)
-                # Marginal increase in normalized squared error.
                 score += ((new_val - target_sc) ** 2 - (old_val - target_sc) ** 2) / denom
             denom_t = max(1.0, total_desired[split])
             score += 0.25 * (
@@ -183,12 +189,13 @@ def assign_grouped_splits(
 
 
 def verify_no_leakage(records: list[ImageRecord]) -> None:
-    """Assert zero overlap of groups, exact hashes, near-dup clusters or base stems across splits."""
+    """Assert zero overlap of groups, exact hashes, near-dup clusters, sequences or base stems across splits."""
     active = [r for r in records if r.split in SPLIT_NAMES]
     group_splits: dict[str, set[str]] = defaultdict(set)
     sha_splits: dict[str, set[str]] = defaultdict(set)
     near_splits: dict[str, set[str]] = defaultdict(set)
     stem_splits: dict[tuple[str, str], set[str]] = defaultdict(set)
+    seq_splits: dict[tuple[str, str], set[str]] = defaultdict(set)
 
     for rec in active:
         if rec.incident_group_id:
@@ -199,6 +206,8 @@ def verify_no_leakage(records: list[ImageRecord]) -> None:
             near_splits[rec.near_dup_cluster_id].add(rec.split)
         if rec.base_stem:
             stem_splits[(rec.source_id, rec.base_stem)].add(rec.split)
+        if rec.sequence_group_key:
+            seq_splits[(rec.source_id, rec.sequence_group_key)].add(rec.split)
 
     violations: list[str] = []
     for label, mapping in (
@@ -206,6 +215,7 @@ def verify_no_leakage(records: list[ImageRecord]) -> None:
         ("sha256", sha_splits),
         ("near_dup_cluster", near_splits),
         ("source_base_stem", stem_splits),
+        ("sequence_group", seq_splits),
     ):
         bad = [str(k) for k, splits in mapping.items() if len(splits) > 1]
         if bad:

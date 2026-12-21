@@ -80,20 +80,37 @@ def build_source_inventory(
     entries: list[dict[str, Any]] = []
     unverified_licenses: list[str] = []
     missing_sources: list[str] = []
+    disabled_sources: list[str] = []
+    enabled_present_count = 0
+    enabled_count = 0
 
     for source_id in sorted(sources.keys()):
         spec = sources[source_id]
         scan = _scan_source_dir(raw_root / source_id)
         creds = check_credentials_status(spec)
-        if not spec.license_verified:
-            unverified_licenses.append(source_id)
-        if scan["status"] != "present":
-            missing_sources.append(source_id)
+
+        if not spec.enabled:
+            disabled_sources.append(source_id)
+            effective_status = "disabled_present" if scan["status"] == "present" else "disabled"
+        else:
+            enabled_count += 1
+            effective_status = scan["status"]
+            if not spec.license_verified:
+                unverified_licenses.append(source_id)
+            if scan["status"] == "present":
+                enabled_present_count += 1
+            else:
+                missing_sources.append(source_id)
 
         entries.append(
             {
                 "source_id": spec.source_id,
                 "display_name": spec.display_name,
+                "enabled": spec.enabled,
+                "priority_tier": spec.priority_tier,
+                "selective_acquisition": spec.selective_acquisition,
+                "no_augmentation": spec.no_augmentation,
+                "quarantined_categories": list(spec.quarantined_categories),
                 "url": spec.url,
                 "archive_url": spec.archive_url,
                 "platform": spec.platform,
@@ -107,17 +124,21 @@ def build_source_inventory(
                 "credentials_configured": creds["configured"],
                 "missing_env_vars": creds["missing_env_vars"],
                 "auth_instructions": spec.auth_instructions,
+                "skip_reason": spec.skip_reason,
                 "relative_dir": spec.source_id,
                 **scan,
+                "status": effective_status,
             }
         )
 
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        "source_count": len(entries),
-        "present_source_count": len(entries) - len(missing_sources),
+        "source_count": enabled_count,
+        "total_registered_sources": len(entries),
+        "present_source_count": enabled_present_count,
         "missing_sources": missing_sources,
+        "disabled_sources": disabled_sources,
         "unverified_licenses": unverified_licenses,
         "sources": entries,
     }
@@ -136,6 +157,10 @@ def write_source_inventory(inventory: dict[str, Any], output_dir: Path) -> tuple
     fieldnames = [
         "source_id",
         "display_name",
+        "enabled",
+        "priority_tier",
+        "selective_acquisition",
+        "no_augmentation",
         "platform",
         "status",
         "image_file_count",
@@ -156,6 +181,10 @@ def write_source_inventory(inventory: dict[str, Any], output_dir: Path) -> tuple
                 {
                     "source_id": row["source_id"],
                     "display_name": row["display_name"],
+                    "enabled": row["enabled"],
+                    "priority_tier": row["priority_tier"],
+                    "selective_acquisition": row["selective_acquisition"],
+                    "no_augmentation": row["no_augmentation"],
                     "platform": row["platform"],
                     "status": row["status"],
                     "image_file_count": row["image_file_count"],

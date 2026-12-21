@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
 REPORT_CATEGORIES: tuple[str, ...] = ("POTHOLE", "WASTE", "STREETLIGHT")
@@ -27,6 +27,22 @@ SEVERITY_STATUSES: tuple[str, ...] = (
     "not_applicable",
 )
 
+QA_STATUSES: tuple[str, ...] = (
+    "unreviewed_active",
+    "quarantined_pending_review",
+    "human_approved",
+    "human_rejected",
+    "human_relabeled",
+)
+QA_ALLOWED_DECISIONS: tuple[str, ...] = ("APPROVE", "REJECT", "RELABEL", "UNCERTAIN")
+
+AUGMENTATION_PROVENANCES: tuple[str, ...] = (
+    "verified_original",
+    "explicit_augmented_variant",
+    "uncertain_roboflow_augmentation",
+    "source_augmented_folder",
+)
+
 SPLIT_NAMES: tuple[str, ...] = ("train", "val", "test")
 
 
@@ -37,11 +53,19 @@ class SourceSpec:
     source_id: str
     display_name: str
     url: str
-    platform: str  # "roboflow" | "kaggle" | "manual_or_http"
+    platform: str  # "roboflow" | "kaggle" | "manual_or_http" | "mendeley_or_manual" | "manual_registration" | "huggingface_selective"
     annotation_format: str  # "auto" | "coco" | "pascal_voc" | "yolo" | "csv" | "folder"
     auth_required: bool
     auth_instructions: str
     env_vars: tuple[str, ...] = ()
+    enabled: bool = True
+    priority_tier: int = 1
+    selective_acquisition: bool = False
+    max_samples_recommended: int | None = None
+    no_augmentation: bool = False
+    exclude_path_patterns: tuple[str, ...] = ()
+    quarantined_categories: tuple[str, ...] = ()
+    quarantined_raw_labels: tuple[str, ...] = ()
     license_name: str = "pending_verification"
     license_url: str | None = None
     license_verified: bool = False
@@ -53,7 +77,9 @@ class SourceSpec:
     roboflow_version: int | None = None
     roboflow_export_format: str = "coco"
     kaggle_dataset: str | None = None
+    hf_dataset: str | None = None
     skip_unlabeled_test_splits: bool = True
+    skip_reason: str | None = None
     notes: str = ""
 
 
@@ -107,9 +133,14 @@ class ImageRecord:
     unmapped_raw_labels: list[str] = field(default_factory=list)
     category: str | None = None
     is_report_category: bool | None = None
+    hard_negative_subtype: str | None = None
     label_status: str = "unlabeled_or_unmapped"
     has_target_conflict: bool = False
     conflict_categories: list[str] = field(default_factory=list)
+    annotation_qa_status: str = "unreviewed_active"
+    annotation_qa_reason: str | None = None
+    annotation_qa_reviewed_by: str | None = None
+    annotation_qa_notes: str = ""
     source_severity_raw: list[str] = field(default_factory=list)
     source_severity_hint: str | None = None
     severity_label: str | None = None  # ONLY populated when human_verified
@@ -117,8 +148,10 @@ class ImageRecord:
     severity_agreement_status: str | None = None
     severity_reviewed_by: list[str] = field(default_factory=list)
     explicit_incident_id: str | None = None
+    sequence_group_key: str | None = None
     base_stem: str | None = None
     is_augmented_variant: bool = False
+    augmentation_provenance: str = "verified_original"
     validation: dict[str, Any] = field(default_factory=dict)
     sha256: str | None = None
     dhash: str | None = None
@@ -127,7 +160,7 @@ class ImageRecord:
     near_dup_cluster_id: str | None = None
     is_near_duplicate_non_canonical: bool = False
     incident_group_id: str | None = None
-    split: str = "unassigned"  # train | val | test | pool_unused | excluded | unassigned
+    split: str = "unassigned"  # train | val | test | pool_unused | quarantined | excluded | unassigned
     exclusion_reason: str | None = None
     notes: str = ""
 
@@ -136,13 +169,16 @@ class ImageRecord:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> ImageRecord:
-        return cls(**payload)
+        valid_names = {f.name for f in fields(cls)}
+        filtered = {k: v for k, v in payload.items() if k in valid_names}
+        return cls(**filtered)
 
 
 @dataclass
 class PipelineConfig:
-    """Configurable thresholds and split settings."""
+    """Configurable thresholds, quarantine policies and split settings."""
 
+    dataset_version: str = "v1"
     seed: int = 42
     split_ratios: dict[str, float] = field(
         default_factory=lambda: {"train": 0.70, "val": 0.15, "test": 0.15}
@@ -159,6 +195,9 @@ class PipelineConfig:
     drop_exact_duplicates: bool = True
     drop_near_duplicates: bool = False
     drop_augmented_in_eval: bool = True
+    exclude_uncertain_augmentations: bool = False
+    apply_quarantine_rules: bool = False
+    source_bias_warning_threshold: float = 0.75
     upload_limit_bytes: int = 5 * 1024 * 1024  # API-CONTRACTS.md photo upload limit
     max_file_bytes: int = 50 * 1024 * 1024
     min_dimension: int = 128

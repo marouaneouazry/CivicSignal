@@ -1,13 +1,13 @@
-"""Safe, credential-aware dataset acquisition helpers (Roboflow, Kaggle, HTTP/manual).
+"""Safe, credential-aware dataset acquisition helpers (Roboflow, Kaggle, Hugging Face selective, manual).
 
 Never logs, writes or echoes secret values. Never bypasses authentication or
-anti-bot checks. When credentials, version numbers, optional packages, or
-upstream downloads fail, returns a structured ``blocked_manual_action`` status
-with clear instructions so remaining sources continue safely.
+anti-bot checks. Preserves previously downloaded raw datasets unless ``--overwrite``
+is explicitly requested.
 """
 
 from __future__ import annotations
 
+import csv
 import json
 import os
 import shutil
@@ -26,7 +26,7 @@ class AcquisitionResult:
     """Outcome of attempting to acquire one dataset source."""
 
     source_id: str
-    status: str  # "downloaded" | "already_present" | "dry_run" | "blocked_manual_action" | "error"
+    status: str  # "downloaded" | "already_present" | "dry_run" | "skipped_disabled" | "blocked_manual_action" | "error"
     message: str
     target_dir: str
     action_required: str | None = None
@@ -70,7 +70,7 @@ def _acquire_roboflow(
             message="Roboflow dataset version number is not set.",
             target_dir=spec.source_id,
             action_required=(
-                f"Open {spec.url}, confirm the license and latest clean (unaugmented) version "
+                f"Open {spec.url}, confirm the license and latest non-augmented version "
                 f"number, and pass --roboflow-version {spec.source_id}=<N>."
             ),
             timestamp=_now_utc(),
@@ -197,6 +197,88 @@ def _acquire_kaggle(spec: SourceSpec, target_dir: Path) -> AcquisitionResult:
     )
 
 
+def _acquire_huggingface_selective(
+    spec: SourceSpec,
+    target_dir: Path,
+    *,
+    max_samples: int | None = None,
+) -> AcquisitionResult:
+    """Stream a bounded hard-negative subset from a gated Hugging Face dataset."""
+    creds = check_credentials_status(spec)
+    if not creds["configured"]:
+        return AcquisitionResult(
+            source_id=spec.source_id,
+            status="blocked_manual_action",
+            message=f"Missing required environment variable(s): {', '.join(creds['missing_env_vars'])}",
+            target_dir=spec.source_id,
+            action_required=spec.auth_instructions,
+            timestamp=_now_utc(),
+        )
+    if not spec.hf_dataset:
+        return AcquisitionResult(
+            source_id=spec.source_id,
+            status="error",
+            message="hf_dataset slug is missing in sources.json.",
+            target_dir=spec.source_id,
+            timestamp=_now_utc(),
+        )
+    try:
+        from datasets import load_dataset  # type: ignore[import-not-found]
+    except ImportError:
+        return AcquisitionResult(
+            source_id=spec.source_id,
+            status="blocked_manual_action",
+            message="Optional package 'datasets' is not installed.",
+            target_dir=spec.source_id,
+            action_required="Install with `pip install datasets huggingface_hub` in Colab and re-run.",
+            timestamp=_now_utc(),
+        )
+
+    cap = max_samples or spec.max_samples_recommended or 300
+    token = os.environ.get("HF_TOKEN")
+    images_dir = target_dir / "images"
+    images_dir.mkdir(parents=True, exist_ok=True)
+    rows: list[tuple[str, str]] = []
+    try:
+        stream = load_dataset(spec.hf_dataset, split="train", streaming=True, token=token)
+        saved = 0
+        for idx, example in enumerate(stream):
+            if saved >= cap:
+                break
+            img = example.get("image")
+            if img is None or not hasattr(img, "save"):
+                continue
+            fname = f"mapillary_{idx:06d}.jpg"
+            out_img = images_dir / fname
+            img.convert("RGB").save(out_img, format="JPEG", quality=92)
+            rows.append((f"images/{fname}", "clean_urban_scene"))
+            saved += 1
+    except Exception as exc:  # noqa: BLE001
+        safe_detail = _scrub_secrets(f"{type(exc).__name__}: {exc}", (token,))[:300]
+        return AcquisitionResult(
+            source_id=spec.source_id,
+            status="blocked_manual_action",
+            message=f"Hugging Face selective streaming failed ({safe_detail}).",
+            target_dir=spec.source_id,
+            action_required=spec.auth_instructions,
+            timestamp=_now_utc(),
+        )
+
+    csv_path = target_dir / "annotations.csv"
+    with csv_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["filename", "class"])
+        writer.writerows(rows)
+
+    return AcquisitionResult(
+        source_id=spec.source_id,
+        status="downloaded",
+        message=f"Streamed {len(rows)} selective hard-negative samples from '{spec.hf_dataset}'.",
+        target_dir=spec.source_id,
+        timestamp=_now_utc(),
+    )
+
+
 def acquire_source(
     spec: SourceSpec,
     raw_root: Path,
@@ -205,8 +287,18 @@ def acquire_source(
     overwrite: bool = False,
     version_override: int | None = None,
     export_format: str | None = None,
+    max_samples: int | None = None,
 ) -> AcquisitionResult:
     """Acquire one dataset source into ``raw_root / spec.source_id``."""
+    if not spec.enabled:
+        return AcquisitionResult(
+            source_id=spec.source_id,
+            status="skipped_disabled",
+            message=spec.skip_reason or "Source is disabled in sources.json (existing files preserved).",
+            target_dir=spec.source_id,
+            timestamp=_now_utc(),
+        )
+
     target_dir = raw_root / spec.source_id
     if is_source_dir_populated(target_dir) and not overwrite:
         return AcquisitionResult(
@@ -214,7 +306,7 @@ def acquire_source(
             status="already_present",
             message=(
                 "Target directory already contains image/annotation files; "
-                "skipped (pass --overwrite to replace)."
+                "preserved (pass --overwrite to replace)."
             ),
             target_dir=spec.source_id,
             timestamp=_now_utc(),
@@ -237,12 +329,20 @@ def acquire_source(
         if spec.platform == "roboflow" and (version_override or spec.roboflow_version) is None:
             notes.append("version number not set")
             actions.append(
-                f"Pass --roboflow-version {spec.source_id}=<N> after verifying the clean version at {spec.url}."
+                f"Pass --roboflow-version {spec.source_id}=<N> after verifying a non-augmented version at {spec.url}."
             )
-        if spec.platform == "manual_or_http":
-            notes.append("manual download recommended")
+        elif spec.platform == "roboflow":
+            ver = version_override or spec.roboflow_version
+            notes.append(f"version={ver}")
+
+        if spec.platform in ("manual_or_http", "mendeley_or_manual", "manual_registration"):
+            notes.append("manual download/registration required")
             if spec.auth_instructions:
                 actions.append(spec.auth_instructions)
+
+        if spec.selective_acquisition:
+            cap = max_samples or spec.max_samples_recommended
+            notes.append(f"selective cap={cap}")
 
         return AcquisitionResult(
             source_id=spec.source_id,
@@ -262,13 +362,15 @@ def acquire_source(
         )
     if spec.platform == "kaggle":
         return _acquire_kaggle(spec, target_dir)
-    if spec.platform == "manual_or_http":
+    if spec.platform == "huggingface_selective":
+        return _acquire_huggingface_selective(spec, target_dir, max_samples=max_samples)
+    if spec.platform in ("manual_or_http", "mendeley_or_manual", "manual_registration"):
         return AcquisitionResult(
             source_id=spec.source_id,
             status="blocked_manual_action",
             message=(
-                "Manual download recommended due to large archive size and "
-                "upstream license verification."
+                f"Manual download or portal registration required ({spec.platform}); "
+                "never bypasses upstream terms or access controls."
             ),
             target_dir=spec.source_id,
             action_required=spec.auth_instructions,

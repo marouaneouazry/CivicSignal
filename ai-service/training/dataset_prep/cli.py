@@ -10,11 +10,14 @@ from typing import Sequence
 
 from .acquire import acquire_source, write_acquisition_log
 from .config import load_class_mapping, load_pipeline_config, load_sources
+from .contact_sheets import generate_contact_sheets
+from .crops import export_training_crops
 from .dedup import detect_duplicates
 from .grouping import assign_incident_groups
 from .inventory import build_source_inventory, write_source_inventory
 from .manifests import read_records_jsonl, write_all_manifests, write_records_jsonl
 from .parsers import parse_all_sources
+from .qa import apply_qa_decisions, apply_quarantine_rules, export_qa_review_queue
 from .severity import export_severity_review_queue, merge_severity_reviews, summarize_severity
 from .splitting import assign_grouped_splits
 from .stats import compute_dataset_stats, write_dataset_stats
@@ -49,23 +52,58 @@ def build_parser() -> argparse.ArgumentParser:
     p_inv.add_argument("--output-dir", type=Path, required=True)
     _add_common_config_args(p_inv)
 
-    p_acq = sub.add_parser("acquire", help="Download configured sources (credential-aware).")
+    p_acq = sub.add_parser("acquire", help="Download configured sources (credential-aware, selective).")
     p_acq.add_argument("--raw-root", type=Path, required=True)
     p_acq.add_argument("--output-dir", type=Path, required=True)
     p_acq.add_argument("--source", action="append", default=None, help="Limit to specific source_id(s).")
+    p_acq.add_argument("--priority-tier", type=int, default=None, help="Limit to sources with priority_tier <= N.")
+    p_acq.add_argument("--max-samples", type=int, default=None, help="Cap for selective streaming sources (e.g. Mapillary).")
     p_acq.add_argument("--dry-run", action="store_true")
     p_acq.add_argument("--overwrite", action="store_true")
     p_acq.add_argument("--roboflow-version", action="append", default=None, help="source_id=VERSION")
     p_acq.add_argument("--roboflow-format", type=str, default=None, help="e.g. coco, yolov8, voc")
     _add_common_config_args(p_acq)
 
-    p_run = sub.add_parser("run-all", help="Run inventory, parse, validate, dedup, group, split, manifests and stats.")
+    p_run = sub.add_parser("run-all", help="Run inventory, parse, validate, dedup, group, QA/quarantine, split, manifests and stats.")
     p_run.add_argument("--raw-root", type=Path, required=True)
     p_run.add_argument("--output-dir", type=Path, required=True)
     p_run.add_argument("--strict-licenses", action="store_true", help="Fail if any present source has license_verified=false.")
-    p_run.add_argument("--require-all-sources", action="store_true", help="Fail if any configured source is missing under raw_root.")
+    p_run.add_argument("--require-all-sources", action="store_true", help="Fail if any enabled source is missing under raw_root.")
+    p_run.add_argument("--qa-decisions", type=Path, nargs="*", default=None, help="Human QA review CSV(s) to apply before splitting.")
+    p_run.add_argument("--generate-contact-sheets", action="store_true", help="Also build visual contact sheets under output_dir/contact_sheets.")
+    p_run.add_argument("--contact-sheets-max-per-group", type=int, default=24)
     p_run.add_argument("--allow-stdlib-png-fallback", action="store_true", help="Allow 8-bit PNG fallback when Pillow is absent.")
     _add_common_config_args(p_run)
+
+    p_cs = sub.add_parser("contact-sheets", help="Generate visual contact sheets with bounding boxes and object crops.")
+    p_cs.add_argument("--manifest", type=Path, required=True, help="Path to manifest_all.jsonl")
+    p_cs.add_argument("--raw-root", type=Path, required=True)
+    p_cs.add_argument("--output-dir", type=Path, required=True)
+    p_cs.add_argument("--max-per-group", type=int, default=24)
+    p_cs.add_argument("--per-page", type=int, default=8)
+    p_cs.add_argument("--seed", type=int, default=42)
+    p_cs.add_argument("--index-only", action="store_true", help="Write HTML/JSON index without PNG rendering.")
+
+    p_qa_init = sub.add_parser("qa-init", help="Export human-reviewable annotation QA queue CSV.")
+    p_qa_init.add_argument("--manifest", type=Path, required=True, help="Path to manifest_all.jsonl")
+    p_qa_init.add_argument("--output-dir", type=Path, required=True)
+    p_qa_init.add_argument("--audit-sample-per-bucket", type=int, default=30)
+    p_qa_init.add_argument("--seed", type=int, default=42)
+
+    p_qa_apply = sub.add_parser("qa-apply", help="Apply human QA decisions to a manifest and re-split deterministically.")
+    p_qa_apply.add_argument("--manifest", type=Path, required=True)
+    p_qa_apply.add_argument("--decisions", type=Path, nargs="+", required=True)
+    p_qa_apply.add_argument("--output-dir", type=Path, required=True)
+    _add_common_config_args(p_qa_apply)
+
+    p_crops = sub.add_parser("export-crops", help="Export optional training-only bounding-box crops (never val/test).")
+    p_crops.add_argument("--manifest", type=Path, required=True)
+    p_crops.add_argument("--raw-root", type=Path, required=True)
+    p_crops.add_argument("--output-dir", type=Path, required=True)
+    p_crops.add_argument("--padding-ratio", type=float, default=0.15)
+    p_crops.add_argument("--min-crop-px", type=int, default=32)
+    p_crops.add_argument("--max-crops-per-image", type=int, default=3)
+    p_crops.add_argument("--manifest-only", action="store_true", help="Write crop manifest without saving JPEG files.")
 
     p_sev_init = sub.add_parser("severity-init", help="Export human-reviewable severity queue CSV and Label Studio JSON.")
     p_sev_init.add_argument("--manifest", type=Path, required=True, help="Path to manifest_all.jsonl")
@@ -95,14 +133,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         sources = load_sources(args.sources_config)
         inv = build_source_inventory(sources, args.raw_root)
         json_p, csv_p = write_source_inventory(inv, args.output_dir)
-        print(f"Wrote {json_p} and {csv_p} ({inv['present_source_count']}/{inv['source_count']} sources present).")
+        print(
+            f"Wrote {json_p} and {csv_p} "
+            f"({inv['present_source_count']}/{inv['source_count']} enabled sources present; "
+            f"{len(inv['disabled_sources'])} disabled)."
+        )
         if inv["unverified_licenses"]:
             print(f"WARNING: Unverified licenses: {', '.join(inv['unverified_licenses'])}")
         return 0
 
     if args.command == "acquire":
         sources = load_sources(args.sources_config)
-        selected_ids = args.source or sorted(sources.keys())
+        if args.source:
+            selected_ids = args.source
+        else:
+            selected_ids = sorted(
+                sid for sid, spec in sources.items()
+                if args.priority_tier is None or spec.priority_tier <= args.priority_tier
+            )
         overrides = _parse_version_overrides(args.roboflow_version)
         results = []
         for sid in selected_ids:
@@ -116,6 +164,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 overwrite=args.overwrite,
                 version_override=overrides.get(sid),
                 export_format=args.roboflow_format,
+                max_samples=args.max_samples,
             )
             results.append(res)
             print(f"[{res.status}] {res.source_id}: {res.message}")
@@ -135,7 +184,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if inv["missing_sources"] and args.require_all_sources:
             print(
-                f"ERROR: --require-all-sources set; missing sources: {', '.join(inv['missing_sources'])}",
+                f"ERROR: --require-all-sources set; missing enabled sources: {', '.join(inv['missing_sources'])}",
                 file=sys.stderr,
             )
             return 2
@@ -158,30 +207,117 @@ def main(argv: Sequence[str] | None = None) -> int:
             require_pillow=not args.allow_stdlib_png_fallback,
         )
         records = detect_duplicates(records, args.raw_root, config)
-        records = assign_incident_groups(records)
+        records = assign_incident_groups(records, sources=sources, config=config)
+        records = apply_quarantine_rules(records, sources, config)
+        if args.qa_decisions:
+            records, qa_summary = apply_qa_decisions(records, args.qa_decisions, mapping)
+            print(f"Applied QA decisions: {qa_summary['applied_decisions']}")
         records = assign_grouped_splits(records, config)
 
         written = write_all_manifests(records, args.output_dir, config, sources)
         stats = compute_dataset_stats(records, config, sources, inventory=inv)
         stats_json, report_md = write_dataset_stats(stats, args.output_dir)
 
+        if args.generate_contact_sheets:
+            cs_res = generate_contact_sheets(
+                records,
+                args.raw_root,
+                args.output_dir / "contact_sheets",
+                max_per_group=args.contact_sheets_max_per_group,
+                seed=config.seed,
+            )
+            print(f"Generated {cs_res['sheet_count']} contact sheets -> {cs_res['index_html']}")
+
         print(
-            f"Processed {len(records)} records from "
-            f"{inv['present_source_count']}/{inv['source_count']} configured sources."
+            f"Processed {len(records)} records ({config.dataset_version}) from "
+            f"{inv['present_source_count']}/{inv['source_count']} enabled sources."
         )
         if inv["present_source_count"] == 0:
             print(
-                "WARNING: No configured datasets were found under raw_root. "
+                "WARNING: No enabled datasets were found under raw_root. "
                 "Empty manifests were written; run acquisition or download sources first."
             )
         elif inv["missing_sources"]:
-            print(f"WARNING: Missing sources skipped: {', '.join(inv['missing_sources'])}")
+            print(f"WARNING: Missing enabled sources skipped: {', '.join(inv['missing_sources'])}")
         print(f"Split counts: {stats['split_counts']}")
         print(f"Leakage check: {'PASSED' if stats['leakage_check']['passed'] else 'FAILED'}")
+        if stats["source_bias_warnings"]:
+            for warn in stats["source_bias_warnings"]:
+                print(f"BIAS WARNING: {warn}")
         print(f"Report: {report_md} | Stats: {stats_json} | Checksums: {written['checksums']}")
         if present_unverified:
             print(f"WARNING: Unverified licenses on present sources: {', '.join(present_unverified)}")
         return 0 if stats["leakage_check"]["passed"] else 1
+
+    if args.command == "contact-sheets":
+        if not args.manifest.is_file():
+            print(f"ERROR: Manifest file not found: {args.manifest}", file=sys.stderr)
+            return 2
+        records = read_records_jsonl(args.manifest)
+        res = generate_contact_sheets(
+            records,
+            args.raw_root,
+            args.output_dir,
+            max_per_group=args.max_per_group,
+            per_page=args.per_page,
+            seed=args.seed,
+            render_images=not args.index_only,
+        )
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if args.command == "qa-init":
+        if not args.manifest.is_file():
+            print(f"ERROR: Manifest file not found: {args.manifest}", file=sys.stderr)
+            return 2
+        records = read_records_jsonl(args.manifest)
+        csv_p, count = export_qa_review_queue(
+            records,
+            args.output_dir,
+            audit_sample_per_bucket=args.audit_sample_per_bucket,
+            seed=args.seed,
+        )
+        print(f"Exported {count} annotation QA tasks to {csv_p}.")
+        return 0
+
+    if args.command == "qa-apply":
+        if not args.manifest.is_file():
+            print(f"ERROR: Manifest file not found: {args.manifest}", file=sys.stderr)
+            return 2
+        sources = load_sources(args.sources_config)
+        mapping = load_class_mapping(args.mapping_config)
+        config = load_pipeline_config(args.pipeline_config)
+        records = read_records_jsonl(args.manifest)
+        # Reset non-excluded/non-quarantined split assignments before re-splitting cleanly.
+        for rec in records:
+            if rec.split in ("train", "val", "test", "pool_unused"):
+                rec.split = "unassigned"
+                if rec.exclusion_reason == "above_target_cap":
+                    rec.exclusion_reason = None
+        records, qa_summary = apply_qa_decisions(records, args.decisions, mapping)
+        records = assign_grouped_splits(records, config)
+        write_all_manifests(records, args.output_dir, config, sources)
+        stats = compute_dataset_stats(records, config, sources)
+        write_dataset_stats(stats, args.output_dir)
+        print(json.dumps(qa_summary, indent=2))
+        return 0
+
+    if args.command == "export-crops":
+        if not args.manifest.is_file():
+            print(f"ERROR: Manifest file not found: {args.manifest}", file=sys.stderr)
+            return 2
+        records = read_records_jsonl(args.manifest)
+        res = export_training_crops(
+            records,
+            args.raw_root,
+            args.output_dir,
+            padding_ratio=args.padding_ratio,
+            min_crop_px=args.min_crop_px,
+            max_crops_per_image=args.max_crops_per_image,
+            write_images=not args.manifest_only,
+        )
+        print(json.dumps(res, indent=2))
+        return 0
 
     if args.command == "severity-init":
         if not args.manifest.is_file():

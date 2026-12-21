@@ -23,9 +23,14 @@ MANIFEST_CSV_FIELDS: tuple[str, ...] = (
     "exclusion_reason",
     "category",
     "is_report_category",
+    "hard_negative_subtype",
     "label_status",
     "has_target_conflict",
     "conflict_categories",
+    "annotation_qa_status",
+    "annotation_qa_reason",
+    "annotation_qa_reviewed_by",
+    "bbox_count",
     "raw_labels",
     "unmapped_raw_labels",
     "source_severity_raw",
@@ -35,8 +40,10 @@ MANIFEST_CSV_FIELDS: tuple[str, ...] = (
     "severity_agreement_status",
     "severity_reviewed_by",
     "incident_group_id",
+    "sequence_group_key",
     "base_stem",
     "is_augmented_variant",
+    "augmentation_provenance",
     "sha256",
     "dhash",
     "exact_dup_cluster_id",
@@ -91,6 +98,7 @@ def read_records_jsonl(path: Path) -> list[ImageRecord]:
 
 def _record_to_csv_row(rec: ImageRecord) -> dict[str, Any]:
     val = rec.validation or {}
+    bbox_count = sum(1 for a in rec.annotations if a.get("bbox_xywh") is not None)
     return {
         "record_id": rec.record_id,
         "source_id": rec.source_id,
@@ -101,9 +109,14 @@ def _record_to_csv_row(rec: ImageRecord) -> dict[str, Any]:
         "exclusion_reason": rec.exclusion_reason or "",
         "category": rec.category or "",
         "is_report_category": "" if rec.is_report_category is None else str(rec.is_report_category).lower(),
+        "hard_negative_subtype": rec.hard_negative_subtype or "",
         "label_status": rec.label_status,
         "has_target_conflict": str(rec.has_target_conflict).lower(),
         "conflict_categories": ";".join(rec.conflict_categories),
+        "annotation_qa_status": rec.annotation_qa_status,
+        "annotation_qa_reason": rec.annotation_qa_reason or "",
+        "annotation_qa_reviewed_by": rec.annotation_qa_reviewed_by or "",
+        "bbox_count": bbox_count,
         "raw_labels": ";".join(rec.raw_labels),
         "unmapped_raw_labels": ";".join(rec.unmapped_raw_labels),
         "source_severity_raw": ";".join(rec.source_severity_raw),
@@ -113,8 +126,10 @@ def _record_to_csv_row(rec: ImageRecord) -> dict[str, Any]:
         "severity_agreement_status": rec.severity_agreement_status or "",
         "severity_reviewed_by": ";".join(rec.severity_reviewed_by),
         "incident_group_id": rec.incident_group_id or "",
+        "sequence_group_key": rec.sequence_group_key or "",
         "base_stem": rec.base_stem or "",
         "is_augmented_variant": str(rec.is_augmented_variant).lower(),
+        "augmentation_provenance": rec.augmentation_provenance,
         "sha256": rec.sha256 or "",
         "dhash": rec.dhash or "",
         "exact_dup_cluster_id": rec.exact_dup_cluster_id or "",
@@ -156,7 +171,7 @@ def write_all_manifests(
     config: PipelineConfig,
     sources: dict[str, SourceSpec],
 ) -> dict[str, Path]:
-    """Write full, per-split, conflict, metadata and checksum files."""
+    """Write full, per-split, conflict, quarantined, metadata and checksum files."""
     output_dir.mkdir(parents=True, exist_ok=True)
     written: dict[str, Path] = {}
     written["manifest_all_jsonl"] = write_records_jsonl(records, output_dir / "manifest_all.jsonl")
@@ -172,15 +187,23 @@ def write_all_manifests(
     conflicts = [r for r in records if r.has_target_conflict]
     written["conflicts_csv"] = write_records_csv(conflicts, output_dir / "multi_target_conflicts.csv")
 
+    quarantined = [r for r in records if r.split == "quarantined"]
+    written["quarantined_csv"] = write_records_csv(quarantined, output_dir / "quarantined.csv")
+
     meta_path = output_dir / "run_metadata.json"
     meta = {
         "schema_version": SCHEMA_VERSION,
         "pipeline_version": __version__,
+        "dataset_version": config.dataset_version,
         "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "config": asdict(config),
         "sources": {
             sid: {
                 "display_name": spec.display_name,
+                "enabled": spec.enabled,
+                "priority_tier": spec.priority_tier,
+                "no_augmentation": spec.no_augmentation,
+                "quarantined_categories": list(spec.quarantined_categories),
                 "url": spec.url,
                 "archive_url": spec.archive_url,
                 "license_name": spec.license_name,
@@ -192,6 +215,7 @@ def write_all_manifests(
         "notes": [
             "All relative_path values are relative to the operator's raw dataset root.",
             "OTHER is a model-only class and NOT a Report category.",
+            "Quarantined records remain excluded from train/val/test until human QA review; uncertain examples are never automatically relabeled as OTHER.",
             "source_severity_hint values are unverified; only severity_label with severity_verification_status='human_verified' is supervised ground truth.",
         ],
     }
@@ -200,7 +224,6 @@ def write_all_manifests(
         handle.write("\n")
     written["run_metadata_json"] = meta_path
 
-    # Compute SHA-256 checksums for the deterministic data manifests (excluding timestamped run_metadata).
     checksum_path = output_dir / "manifests_checksums.sha256"
     checksum_lines: list[str] = []
     for key in sorted(written.keys()):
