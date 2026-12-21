@@ -13,6 +13,7 @@ DEFAULT_SOURCES_PATH = CONFIG_DIR / "sources.json"
 DEFAULT_MAPPING_PATH = CONFIG_DIR / "class_mapping.json"
 DEFAULT_PIPELINE_PATH = CONFIG_DIR / "pipeline.json"
 DEFAULT_PIPELINE_V2_PATH = CONFIG_DIR / "pipeline_v2.json"
+DEFAULT_PIPELINE_V2_1_PATH = CONFIG_DIR / "pipeline_v2_1.json"
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -118,6 +119,13 @@ def load_pipeline_config(path: Path | None = None) -> PipelineConfig:
         drop_augmented_in_eval=bool(payload.get("drop_augmented_in_eval", True)),
         exclude_uncertain_augmentations=bool(payload.get("exclude_uncertain_augmentations", False)),
         apply_quarantine_rules=bool(payload.get("apply_quarantine_rules", False)),
+        quarantine_conflicting_duplicates=bool(payload.get("quarantine_conflicting_duplicates", True)),
+        quarantine_ambiguous_streetlight_not_working=bool(
+            payload.get("quarantine_ambiguous_streetlight_not_working", False)
+        ),
+        streetlight_daytime_brightness_warn=float(
+            payload.get("streetlight_daytime_brightness_warn", 115.0)
+        ),
         source_bias_warning_threshold=float(payload.get("source_bias_warning_threshold", 0.75)),
         upload_limit_bytes=int(payload.get("upload_limit_bytes", 5 * 1024 * 1024)),
         max_file_bytes=int(payload.get("max_file_bytes", 50 * 1024 * 1024)),
@@ -137,9 +145,21 @@ def load_pipeline_config(path: Path | None = None) -> PipelineConfig:
             if payload.get("blur_reject_threshold") is None
             else float(payload["blur_reject_threshold"])
         ),
-        dhash_hamming_threshold=int(payload.get("dhash_hamming_threshold", 6)),
+        dhash_hamming_threshold=int(payload.get("dhash_hamming_threshold", 4)),
+        vhash_hamming_threshold=int(payload.get("vhash_hamming_threshold", 4)),
+        ahash_hamming_threshold=int(payload.get("ahash_hamming_threshold", 6)),
+        near_dup_min_aspect_similarity=float(payload.get("near_dup_min_aspect_similarity", 0.85)),
+        near_dup_max_thumb_mad=float(payload.get("near_dup_max_thumb_mad", 12.0)),
+        near_dup_min_thumb_corr=float(payload.get("near_dup_min_thumb_corr", 0.92)),
+        max_near_dup_cluster_size=int(payload.get("max_near_dup_cluster_size", 25)),
         multi_target_policy=str(payload.get("multi_target_policy", "exclude_for_review")),
         include_background_as_other=bool(payload.get("include_background_as_other", False)),
+        enforce_readiness_gate=bool(payload.get("enforce_readiness_gate", False)),
+        required_categories=tuple(payload.get("required_categories", CANONICAL_CATEGORIES)),
+        min_independent_groups_per_class=int(payload.get("min_independent_groups_per_class", 20)),
+        min_train_per_class=int(payload.get("min_train_per_class", 10)),
+        min_val_per_class=int(payload.get("min_val_per_class", 2)),
+        min_test_per_class=int(payload.get("min_test_per_class", 2)),
     )
 
 

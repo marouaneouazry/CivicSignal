@@ -1,4 +1,4 @@
-"""Group-based stratified 70/15/15 splitting and leakage verification."""
+"""Group-based stratified 70/15/15 splitting, category-balanced multi-source selection, and leakage checks."""
 
 from __future__ import annotations
 
@@ -20,46 +20,79 @@ def _select_groups_toward_targets(
     groups: dict[str, list[ImageRecord]],
     config: PipelineConfig,
 ) -> tuple[set[str], set[str]]:
-    """Deterministically select groups up to configured per-class target counts.
+    """Deterministically select groups with per-category, multi-source balancing.
 
-    Round-robins across sources to reduce dataset-source bias while keeping
-    every incident group atomic.
+    Processes categories rarest-first and round-robins across ALL sources
+    contributing to each category so no single source (e.g. TACO) crowds out
+    eligible examples from other sources (e.g. Illegal Dumping). Keeps every
+    incident group atomic.
     """
     all_ids = sorted(groups.keys())
     if not config.apply_target_caps or not config.target_counts:
         return set(all_ids), set()
 
     rng = random.Random(config.seed)
-    by_primary_source: dict[str, list[str]] = defaultdict(list)
-    for gid in all_ids:
-        primary_src = sorted(r.source_id for r in groups[gid])[0]
-        by_primary_source[primary_src].append(gid)
-    for src in by_primary_source:
-        rng.shuffle(by_primary_source[src])
+    group_cats = {gid: _group_category_counts(groups[gid]) for gid in all_ids}
+    group_primary_source = {
+        gid: sorted(r.source_id for r in groups[gid])[0] for gid in all_ids
+    }
 
-    interleaved: list[str] = []
-    source_keys = sorted(by_primary_source.keys())
-    while any(by_primary_source[s] for s in source_keys):
-        for s in source_keys:
-            if by_primary_source[s]:
-                interleaved.append(by_primary_source[s].pop())
+    # Count total available per category to prioritize scarcer categories first.
+    avail_by_cat: Counter[str] = Counter()
+    for gc in group_cats.values():
+        avail_by_cat.update(gc)
+
+    ordered_cats = sorted(
+        (c for c in CANONICAL_CATEGORIES if config.target_counts.get(c, 0) > 0),
+        key=lambda c: (avail_by_cat[c], c),
+    )
 
     selected: set[str] = set()
-    unused: set[str] = set()
     counts: Counter[str] = Counter()
 
-    for gid in interleaved:
-        g_counts = _group_category_counts(groups[gid])
-        needed = any(
-            counts[cat] < config.target_counts.get(cat, 0)
-            for cat in g_counts
-        )
-        if needed:
-            selected.add(gid)
-            counts.update(g_counts)
-        else:
-            unused.add(gid)
+    for cat in ordered_cats:
+        target = int(config.target_counts.get(cat, 0))
+        if counts[cat] >= target:
+            continue
 
+        # Collect unselected groups contributing to `cat`, bucketed by primary source.
+        by_src: dict[str, list[str]] = defaultdict(list)
+        for gid in all_ids:
+            if gid not in selected and group_cats[gid].get(cat, 0) > 0:
+                by_src[group_primary_source[gid]].append(gid)
+
+        # Within each source, shuffle deterministically while preferring smaller groups
+        # when near the cap to avoid huge overshoots.
+        for src in sorted(by_src.keys()):
+            rng.shuffle(by_src[src])
+
+        src_keys = sorted(by_src.keys())
+        while counts[cat] < target and any(by_src[s] for s in src_keys):
+            progressed = False
+            for src in src_keys:
+                if counts[cat] >= target:
+                    break
+                queue = by_src[src]
+                while queue:
+                    gid = queue.pop()
+                    if gid in selected:
+                        continue
+                    g_add = group_cats[gid][cat]
+                    remaining = target - counts[cat]
+                    # Avoid large overshoot if smaller groups remain in this source.
+                    if g_add > remaining and any(group_cats[q][cat] <= remaining for q in queue):
+                        queue.insert(0, gid)
+                        # Pull the first fitting group instead.
+                        fit_idx = next(i for i, q in enumerate(queue) if group_cats[q][cat] <= remaining)
+                        gid = queue.pop(fit_idx)
+                    selected.add(gid)
+                    counts.update(group_cats[gid])
+                    progressed = True
+                    break
+            if not progressed:
+                break
+
+    unused = set(all_ids) - selected
     return selected, unused
 
 

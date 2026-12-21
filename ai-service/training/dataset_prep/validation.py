@@ -1,4 +1,4 @@
-"""Image file validation and visual quality checks."""
+"""Image file validation, visual quality checks, and streetlight fault plausibility warnings."""
 
 from __future__ import annotations
 
@@ -6,18 +6,31 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Iterable
 
-from .image_backend import EXTENSION_TO_FORMAT, decode_image_stats, detect_magic_format
+from .config import normalize_label
+from .image_backend import DecodedImageStats, EXTENSION_TO_FORMAT, decode_image_stats, detect_magic_format
 from .models import ImageRecord, PipelineConfig, ValidationInfo
 
+NON_PHYSICAL_LIGHT_LABELS: frozenset[str] = frozenset(
+    {"not working", "not_working", "notworking", "off"}
+)
 
-def validate_image_file(
+
+def _has_only_non_physical_light_labels(raw_labels: Iterable[str] | None) -> bool:
+    if not raw_labels:
+        return False
+    normalized = [normalize_label(lbl) for lbl in raw_labels if lbl]
+    return bool(normalized) and all(lbl in NON_PHYSICAL_LIGHT_LABELS for lbl in normalized)
+
+
+def _validate_image_detailed(
     path: Path,
     config: PipelineConfig,
     *,
     category: str | None = None,
+    raw_labels: Iterable[str] | None = None,
     require_pillow: bool = True,
-) -> tuple[ValidationInfo, str | None]:
-    """Validate a single image file and return ``(ValidationInfo, dhash)``."""
+) -> tuple[ValidationInfo, DecodedImageStats | None]:
+    """Validate an image and return ``(ValidationInfo, DecodedImageStats | None)``."""
     info = ValidationInfo(extension=path.suffix.lower() or None)
     if not path.exists() or not path.is_file():
         info.rejection_reasons.append("file_missing")
@@ -98,8 +111,18 @@ def validate_image_file(
     elif decoded.mean_brightness < config.min_brightness_warn:
         if category == "STREETLIGHT":
             info.warnings.append("low_brightness_night_streetlight")
+            if _has_only_non_physical_light_labels(raw_labels):
+                info.warnings.append("streetlight_dark_needs_fault_verification")
         else:
             info.warnings.append("low_brightness")
+
+    # Daytime photos with a non-physical 'Not Working'/'off' label do NOT prove malfunction.
+    if (
+        category == "STREETLIGHT"
+        and _has_only_non_physical_light_labels(raw_labels)
+        and decoded.mean_brightness >= config.streetlight_daytime_brightness_warn
+    ):
+        info.warnings.append("streetlight_daytime_off_needs_fault_verification")
 
     if decoded.mean_brightness > config.max_brightness_reject:
         info.rejection_reasons.append("too_bright_overexposed")
@@ -119,7 +142,26 @@ def validate_image_file(
         info.rejection_reasons.append("too_blurry")
 
     info.is_valid = len(info.rejection_reasons) == 0
-    return info, decoded.dhash
+    return info, decoded
+
+
+def validate_image_file(
+    path: Path,
+    config: PipelineConfig,
+    *,
+    category: str | None = None,
+    raw_labels: Iterable[str] | None = None,
+    require_pillow: bool = True,
+) -> tuple[ValidationInfo, str | None]:
+    """Validate a single image file and return ``(ValidationInfo, dhash)``."""
+    info, decoded = _validate_image_detailed(
+        path,
+        config,
+        category=category,
+        raw_labels=raw_labels,
+        require_pillow=require_pillow,
+    )
+    return info, (decoded.dhash if decoded is not None else None)
 
 
 def validate_records(
@@ -129,19 +171,23 @@ def validate_records(
     *,
     require_pillow: bool = True,
 ) -> list[ImageRecord]:
-    """Run image validation in place for a sequence of ``ImageRecord`` objects."""
+    """Run image validation and perceptual signature extraction in place."""
     updated: list[ImageRecord] = []
     for record in records:
         image_path = raw_root / record.relative_path
-        info, dhash = validate_image_file(
+        info, decoded = _validate_image_detailed(
             image_path,
             config,
             category=record.category,
+            raw_labels=record.raw_labels,
             require_pillow=require_pillow,
         )
         record.validation = asdict(info)
-        if dhash is not None:
-            record.dhash = dhash
+        if decoded is not None:
+            record.dhash = decoded.dhash
+            record.vhash = decoded.vhash
+            record.ahash = decoded.ahash
+            record.thumb_hex = decoded.thumb_hex
         if not info.is_valid:
             record.split = "excluded"
             record.exclusion_reason = f"validation_failed:{','.join(info.rejection_reasons)}"

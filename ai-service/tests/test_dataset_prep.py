@@ -26,6 +26,7 @@ if str(TRAINING_DIR) not in sys.path:
 from dataset_prep.acquire import acquire_source  # noqa: E402
 from dataset_prep.cli import main as cli_main  # noqa: E402
 from dataset_prep.config import (  # noqa: E402
+    DEFAULT_PIPELINE_V2_1_PATH,
     DEFAULT_PIPELINE_V2_PATH,
     load_class_mapping,
     load_pipeline_config,
@@ -33,11 +34,20 @@ from dataset_prep.config import (  # noqa: E402
 )
 from dataset_prep.contact_sheets import generate_contact_sheets  # noqa: E402
 from dataset_prep.crops import export_training_crops  # noqa: E402
-from dataset_prep.dedup import detect_duplicates  # noqa: E402
-from dataset_prep.grouping import assign_incident_groups, extract_base_stem, extract_sequence_key  # noqa: E402
-from dataset_prep.inventory import build_source_inventory  # noqa: E402
+from dataset_prep.dedup import (  # noqa: E402
+    are_confirmed_near_duplicates,
+    compute_dedup_diagnostics,
+    detect_duplicates,
+)
+from dataset_prep.grouping import (  # noqa: E402
+    assign_incident_groups,
+    evaluate_augmentation_provenance,
+    extract_base_stem,
+    extract_sequence_key,
+)
+from dataset_prep.inventory import build_source_inventory, inspect_roboflow_export_provenance  # noqa: E402
 from dataset_prep.manifests import read_records_jsonl, write_all_manifests  # noqa: E402
-from dataset_prep.models import PipelineConfig  # noqa: E402
+from dataset_prep.models import ImageRecord, PipelineConfig  # noqa: E402
 from dataset_prep.parsers import parse_all_sources  # noqa: E402
 from dataset_prep.qa import apply_qa_decisions, apply_quarantine_rules, export_qa_review_queue  # noqa: E402
 from dataset_prep.severity import (  # noqa: E402
@@ -77,7 +87,8 @@ def _write_textured_png(path: Path, seed_offset: int, width: int = 32, height: i
     path.parent.mkdir(parents=True, exist_ok=True)
     # Deterministic pseudo-random per-cell pattern so distinct seed_offsets differ strongly.
     def px(x: int, y: int) -> int:
-        val = ((x * 37 + y * 73 + seed_offset * 197) ^ ((x + seed_offset) * (y + 11))) & 0xFF
+        s = seed_offset + (seed_offset >> 8) * 31
+        val = ((x * 37 + y * 73 + s * 197) ^ ((x + s) * (y + 11 + (seed_offset >> 4)))) & 0xFF
         return 40 + (val % 180)
 
     path.write_bytes(_make_png_bytes(width, height, px))
@@ -157,6 +168,14 @@ class ConfigAndInvariantTests(unittest.TestCase):
         self.assertTrue(cfg_v2.exclude_uncertain_augmentations)
         self.assertTrue(cfg_v2.drop_near_duplicates)
 
+        cfg_v2_1 = load_pipeline_config(DEFAULT_PIPELINE_V2_1_PATH)
+        self.assertEqual(cfg_v2_1.dataset_version, "v2.1")
+        self.assertTrue(cfg_v2_1.enforce_readiness_gate)
+        self.assertTrue(cfg_v2_1.quarantine_conflicting_duplicates)
+        self.assertTrue(cfg_v2_1.quarantine_ambiguous_streetlight_not_working)
+        self.assertEqual(cfg_v2_1.dhash_hamming_threshold, 4)
+        self.assertEqual(cfg_v2_1.vhash_hamming_threshold, 4)
+
     def test_notebooks_are_valid_json_and_python_without_outputs_or_secrets(self) -> None:
         v1_sources = {
             "smartathon_visual_pollution",
@@ -183,6 +202,19 @@ class ConfigAndInvariantTests(unittest.TestCase):
                     "export-crops",
                     "severity-init",
                     "'v2'",
+                ),
+            ),
+            (
+                "civicsignal_issue19_dataset_prep_v2_1.ipynb",
+                set(),
+                (
+                    "sys.executable",
+                    "pipeline_v2_1.json",
+                    "dedup_diagnostics.json",
+                    "roboflow_export_provenance",
+                    "'v2_1'",
+                    "qa-init",
+                    "severity-init",
                 ),
             ),
         ):
@@ -1034,6 +1066,370 @@ class QualityExpansionV2Tests(unittest.TestCase):
             self.assertIn("## Source Distribution by Category", md)
             self.assertIn("## Source Distribution by Split", md)
             self.assertIn("### Dataset-Source Bias Warnings", md)
+
+
+class DeduplicationAndReadinessV21RegressionTests(unittest.TestCase):
+    def test_excluded_canonical_representative_never_eliminates_eligible_original(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config(
+            dataset_version="v2.1",
+            apply_quarantine_rules=True,
+            exclude_uncertain_augmentations=True,
+            drop_exact_duplicates=True,
+            drop_near_duplicates=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+            # Smartathon WASTE (quarantined in v2.1) and Illegal Dumping WASTE (eligible)
+            # have IDENTICAL bytes — Smartathon would have higher/earlier ID if eligibility were ignored.
+            sm = raw / "smartathon_visual_pollution"
+            il = raw / "roboflow_illegal_dumping"
+            _write_textured_png(sm / "000_quarantined_waste.png", 77, 64, 64)
+            il.mkdir(parents=True, exist_ok=True)
+            (il / "zzz_eligible_waste.png").write_bytes((sm / "000_quarantined_waste.png").read_bytes())
+            (sm / "labels.csv").write_text("filename,class\n000_quarantined_waste.png,GARBAGE\n", encoding="utf-8")
+            (il / "labels.csv").write_text("filename,class\nzzz_eligible_waste.png,rubbish\n", encoding="utf-8")
+
+            recs = parse_all_sources(sources, raw, mapping, cfg)
+            recs = validate_records(recs, raw, cfg, require_pillow=False)
+            recs = evaluate_augmentation_provenance(recs, sources=sources, config=cfg, raw_root=raw)
+            recs = apply_quarantine_rules(recs, sources, cfg)
+            recs = detect_duplicates(recs, raw, cfg)
+            recs = assign_incident_groups(recs, sources=sources, config=cfg, raw_root=raw)
+            recs = assign_grouped_splits(recs, cfg)
+            by_fn = {r.filename: r for r in recs}
+
+            self.assertEqual(by_fn["000_quarantined_waste.png"].split, "quarantined")
+            self.assertIn(by_fn["zzz_eligible_waste.png"].split, ("train", "val", "test"))
+            self.assertFalse(by_fn["zzz_eligible_waste.png"].is_exact_duplicate_non_canonical)
+
+    def test_cross_category_perceptual_hash_collision_and_conflicting_duplicate_quarantine(self) -> None:
+        cfg = _test_config(
+            dataset_version="v2.1",
+            drop_near_duplicates=True,
+            quarantine_conflicting_duplicates=True,
+        )
+        # Part A: identical dHash across POTHOLE and STREETLIGHT, but different vHash & thumbnail -> NOT a duplicate!
+        rec_p = ImageRecord(
+            record_id="aaaa000000000001",
+            source_id="roboflow_annotated_potholes_kaggle",
+            relative_path="roboflow_annotated_potholes_kaggle/p.png",
+            filename="p.png",
+            category="POTHOLE",
+            is_report_category=True,
+            validation={"is_valid": True, "width": 256, "height": 256, "aspect_ratio": 1.0},
+            dhash="0f0f0f0f0f0f0f0f",
+            vhash="0000000000000000",
+            ahash="0000000000000000",
+            thumb_hex=bytes([20 + (i % 8) * 10 for i in range(64)]).hex(),
+        )
+        rec_s = ImageRecord(
+            record_id="bbbb000000000002",
+            source_id="roboflow_damaged_lights",
+            relative_path="roboflow_damaged_lights/s.png",
+            filename="s.png",
+            category="STREETLIGHT",
+            is_report_category=True,
+            validation={"is_valid": True, "width": 256, "height": 256, "aspect_ratio": 1.0},
+            dhash="0f0f0f0f0f0f0f0f",  # collides on horizontal dHash!
+            vhash="ffffffffffffffff",  # completely different vertical hash
+            ahash="ffffffffffffffff",
+            thumb_hex=bytes([230 - (i // 8) * 20 for i in range(64)]).hex(),
+        )
+        self.assertFalse(are_confirmed_near_duplicates(rec_p, rec_s, cfg))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = detect_duplicates([rec_p, rec_s], Path(tmp), cfg)
+            self.assertIsNone(out[0].near_dup_cluster_id)
+            self.assertIsNone(out[1].near_dup_cluster_id)
+
+        # Part B: genuinely confirmed near-duplicate with conflicting categories -> QUARANTINED!
+        same_thumb = bytes([30 + ((i * 19) % 180) for i in range(64)]).hex()
+        conf_a = ImageRecord(
+            record_id="cccc000000000001",
+            source_id="roboflow_annotated_potholes_kaggle",
+            relative_path="roboflow_annotated_potholes_kaggle/c1.png",
+            filename="c1.png",
+            category="POTHOLE",
+            is_report_category=True,
+            validation={"is_valid": True, "width": 256, "height": 256, "aspect_ratio": 1.0},
+            dhash="123456789abcdef0",
+            vhash="fedcba9876543210",
+            ahash="0123456789abcdef",
+            thumb_hex=same_thumb,
+        )
+        conf_b = ImageRecord(
+            record_id="dddd000000000002",
+            source_id="roboflow_illegal_dumping",
+            relative_path="roboflow_illegal_dumping/c2.png",
+            filename="c2.png",
+            category="WASTE",
+            is_report_category=True,
+            validation={"is_valid": True, "width": 256, "height": 256, "aspect_ratio": 1.0},
+            dhash="123456789abcdef1",  # Hamming = 1
+            vhash="fedcba9876543211",  # Hamming = 1
+            ahash="0123456789abcdef",
+            thumb_hex=same_thumb,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_conf = detect_duplicates([conf_a, conf_b], Path(tmp), cfg)
+            for rec in out_conf:
+                self.assertEqual(rec.split, "quarantined")
+                self.assertEqual(rec.annotation_qa_status, "quarantined_pending_review")
+                self.assertIn("conflicting_near_duplicate_labels", rec.annotation_qa_reason or "")
+
+    def test_no_transitive_near_duplicate_cluster_growth(self) -> None:
+        cfg = _test_config(
+            dataset_version="v2.1",
+            dhash_hamming_threshold=4,
+            vhash_hamming_threshold=4,
+            ahash_hamming_threshold=6,
+            drop_near_duplicates=True,
+        )
+        # Build a 6-step chain where each step flips 3 bits (<= 4), so step 0 and step 5
+        # differ by 15 bits (>> 4) and MUST NOT be transitively merged into one giant cluster.
+        base_thumb = bytes([50 + ((i * 17) % 150) for i in range(64)]).hex()
+        chain: list[ImageRecord] = []
+        h_val = 0
+        for step in range(6):
+            if step > 0:
+                # Flip 3 fresh disjoint bits per step
+                h_val ^= (0b111 << ((step - 1) * 3))
+            hex_h = f"{h_val:016x}"
+            chain.append(
+                ImageRecord(
+                    record_id=f"chain0000000000{step}",
+                    source_id="roboflow_damaged_lights",
+                    relative_path=f"roboflow_damaged_lights/c_{step}.png",
+                    filename=f"c_{step}.png",
+                    category="STREETLIGHT",
+                    is_report_category=True,
+                    validation={"is_valid": True, "width": 256, "height": 256, "aspect_ratio": 1.0},
+                    dhash=hex_h,
+                    vhash=hex_h,
+                    ahash=hex_h,
+                    thumb_hex=base_thumb,
+                )
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = detect_duplicates(chain, Path(tmp), cfg)
+            by_id = {r.record_id: r for r in out}
+            # Endpoint 0 and endpoint 5 (Hamming=15) MUST NOT share a cluster!
+            self.assertNotEqual(
+                by_id["chain00000000000"].near_dup_cluster_id,
+                by_id["chain00000000005"].near_dup_cluster_id,
+            )
+            diag = compute_dedup_diagnostics(out, cfg)
+            self.assertLessEqual(diag["near_duplicates"]["max_cluster_size"], 2)
+
+    def test_roboflow_readme_provenance_and_augmented_variant_leakage_guard(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config(
+            dataset_version="v2.1",
+            exclude_uncertain_augmentations=True,
+            apply_target_caps=False,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+
+            # Unaugmented Annotated Potholes v1 with README.roboflow.txt
+            ap = raw / "roboflow_annotated_potholes_kaggle"
+            _write_textured_png(ap / "img1_jpg.rf.aaaa111111.png", 401, 48, 48)
+            (ap / "README.roboflow.txt").write_text(
+                "Annotated Potholes - v1\nNo image augmentation techniques were applied.\n",
+                encoding="utf-8",
+            )
+            (ap / "labels.csv").write_text("filename,class\nimg1_jpg.rf.aaaa111111.png,Pothole\n", encoding="utf-8")
+
+            # Augmented Illegal Dumping v1 with README.roboflow.txt + 2 .rf. variants of same stem
+            il = raw / "roboflow_illegal_dumping"
+            _write_textured_png(il / "pile_jpg.rf.1111aaaa.png", 402, 48, 48)
+            _write_textured_png(il / "pile_jpg.rf.2222bbbb.png", 403, 48, 48)
+            (il / "README.roboflow.txt").write_text(
+                "Illegal Dumping - v1\nThe following augmentation was applied to create 3 versions of each source image:\n- 50% probability of horizontal flip\n",
+                encoding="utf-8",
+            )
+            (il / "labels.csv").write_text(
+                "filename,class\npile_jpg.rf.1111aaaa.png,rubbish\npile_jpg.rf.2222bbbb.png,rubbish\n",
+                encoding="utf-8",
+            )
+
+            prov_ap = inspect_roboflow_export_provenance(ap)
+            prov_il = inspect_roboflow_export_provenance(il)
+            self.assertEqual(prov_ap["export_augmentation_status"], "verified_no_augmentation")
+            self.assertEqual(prov_il["export_augmentation_status"], "source_applied_augmentations")
+
+            recs = parse_all_sources(sources, raw, mapping, cfg)
+            recs = validate_records(recs, raw, cfg, require_pillow=False)
+            recs = evaluate_augmentation_provenance(recs, sources=sources, config=cfg, raw_root=raw)
+            recs = detect_duplicates(recs, raw, cfg)
+            recs = assign_incident_groups(recs, sources=sources, config=cfg, raw_root=raw)
+            recs = assign_grouped_splits(recs, cfg)
+            by_fn = {r.filename: r for r in recs}
+
+            self.assertEqual(by_fn["img1_jpg.rf.aaaa111111.png"].augmentation_provenance, "verified_original")
+            self.assertIn(by_fn["img1_jpg.rf.aaaa111111.png"].split, ("train", "val", "test"))
+            self.assertEqual(by_fn["pile_jpg.rf.1111aaaa.png"].augmentation_provenance, "uncertain_roboflow_augmentation")
+            self.assertEqual(by_fn["pile_jpg.rf.1111aaaa.png"].split, "excluded")
+            # Parent/incident grouping is STILL preserved across excluded augmented variants.
+            self.assertEqual(
+                by_fn["pile_jpg.rf.1111aaaa.png"].incident_group_id,
+                by_fn["pile_jpg.rf.2222bbbb.png"].incident_group_id,
+            )
+
+            # Forcing two variants of the same stem into different splits MUST raise LeakageError.
+            by_fn["pile_jpg.rf.1111aaaa.png"].split = "train"
+            by_fn["pile_jpg.rf.2222bbbb.png"].split = "test"
+            with self.assertRaises(LeakageError):
+                verify_no_leakage(recs)
+
+    def test_training_readiness_gate_fails_on_underrepresented_or_absent_class(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "raw"
+            out = root / "v2_1"
+            # Populate POTHOLE only (STREETLIGHT, WASTE, OTHER absent -> readiness gate MUST fail!).
+            kg = raw / "kaggle_annotated_potholes_severity"
+            rows = []
+            for i in range(15):
+                fn = f"p_{i:02d}.png"
+                _write_textured_png(kg / fn, 500 + i, 140, 140)
+                rows.append((fn, "minor_pothole"))
+            with (kg / "labels.csv").open("w", encoding="utf-8", newline="") as handle:
+                w = csv.writer(handle)
+                w.writerow(["filename", "class"])
+                w.writerows(rows)
+
+            rc_fail = cli_main(
+                [
+                    "run-all",
+                    "--raw-root",
+                    str(raw),
+                    "--output-dir",
+                    str(out),
+                    "--pipeline-config",
+                    str(DEFAULT_PIPELINE_V2_1_PATH),
+                    "--allow-stdlib-png-fallback",
+                ]
+            )
+            self.assertEqual(rc_fail, 3)
+            stats = json.loads((out / "dataset_stats.json").read_text(encoding="utf-8"))
+            self.assertFalse(stats["training_readiness"]["passed"])
+            self.assertFalse(stats["training_readiness"]["per_category"]["STREETLIGHT"]["passed"])
+            self.assertTrue((out / "dedup_diagnostics.json").is_file())
+
+            # --allow-unready returns 0 while still honestly reporting passed=False.
+            rc_allow = cli_main(
+                [
+                    "run-all",
+                    "--raw-root",
+                    str(raw),
+                    "--output-dir",
+                    str(out),
+                    "--pipeline-config",
+                    str(DEFAULT_PIPELINE_V2_1_PATH),
+                    "--allow-unready",
+                    "--allow-stdlib-png-fallback",
+                ]
+            )
+            self.assertEqual(rc_allow, 0)
+
+    def test_category_aware_source_balanced_sampling_prevents_single_source_monopoly(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config(
+            dataset_version="v2.1",
+            apply_target_caps=True,
+            target_counts={"POTHOLE": 100, "WASTE": 20, "STREETLIGHT": 100, "OTHER": 100},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+            # 30 TACO WASTE + 30 Illegal Dumping WASTE -> target=20 must balance 10 + 10!
+            taco = raw / "roboflow_taco_v12"
+            il = raw / "roboflow_illegal_dumping"
+            taco_rows, il_rows = [], []
+            for i in range(30):
+                _write_textured_png(taco / f"t_{i:02d}.png", 600 + i, 32, 32)
+                taco_rows.append((f"t_{i:02d}.png", "Clear plastic bottle"))
+                _write_textured_png(il / f"d_{i:02d}.png", 700 + i, 32, 32)
+                il_rows.append((f"d_{i:02d}.png", "rubbish"))
+            with (taco / "labels.csv").open("w", encoding="utf-8", newline="") as handle:
+                w = csv.writer(handle)
+                w.writerow(["filename", "class"])
+                w.writerows(taco_rows)
+            with (il / "labels.csv").open("w", encoding="utf-8", newline="") as handle:
+                w = csv.writer(handle)
+                w.writerow(["filename", "class"])
+                w.writerows(il_rows)
+
+            recs = parse_all_sources(sources, raw, mapping, cfg)
+            recs = validate_records(recs, raw, cfg, require_pillow=False)
+            recs = evaluate_augmentation_provenance(recs, sources=sources, config=cfg, raw_root=raw)
+            recs = detect_duplicates(recs, raw, cfg)
+            recs = assign_incident_groups(recs, sources=sources, config=cfg, raw_root=raw)
+            recs = assign_grouped_splits(recs, cfg)
+            stats = compute_dataset_stats(recs, cfg, sources)
+
+            self.assertEqual(stats["selected_source_by_category"]["roboflow_taco_v12"]["WASTE"], 10)
+            self.assertEqual(stats["selected_source_by_category"]["roboflow_illegal_dumping"]["WASTE"], 10)
+
+    def test_streetlight_not_working_daytime_and_dark_fault_plausibility(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config(
+            dataset_version="v2.1",
+            apply_quarantine_rules=True,
+            quarantine_ambiguous_streetlight_not_working=True,
+            streetlight_daytime_brightness_warn=115.0,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+            dl = raw / "roboflow_damaged_lights"
+            dl.mkdir(parents=True)
+            # Bright daytime Not Working (mean ~165) -> must be quarantined for fault confirmation!
+            (dl / "day_off.png").write_bytes(
+                _make_png_bytes(32, 32, lambda x, y: 150 + ((x * 7 + y * 13) % 35))
+            )
+            # Very dark Not Working (mean ~14) -> must be quarantined for fault confirmation!
+            (dl / "dark_off.png").write_bytes(
+                _make_png_bytes(32, 32, lambda x, y: 8 + ((x * 5 + y * 9) % 13))
+            )
+            # Moderate twilight Not Working (mean ~55) -> passes plausibility check (still in QA audit).
+            (dl / "twilight_off.png").write_bytes(
+                _make_png_bytes(32, 32, lambda x, y: 35 + ((x * 11 + y * 17) % 45))
+            )
+            # Physically damaged streetlight in bright daylight -> NOT falsely quarantined by brightness!
+            (dl / "day_broken_pole.png").write_bytes(
+                _make_png_bytes(32, 32, lambda x, y: 155 + ((x * 9 + y * 5) % 35))
+            )
+            (dl / "labels.csv").write_text(
+                "filename,class\n"
+                "day_off.png,Not Working\n"
+                "dark_off.png,Not Working\n"
+                "twilight_off.png,Not Working\n"
+                "day_broken_pole.png,damaged_streetlight\n",
+                encoding="utf-8",
+            )
+
+            recs = parse_all_sources(sources, raw, mapping, cfg)
+            recs = validate_records(recs, raw, cfg, require_pillow=False)
+            recs = apply_quarantine_rules(recs, sources, cfg)
+            by_fn = {r.filename: r for r in recs}
+
+            self.assertEqual(by_fn["day_off.png"].split, "quarantined")
+            self.assertEqual(by_fn["day_off.png"].category, "STREETLIGHT")  # NEVER auto-relabeled to OTHER
+            self.assertIn(
+                "streetlight_daytime_off_needs_fault_verification",
+                by_fn["day_off.png"].validation["warnings"],
+            )
+            self.assertEqual(by_fn["dark_off.png"].split, "quarantined")
+            self.assertIn(
+                "streetlight_dark_needs_fault_verification",
+                by_fn["dark_off.png"].validation["warnings"],
+            )
+            self.assertNotEqual(by_fn["twilight_off.png"].split, "quarantined")
+            self.assertNotEqual(by_fn["day_broken_pole.png"].split, "quarantined")
 
 
 if __name__ == "__main__":

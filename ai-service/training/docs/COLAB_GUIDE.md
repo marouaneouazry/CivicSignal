@@ -81,7 +81,25 @@ Once Marouane and Yazid have manually checked and agreed on the live license of 
 4. Export the completed sheet as CSV to Google Drive and run `severity-merge` to produce `manifest_with_severity.jsonl` and inspect **exact agreement** and **Cohen's kappa**.
 5. Resolve any `disputed` rows by filling `adjudicated_label` and `adjudicated_by`, then re-run `severity-merge`.
 
-## v2 Quality & Expansion Workflow (Recommended)
+## v2.1 Deduplication, Provenance & Readiness Rerun (Preserves `v1/` and `v2/`)
+
+Use [civicsignal_issue19_dataset_prep_v2_1.ipynb](../notebooks/civicsignal_issue19_dataset_prep_v2_1.ipynb) with `configs/pipeline_v2_1.json` to rerun cleanly on your **existing Google Drive `raw/` downloads** without re-downloading datasets and without touching `v1/` or `v2/`:
+
+1. **Mount Google Drive** and confirm `RAW_ROOT = /content/drive/MyDrive/CivicSignal/datasets/raw` (reuses all already-downloaded datasets) and `OUTPUT_DIR = /content/drive/MyDrive/CivicSignal/datasets/v2_1`.
+2. **Checkout `fix/dataset-deduplication`** (or `develop` once merged) and install `requirements-dataset.txt`.
+3. **Run `inventory`** to inspect `README.roboflow.txt` export provenance per downloaded source:
+   - Confirms whether Roboflow applied augmentations (`source_applied_augmentations`) or exported raw unaugmented originals (`verified_no_augmentation`, e.g. `Annotated Potholes v1`, `TACO v12`).
+   - If `Damaged Lights v1` or `Illegal Dumping v1` shows `source_applied_augmentations`, multi-`.rf.` uncertain variants remain excluded from verified originals while keeping parent/incident grouping intact.
+4. **Run `run-all` with `--pipeline-config dataset_prep/configs/pipeline_v2_1.json --generate-contact-sheets`**:
+   - Evaluates augmentation provenance and quarantine rules **before** deduplication so excluded or quarantined records can never eliminate eligible verified originals.
+   - Uses anchor-verified (1-hop) multi-signal near-duplicate confirmation (`dHash` + `vHash` + `aHash` + aspect ratio + `8×8` thumbnail MAD/correlation) — eliminating transitive single-dHash chaining.
+   - Quarantines conflicting duplicate labels across different canonical categories and quarantines ambiguous daytime (`mean_brightness >= 115`) or very-dark (`mean_brightness <= 20`) `Not Working` streetlight images for human fault verification.
+   - Balances multi-source selection per category (preventing TACO from crowding out eligible Illegal Dumping images).
+   - Evaluates the **Training-Readiness Gate** (exits with code `3` if any required class fails minimum independent groups or train/val/test counts, while still writing all manifests, `dedup_diagnostics.json`, and `dataset_report.md` for inspection; pass `--allow-unready` only when scripting diagnostic runs).
+5. **Inspect `v2_1/dataset_report.md`, `v2_1/dedup_diagnostics.json`, and `v2_1/contact_sheets/`** (especially `Damaged Lights` `Not Working` contact sheets to verify actual streetlight faults vs daytime/dark ambiguity).
+6. **Complete human QA & severity review** via `qa-init` / `run-all --qa-decisions` and `severity-init` / `severity-merge` before starting model training in Issues #20 and #21.
+
+## v2 Quality & Expansion Workflow (Historical)
 
 Use [civicsignal_issue19_dataset_prep_v2.ipynb](../notebooks/civicsignal_issue19_dataset_prep_v2.ipynb) with `configs/pipeline_v2.json` to keep v1 outputs untouched while generating clean v2 outputs:
 

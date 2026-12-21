@@ -37,10 +37,19 @@ QA_QUEUE_FIELDS: tuple[str, ...] = (
     "split",
     "raw_labels",
     "bbox_count",
+    "validation_warnings",
+    "fault_evidence_type",
     "qa_decision",
     "corrected_category",
     "reviewer_id",
     "qa_notes",
+)
+
+_AMBIGUOUS_STREETLIGHT_WARNINGS: frozenset[str] = frozenset(
+    {
+        "streetlight_daytime_off_needs_fault_verification",
+        "streetlight_dark_needs_fault_verification",
+    }
 )
 
 
@@ -74,6 +83,11 @@ def apply_quarantine_rules(
             reason = f"source_category_quarantine:{rec.source_id}:{rec.category}"
         elif matched_raws:
             reason = f"source_raw_label_quarantine:{rec.source_id}:{matched_raws[0]}"
+        elif config.quarantine_ambiguous_streetlight_not_working and rec.category == "STREETLIGHT":
+            warnings = set(rec.validation.get("warnings") or [])
+            matched_warnings = sorted(warnings & _AMBIGUOUS_STREETLIGHT_WARNINGS)
+            if matched_warnings:
+                reason = f"streetlight_fault_verification_required:{matched_warnings[0]}"
 
         if reason:
             rec.annotation_qa_status = "quarantined_pending_review"
@@ -133,6 +147,8 @@ def export_qa_review_queue(
                     "split": rec.split,
                     "raw_labels": ";".join(rec.raw_labels),
                     "bbox_count": bbox_count,
+                    "validation_warnings": ";".join(rec.validation.get("warnings") or []),
+                    "fault_evidence_type": "",
                     "qa_decision": "",
                     "corrected_category": "",
                     "reviewer_id": "",

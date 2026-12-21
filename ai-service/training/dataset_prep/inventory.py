@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,57 @@ def _scan_source_dir(source_dir: Path) -> dict[str, Any]:
     }
 
 
+def inspect_roboflow_export_provenance(source_dir: Path) -> dict[str, Any]:
+    """Inspect ``README.roboflow.txt`` / ``README.dataset.txt`` when present.
+
+    Verifies whether Roboflow applied augmentations during export without relying
+    solely on manual config flags.
+    """
+    result: dict[str, Any] = {
+        "readme_found": False,
+        "export_augmentation_status": "unknown",  # verified_no_augmentation | source_applied_augmentations | unknown
+        "export_version_text": None,
+        "augmentation_summary": None,
+    }
+    if not source_dir.is_dir():
+        return result
+
+    candidates = sorted(source_dir.rglob("README.roboflow.txt")) + sorted(
+        source_dir.rglob("README.dataset.txt")
+    )
+    if not candidates:
+        return result
+
+    combined_parts: list[str] = []
+    for path in candidates[:4]:
+        try:
+            combined_parts.append(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    text = "\n".join(combined_parts)
+    if not text.strip():
+        return result
+
+    result["readme_found"] = True
+    ver_match = re.search(r"dataset/(\d+)|version\s+(\d+)|-\s*v(\d+)\b", text, re.IGNORECASE)
+    if ver_match:
+        result["export_version_text"] = next(g for g in ver_match.groups() if g is not None)
+
+    low = text.lower()
+    if "no image augmentation techniques were applied" in low or "no augmentation" in low:
+        result["export_augmentation_status"] = "verified_no_augmentation"
+        result["augmentation_summary"] = "No image augmentation techniques were applied."
+    elif "the following augmentation was applied" in low:
+        result["export_augmentation_status"] = "source_applied_augmentations"
+        aug_match = re.search(
+            r"(the following augmentation was applied[^\n]*)",
+            text,
+            re.IGNORECASE,
+        )
+        result["augmentation_summary"] = aug_match.group(1).strip() if aug_match else "Augmentations applied"
+    return result
+
+
 def is_source_dir_populated(source_dir: Path) -> bool:
     """Return True only when ``source_dir`` contains at least one image or annotation file."""
     return _scan_source_dir(source_dir)["status"] == "present"
@@ -86,7 +138,9 @@ def build_source_inventory(
 
     for source_id in sorted(sources.keys()):
         spec = sources[source_id]
-        scan = _scan_source_dir(raw_root / source_id)
+        source_dir = raw_root / source_id
+        scan = _scan_source_dir(source_dir)
+        rf_prov = inspect_roboflow_export_provenance(source_dir)
         creds = check_credentials_status(spec)
 
         if not spec.enabled:
@@ -110,6 +164,7 @@ def build_source_inventory(
                 "priority_tier": spec.priority_tier,
                 "selective_acquisition": spec.selective_acquisition,
                 "no_augmentation": spec.no_augmentation,
+                "roboflow_export_provenance": rf_prov,
                 "quarantined_categories": list(spec.quarantined_categories),
                 "url": spec.url,
                 "archive_url": spec.archive_url,
