@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0.0",
+  "seed": 42,
+  "split_ratios": {
+    "train": 0.70,
+    "val": 0.15,
+    "test": 0.15
+  },
+  "target_counts": {
+    "POTHOLE": 800,
+    "WASTE": 800,
+    "STREETLIGHT": 400,
+    "OTHER": 600
+  },
+  "apply_target_caps": true,
+  "drop_exact_duplicates": true,
+  "drop_near_duplicates": false,
+  "drop_augmented_in_eval": true,
+  "upload_limit_bytes": 5242880,
+  "max_file_bytes": 52428800,
+  "min_dimension": 128,
+  "max_dimension": 12000,
+  "min_aspect_ratio": 0.25,
+  "max_aspect_ratio": 4.0,
+  "allowed_formats": ["JPEG", "PNG", "WEBP"],
+  "min_brightness_reject": 5.0,
+  "min_brightness_warn": 20.0,
+  "max_brightness_reject": 250.0,
+  "max_brightness_warn": 240.0,
+  "min_contrast_reject": 3.0,
+  "blur_warn_threshold": 15.0,
+  "blur_reject_threshold": null,
+  "dhash_hamming_threshold": 6,
+  "multi_target_policy": "exclude_for_review",
+  "include_background_as_other": false
+}
