@@ -63,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--raw-root", type=Path, required=True)
     p_run.add_argument("--output-dir", type=Path, required=True)
     p_run.add_argument("--strict-licenses", action="store_true", help="Fail if any present source has license_verified=false.")
+    p_run.add_argument("--require-all-sources", action="store_true", help="Fail if any configured source is missing under raw_root.")
     p_run.add_argument("--allow-stdlib-png-fallback", action="store_true", help="Allow 8-bit PNG fallback when Pillow is absent.")
     _add_common_config_args(p_run)
 
@@ -132,6 +133,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         inv = build_source_inventory(sources, args.raw_root)
         write_source_inventory(inv, args.output_dir)
 
+        if inv["missing_sources"] and args.require_all_sources:
+            print(
+                f"ERROR: --require-all-sources set; missing sources: {', '.join(inv['missing_sources'])}",
+                file=sys.stderr,
+            )
+            return 2
+
         present_unverified = [
             s["source_id"] for s in inv["sources"] if s["status"] == "present" and not s["license_verified"]
         ]
@@ -154,10 +162,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         records = assign_grouped_splits(records, config)
 
         written = write_all_manifests(records, args.output_dir, config, sources)
-        stats = compute_dataset_stats(records, config, sources)
+        stats = compute_dataset_stats(records, config, sources, inventory=inv)
         stats_json, report_md = write_dataset_stats(stats, args.output_dir)
 
-        print(f"Processed {len(records)} records.")
+        print(
+            f"Processed {len(records)} records from "
+            f"{inv['present_source_count']}/{inv['source_count']} configured sources."
+        )
+        if inv["present_source_count"] == 0:
+            print(
+                "WARNING: No configured datasets were found under raw_root. "
+                "Empty manifests were written; run acquisition or download sources first."
+            )
+        elif inv["missing_sources"]:
+            print(f"WARNING: Missing sources skipped: {', '.join(inv['missing_sources'])}")
         print(f"Split counts: {stats['split_counts']}")
         print(f"Leakage check: {'PASSED' if stats['leakage_check']['passed'] else 'FAILED'}")
         print(f"Report: {report_md} | Stats: {stats_json} | Checksums: {written['checksums']}")
@@ -166,6 +184,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0 if stats["leakage_check"]["passed"] else 1
 
     if args.command == "severity-init":
+        if not args.manifest.is_file():
+            print(f"ERROR: Manifest file not found: {args.manifest}", file=sys.stderr)
+            return 2
         records = read_records_jsonl(args.manifest)
         csv_p, ls_p, count = export_severity_review_queue(
             records,
@@ -179,6 +200,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "severity-merge":
+        if not args.manifest.is_file():
+            print(f"ERROR: Manifest file not found: {args.manifest}", file=sys.stderr)
+            return 2
         records = read_records_jsonl(args.manifest)
         updated, report = merge_severity_reviews(records, args.reviews)
         write_records_jsonl(updated, args.output_manifest)
@@ -189,6 +213,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "severity-summary":
+        if not args.manifest.is_file():
+            print(f"ERROR: Manifest file not found: {args.manifest}", file=sys.stderr)
+            return 2
         records = read_records_jsonl(args.manifest)
         print(json.dumps(summarize_severity(records), indent=2))
         return 0

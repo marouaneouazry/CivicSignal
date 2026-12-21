@@ -17,6 +17,8 @@ def compute_dataset_stats(
     records: list[ImageRecord],
     config: PipelineConfig,
     sources: dict[str, SourceSpec],
+    *,
+    inventory: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute summary counts, shortfalls, rejections, duplicates, and leakage status."""
     split_counts = Counter(r.split for r in records)
@@ -81,7 +83,16 @@ def compute_dataset_stats(
         leakage_ok = False
         leakage_error = str(exc)
 
-    present_sources = sorted(source_counts.keys())
+    configured_sources = sorted(sources.keys())
+    if inventory is not None:
+        present_sources = sorted(
+            s["source_id"] for s in inventory.get("sources", []) if s.get("status") == "present"
+        )
+        missing_sources = sorted(inventory.get("missing_sources", []))
+    else:
+        present_sources = sorted(source_counts.keys())
+        missing_sources = [sid for sid in configured_sources if sid not in present_sources]
+
     unverified_present = [
         sid for sid in present_sources if sid in sources and not sources[sid].license_verified
     ]
@@ -92,6 +103,9 @@ def compute_dataset_stats(
         "seed": config.seed,
         "split_ratios": config.split_ratios,
         "total_records": len(records),
+        "configured_sources": configured_sources,
+        "present_sources": present_sources,
+        "missing_sources": missing_sources,
         "split_counts": dict(sorted(split_counts.items())),
         "source_counts": dict(sorted(source_counts.items())),
         "valid_counts": dict(sorted(valid_counts.items())),
@@ -131,12 +145,26 @@ def render_dataset_report_md(stats: dict[str, Any]) -> str:
         f"- Seed: `{stats['seed']}`",
         f"- Split ratios: `{stats['split_ratios']}`",
         f"- Total parsed records: `{stats['total_records']}`",
+        f"- Present sources: `{len(stats.get('present_sources', []))}/{len(stats.get('configured_sources', []))}`",
         f"- Leakage check: `{'PASSED' if stats['leakage_check']['passed'] else 'FAILED'}`",
         f"- Decoders used: `{stats['decoders_used']}`",
         "",
         "> **Policy reminders:** `OTHER` is a model-only class, not a `Report` category, and must never trigger automatic citizen report rejection. Source-provided severity labels remain `source_hint_unverified` until human-verified.",
         "",
     ]
+
+    if stats.get("missing_sources"):
+        lines.extend(
+            [
+                "## Missing Sources",
+                "",
+                "The following configured sources were not present under `raw_root` during this run "
+                "(see `source_inventory.csv` and `COLAB_GUIDE.md` for manual authentication/download steps):",
+                "",
+                *[f"- `{sid}`" for sid in stats["missing_sources"]],
+                "",
+            ]
+        )
 
     if stats["unverified_licenses_present"]:
         lines.extend(

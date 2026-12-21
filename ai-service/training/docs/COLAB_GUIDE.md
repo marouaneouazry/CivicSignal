@@ -56,9 +56,10 @@ Then run the notebook's acquisition cell:
 
 ## Step 5 — Run the preparation pipeline
 
-Run `python -m dataset_prep run-all` in the notebook:
+Run `python -m dataset_prep run-all` in the notebook (partial-source runs work cleanly when some datasets are missing; pass `--require-all-sources` or set `ALLOW_PARTIAL_SOURCES = False` in the notebook to fail fast until all 5 sources are present):
 - Inspect `source_inventory.csv` to verify every downloaded source.
 - Inspect `dataset_report.md` and `dataset_stats.json`:
+  - Check **Missing Sources** if fewer than 5 sources are present under `RAW_ROOT`.
   - Check **Target vs. Verified Availability** for any shortfalls (especially `STREETLIGHT`).
   - Check **Unmapped Source Classes** — if a Roboflow export uses a new class name, add it explicitly to `ai-service/training/dataset_prep/configs/class_mapping.json` and re-run.
   - Check **Validation Rejections** and **Warnings** (note: nighttime streetlight images may trigger `low_brightness_night_streetlight` warnings without being rejected unless pitch-black).

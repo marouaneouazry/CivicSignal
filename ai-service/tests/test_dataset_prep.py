@@ -6,12 +6,14 @@ without network access, raw datasets, credentials, or a running FastAPI server.
 
 from __future__ import annotations
 
+import ast
 import csv
 import json
 import os
 import struct
 import sys
 import tempfile
+import types
 import unittest
 import zlib
 from pathlib import Path
@@ -130,10 +132,25 @@ class ConfigAndInvariantTests(unittest.TestCase):
         nb = json.loads(raw)
         self.assertEqual(nb["nbformat"], 4)
         self.assertGreaterEqual(len(nb["cells"]), 10)
-        for cell in nb["cells"]:
+        all_text = []
+        for idx, cell in enumerate(nb["cells"]):
+            src = "".join(cell.get("source", []))
+            all_text.append(src)
             if cell["cell_type"] == "code":
                 self.assertEqual(cell.get("outputs", []), [])
                 self.assertIsNone(cell.get("execution_count"))
+                # Every code cell must be valid Python syntax (no unguarded shell magics).
+                ast.parse(src, filename=f"{nb_path.name}:cell[{idx}]")
+
+        combined = "\n".join(all_text)
+        sources = load_sources()
+        for sid, spec in sources.items():
+            self.assertIn(sid, combined, f"Notebook should reference source_id {sid}")
+            self.assertIn(spec.url, combined, f"Notebook should reference URL {spec.url}")
+        self.assertIn("sys.executable", combined)
+        self.assertIn("missing_sources", combined)
+        self.assertIn("--require-all-sources", combined)
+        self.assertNotIn("rf_live_", combined)
 
 
 class ValidationTests(unittest.TestCase):
@@ -561,11 +578,151 @@ class InventoryAndAcquireTests(unittest.TestCase):
                 self.assertEqual(res.status, "dry_run")
                 self.assertNotIn(secret, res.message)
                 self.assertNotIn(secret, res.action_required or "")
+                # Missing version number must be surfaced during dry-run.
+                self.assertIn("version number not set", res.message)
+                self.assertIn("--roboflow-version", res.action_required or "")
+
+                rdd_res = acquire_source(sources["rdd2022"], Path(tmp), dry_run=True)
+                self.assertEqual(rdd_res.status, "dry_run")
+                self.assertIn("manual download", rdd_res.message)
+                self.assertIn("figshare", (rdd_res.action_required or "").lower())
         finally:
             if old is None:
                 os.environ.pop("ROBOFLOW_API_KEY", None)
             else:
                 os.environ["ROBOFLOW_API_KEY"] = old
+
+    def test_acquire_handles_placeholder_dir_manual_source_and_roboflow_error(self) -> None:
+        sources = load_sources()
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp)
+
+            # Empty/placeholder directory (.gitkeep only) must NOT falsely report already_present.
+            placeholder = raw / "rdd2022"
+            placeholder.mkdir()
+            (placeholder / ".gitkeep").write_text("", encoding="utf-8")
+            res_rdd = acquire_source(sources["rdd2022"], raw)
+            self.assertEqual(res_rdd.status, "blocked_manual_action")
+            self.assertIn("figshare", (res_rdd.action_required or "").lower())
+
+            # Directory with actual image file reports already_present.
+            _write_textured_png(placeholder / "sample.png", 7)
+            res_present = acquire_source(sources["rdd2022"], raw)
+            self.assertEqual(res_present.status, "already_present")
+
+            # Roboflow download exception is caught cleanly and scrubs API key.
+            secret = "rf_secret_value_12345"
+            old_key = os.environ.get("ROBOFLOW_API_KEY")
+            os.environ["ROBOFLOW_API_KEY"] = secret
+            fake_mod = types.ModuleType("roboflow")
+
+            class _FailingRoboflow:
+                def __init__(self, api_key: str) -> None:
+                    raise RuntimeError(f"401 unauthorized for key={api_key}")
+
+            fake_mod.Roboflow = _FailingRoboflow  # type: ignore[attr-defined]
+            old_mod = sys.modules.get("roboflow")
+            sys.modules["roboflow"] = fake_mod
+            try:
+                res_err = acquire_source(
+                    sources["smartathon_visual_pollution"],
+                    raw,
+                    version_override=1,
+                )
+                self.assertEqual(res_err.status, "blocked_manual_action")
+                self.assertNotIn(secret, res_err.message)
+                self.assertIn("[REDACTED]", res_err.message)
+            finally:
+                if old_mod is None:
+                    sys.modules.pop("roboflow", None)
+                else:
+                    sys.modules["roboflow"] = old_mod
+                if old_key is None:
+                    os.environ.pop("ROBOFLOW_API_KEY", None)
+                else:
+                    os.environ["ROBOFLOW_API_KEY"] = old_key
+
+    def test_cli_handles_missing_and_partial_datasets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "raw"
+            raw.mkdir()
+            out_empty = root / "out_empty"
+
+            # 1. Empty raw_root succeeds by default and reports all 5 missing sources honestly.
+            rc = cli_main(
+                [
+                    "run-all",
+                    "--raw-root",
+                    str(raw),
+                    "--output-dir",
+                    str(out_empty),
+                    "--allow-stdlib-png-fallback",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            stats = json.loads((out_empty / "dataset_stats.json").read_text(encoding="utf-8"))
+            self.assertEqual(stats["total_records"], 0)
+            self.assertEqual(len(stats["missing_sources"]), 5)
+            report_md = (out_empty / "dataset_report.md").read_text(encoding="utf-8")
+            self.assertIn("## Missing Sources", report_md)
+
+            # 2. severity-init on empty manifest exports 0 tasks cleanly; missing manifest returns 2.
+            rc_sev_empty = cli_main(
+                [
+                    "severity-init",
+                    "--manifest",
+                    str(out_empty / "manifest_all.jsonl"),
+                    "--output-dir",
+                    str(root / "sev_empty"),
+                ]
+            )
+            self.assertEqual(rc_sev_empty, 0)
+            rc_sev_missing = cli_main(
+                [
+                    "severity-init",
+                    "--manifest",
+                    str(root / "does_not_exist.jsonl"),
+                    "--output-dir",
+                    str(root / "sev_missing"),
+                ]
+            )
+            self.assertEqual(rc_sev_missing, 2)
+
+            # 3. --require-all-sources fails fast when any source is missing.
+            rc_req = cli_main(
+                [
+                    "run-all",
+                    "--raw-root",
+                    str(raw),
+                    "--output-dir",
+                    str(root / "out_req"),
+                    "--require-all-sources",
+                    "--allow-stdlib-png-fallback",
+                ]
+            )
+            self.assertEqual(rc_req, 2)
+
+            # 4. Partial dataset (1 of 5 sources present) succeeds and reports the 4 missing sources.
+            kg = raw / "kaggle_annotated_potholes_severity"
+            _write_textured_png(kg / "p1.png", 33, 140, 140)
+            (kg / "labels.csv").write_text("filename,class\np1.png,minor_pothole\n", encoding="utf-8")
+            out_partial = root / "out_partial"
+            rc_part = cli_main(
+                [
+                    "run-all",
+                    "--raw-root",
+                    str(raw),
+                    "--output-dir",
+                    str(out_partial),
+                    "--allow-stdlib-png-fallback",
+                ]
+            )
+            self.assertEqual(rc_part, 0)
+            p_stats = json.loads((out_partial / "dataset_stats.json").read_text(encoding="utf-8"))
+            self.assertEqual(p_stats["total_records"], 1)
+            self.assertEqual(p_stats["present_sources"], ["kaggle_annotated_potholes_severity"])
+            self.assertEqual(len(p_stats["missing_sources"]), 4)
 
     def test_cli_strict_licenses_blocks_unverified_present_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

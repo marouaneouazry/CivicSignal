@@ -55,6 +55,11 @@ def _scan_source_dir(source_dir: Path) -> dict[str, Any]:
     }
 
 
+def is_source_dir_populated(source_dir: Path) -> bool:
+    """Return True only when ``source_dir`` contains at least one image or annotation file."""
+    return _scan_source_dir(source_dir)["status"] == "present"
+
+
 def check_credentials_status(spec: SourceSpec) -> dict[str, Any]:
     """Check whether required environment variables are set (never exposes values)."""
     if not spec.auth_required or not spec.env_vars:

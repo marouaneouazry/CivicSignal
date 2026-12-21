@@ -3,8 +3,8 @@
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/19
 - PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/60
 - Responsible developer / reviewer: Both (@marouaneouazry & @yazidixon per `docs/TEAM.md`); reviewer requested on PR
-- Branch and base develop SHA: `chore/dataset` based on `origin/develop` (`ca5ac1588ee07ed20e2c1df6179c9d480a6e5c80`)
-- Status and date (verify live): Ready for review (pipeline, configs, rubric, Colab notebook, tests, and handoff complete; raw dataset execution and manual license confirmation pending in Colab) — 2026-12-17
+- Branch and base develop SHA: `chore/dataset` synchronized with `origin/develop` (`88a8ee0` via merge `c58edf8`; original base `ca5ac1588ee07ed20e2c1df6179c9d480a6e5c80`)
+- Status and date (verify live): Ready for review (synchronized with `origin/develop`, dataset prep tests added to Python CI, Colab notebook and missing-dataset acquisition workflow hardened and verified) — 2026-12-21
 
 ## Implementation and decisions
 
@@ -20,7 +20,8 @@ Implemented the offline, reproducible dataset preparation pipeline for CivicSign
      - `roboflow_illegal_dumping` (`https://universe.roboflow.com/development-outcomex/illegal-dumping`) — Roboflow (`ROBOFLOW_API_KEY`).
      - `roboflow_damaged_lights` (`https://universe.roboflow.com/godspeed-yqpeo/damaged-lights`) — Roboflow (`ROBOFLOW_API_KEY`).
    - All 5 sources start with `license_verified: false` until manually verified on the live upstream pages; `--strict-licenses` blocks `run-all` if any present source is unverified.
-   - Credential-aware acquisition supports `--dry-run`, never logs or echoes secret values, and returns structured `blocked_manual_action` guidance when credentials, Roboflow version numbers, or optional download clients are absent.
+   - Credential-aware acquisition supports `--dry-run` (surfacing missing credentials, unset Roboflow versions, and manual download steps upfront), checks for actual image/annotation files before marking `already_present` (ignoring empty/`.gitkeep` folders), catches Roboflow/Kaggle errors per source with secret redaction (`[REDACTED]`) so remaining sources continue safely, and returns structured `blocked_manual_action` guidance.
+   - `run-all` reports `present_sources` and `missing_sources` in `dataset_stats.json` and a `## Missing Sources` section in `dataset_report.md`, succeeds cleanly on empty or partial raw directories without inventing counts, and supports `--require-all-sources` to fail fast if any configured source is missing. `severity-init`, `severity-merge`, and `severity-summary` return exit code `2` cleanly if the manifest file is missing.
 2. **Source-specific annotation parsing & image-level category extraction** (`parsers.py`, `configs/class_mapping.json`):
    - Supports COCO JSON, Pascal VOC XML (with `<!ENTITY` guard), YOLO `.txt` + `data.yaml`/`classes.txt`, and CSV.
    - Harmonizes to canonical classes: `POTHOLE`, `WASTE`, `STREETLIGHT` (report categories) and `OTHER` (**model-only**, `is_report_category: false`, `auto_reject_report: false`).
@@ -45,8 +46,9 @@ Implemented the offline, reproducible dataset preparation pipeline for CivicSign
    - Source-provided severity labels (e.g. Kaggle `minor_pothole`/`medium_pothole`/`major_pothole`) are stored strictly as `source_severity_hint` with `severity_verification_status = "source_hint_unverified"` and `severity_label = None`. They are never automatically promoted to `human_verified`.
    - `severity-init` exports a Google Sheets-ready `severity_review_queue.csv` and `severity_label_studio_tasks.json`, prioritizing `test` and `val`, flagging 20% for double review, excluding `OTHER`, and hiding source hints by default to reduce anchoring bias.
    - `severity-merge` validates labels and reviewer IDs, marks disagreements `disputed` until adjudicated, leaves untouched rows unverified, and computes observed agreement and exact Cohen's kappa.
-7. **Google Colab & Google Drive notebook & documentation**:
-   - `ai-service/training/notebooks/civicsignal_issue19_dataset_prep.ipynb` (clean unexecuted nbformat 4.5 notebook).
+7. **Google Colab & Google Drive notebook, CI & documentation**:
+   - `ai-service/training/notebooks/civicsignal_issue19_dataset_prep.ipynb` (clean unexecuted nbformat 4.5 notebook; every code cell uses pure Python + `sys.executable`, passes `ast.parse()`, resolves repo root and absolute paths safely across `os.chdir`, supports partial source selection via `SELECTED_SOURCES` and `ALLOW_PARTIAL_SOURCES`, and handles missing datasets cleanly through `inventory`, `run-all`, report rendering, and `severity-init`/`severity-merge`).
+   - `.github/workflows/python.yml` updated to compile `training` (`compileall -q app tests training`) and run `python -m unittest discover -s tests -p test_dataset_prep.py -v` while preserving the existing `FastAPI checks and HTTP smoke test` job name and `test_health.py` Uvicorn smoke test.
    - `ai-service/training/docs/COLAB_GUIDE.md` and `ai-service/training/docs/LABEL_RUBRIC.md`.
 
 ### Remaining work (out of scope for this PR)
@@ -59,10 +61,11 @@ Implemented the offline, reproducible dataset preparation pipeline for CivicSign
 
 ## Affected files, contracts and migrations
 
-- **No changes** to `ai-service/app`, `ai-service/requirements.txt`, `backend/`, `frontend/`, `infrastructure/`, `.github/workflows/`, or `docs/PROGRESS.md`.
+- **No changes** to `ai-service/app`, `ai-service/requirements.txt`, `backend/`, `frontend/`, `infrastructure/`, or `docs/PROGRESS.md`.
 - **No REST, event, or database schema/migration changes.** No rollout order required.
-- **No overlap** with open municipal administration PRs #56, #57, #58, and #59.
+- **Synchronized cleanly** with `origin/develop` (`88a8ee0`, including merged PRs #56, #57, #58, #59, and #61) with zero conflicts.
 - **Modified:**
+  - `.github/workflows/python.yml` (added `training` to `compileall` and added `Dataset preparation unit tests` step running `test_dataset_prep.py`; preserved existing `FastAPI checks and HTTP smoke test` job name and `test_health.py` smoke test)
   - `.gitignore` (added `kaggle.json` and `*.kaggle.json` credential exclusions)
   - `ai-service/datasets/README.md` (documented local/Google Drive directory layout)
   - `ai-service/training/README.md` (documented Issue #19 pipeline CLI and policies)
@@ -95,27 +98,24 @@ Implemented the offline, reproducible dataset preparation pipeline for CivicSign
 
 ## Tests and CI
 
-### Local standalone checks (Python 3.12.10, Windows worktree)
+### Local standalone & service-backed checks (Python 3.12.10, Windows worktree, 2026-12-21)
 
 - `python -m pip check` (from `ai-service`) -> `No broken requirements found.` (exit 0)
 - `python -m compileall -q app tests training` (from `ai-service`) -> exit 0
-- `python -m unittest discover -s tests -p test_dataset_prep.py -v` (from `ai-service`) -> `Ran 13 tests in 2.395s — OK` (exit 0). Covers configs, `OTHER` invariants, notebook JSON validity, image validation rules, all 4 annotation parsers, unverified severity hints, stem normalization (`.rf.` and `_crop_`/`_flip_`), cross-dataset exact dedup & leakage assertions, target capping, byte-identical reproducibility across runs, severity export/merge/Cohen's kappa, empty inventory honesty, dry-run secret non-leakage, and `--strict-licenses`.
-- `python -m dataset_prep inventory` and `acquire --dry-run` against an empty temporary directory -> exit 0, reported `0/5 sources present`, all 5 unverified licenses, and missing env var instructions without inventing counts.
+- `python -m unittest discover -s tests -p test_dataset_prep.py -v` (from `ai-service`) -> `Ran 15 tests in 6.256s — OK` (exit 0). Covers configs, `OTHER` invariants, notebook JSON & Python AST validity across every code cell, image validation rules, all 4 annotation parsers, unverified severity hints, stem normalization (`.rf.` and `_crop_`/`_flip_`), cross-dataset exact dedup & leakage assertions, target capping, byte-identical reproducibility across runs, severity export/merge/Cohen's kappa, empty inventory honesty, dry-run secret non-leakage & missing-version reporting, placeholder directory handling, Roboflow error redaction, missing/partial dataset `run-all` + `--require-all-sources` + `severity-init`, and `--strict-licenses`.
+- Local FastAPI HTTP smoke test (`uvicorn app.main:app --host 127.0.0.1 --port 18089` + `AI_TEST_URL=http://127.0.0.1:18089 python -m unittest discover -s tests -p test_health.py -v`) -> `Ran 1 test in 0.106s — OK` (exit 0).
+- End-to-end notebook dry execution (all code cells except `pip install` executed against an empty temporary `raw_root`) -> exit 0 (`NOTEBOOK_DRY_EXEC_OK`), verified `0/5` missing sources reported in `source_inventory.csv` and `dataset_report.md` and `0` review tasks exported without crashing.
 
 ### Skipped / deferred checks
 
-- **FastAPI HTTP smoke test (`test_health.py`):** Not run locally because `ai-service/app` and `ai-service/requirements.txt` were untouched; executed automatically by GitHub Actions `Python CI` on the PR.
 - **Pillow-backed image decoding (JPEG/WebP/EXIF):** Pillow is not installed in the local Python environment; unit tests exercised the strict stdlib 8-bit PNG fallback (`require_pillow=False`). Full Pillow decoding executes in Google Colab after installing `requirements-dataset.txt`.
 - **Live dataset downloads:** Not executed locally because `ROBOFLOW_API_KEY` and `KAGGLE_USERNAME`/`KAGGLE_KEY` are not configured in this environment, and raw datasets are stored on Google Drive rather than Git.
-- **Java / Angular / RabbitMQ suites:** Not run (no Java, Angular, or Compose files modified).
+- **Java / Angular / RabbitMQ local suites:** Deferred to GitHub Actions CI on PR #60 (no Java, Angular, or Compose files modified by this PR).
 
-### CI runs (commit `b87702a`, PR #60)
+### CI runs (PR #60)
 
-- **Python CI (`FastAPI checks and HTTP smoke test`):** `pass` (17s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50178182722/job/154743785851
-- **Angular CI (`Angular build and unit tests`):** `pass` (31s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50178182758/job/154743785889
-- **Java CI (all 6 Maven services):** `pass` — https://github.com/marouaneouazry/CivicSignal/actions/runs/50178182800 (`api-gateway` 24s, `auth-service` 46s, `eureka-server` 15s, `notification-service` 1m10s, `report-service` 1m25s, `workflow-service` 1m19s)
-- **RabbitMQ CI (`contracts-and-broker`):** `pass` (1m1s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50178182695/job/154743785388
-- **GitGuardian Security Checks:** `pass`
+- **Historical baseline (commit `b87702a`, 2026-12-17):** All 10/10 checks passed (`Python CI`, `Angular CI`, all 6 `Java CI` services, `RabbitMQ CI`, `GitGuardian Security Checks`).
+- **Latest synchronized commit (with `origin/develop` merge + `Python CI` dataset tests):** pending push (updated below after checks finish).
 
 ## Security and privacy
 
