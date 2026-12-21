@@ -34,6 +34,12 @@ Because the initial datasets contain object-detection annotations (multiple boxe
 4. If an image has **two or more** distinct report target classes (e.g. `POTHOLE` + `WASTE`) -> flagged `has_target_conflict = true` and excluded by default (`multi_target_conflict`) into `multi_target_conflicts.csv` so a single-label baseline is not trained on ambiguous images. (Configurable to `largest_area` in `pipeline.json` if needed.)
 5. Empty/unannotated images are marked `background_empty` and excluded by default (`include_background_as_other = false`).
 
+3. **Streetlight `Not Working` fault validation (`pipeline_v2_1.json`):**
+   - A daytime photo of an unlit streetlight (`mean_brightness >= 115`) or a very dark nighttime photo (`mean_brightness <= 20`) with a non-physical label (`Not Working` / `off`) **must NOT be assumed to demonstrate malfunction**.
+   - Such images are flagged with `streetlight_daytime_off_needs_fault_verification` or `streetlight_dark_needs_fault_verification` and quarantined (`streetlight_fault_verification_required`) pending human visual confirmation of an actual fault (physical fixture/pole damage, broken glass/wires, or clearly unlit fixture surrounded by lit nighttime streetlights).
+   - Reviewers record `fault_evidence_type` (`PHYSICAL_DAMAGE`, `NIGHT_UNLIT_CONFIRMED`, `DAYTIME_AMBIGUOUS`, `TOO_DARK_AMBIGUOUS`, `NOT_A_STREETLIGHT`) in `annotation_qa_queue.csv`. Uncertain cases stay quarantined and are **never** automatically relabeled as `OTHER`.
+4. **Conflicting duplicate labels:** When confirmed exact or near-duplicates carry different canonical categories across sources, the conflicting records are quarantined (`conflicting_exact_duplicate_labels` / `conflicting_near_duplicate_labels`) for human adjudication instead of silently dropping one category.
+
 ## 2. Severity rubric (4 levels)
 
 Severity levels and base priority mappings match `API-CONTRACTS.md` (v2.1 §6.3):

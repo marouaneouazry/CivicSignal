@@ -12,8 +12,8 @@ from .acquire import acquire_source, write_acquisition_log
 from .config import load_class_mapping, load_pipeline_config, load_sources
 from .contact_sheets import generate_contact_sheets
 from .crops import export_training_crops
-from .dedup import detect_duplicates
-from .grouping import assign_incident_groups
+from .dedup import compute_dedup_diagnostics, detect_duplicates, write_dedup_diagnostics
+from .grouping import assign_incident_groups, evaluate_augmentation_provenance
 from .inventory import build_source_inventory, write_source_inventory
 from .manifests import read_records_jsonl, write_all_manifests, write_records_jsonl
 from .parsers import parse_all_sources
@@ -69,7 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--output-dir", type=Path, required=True)
     p_run.add_argument("--strict-licenses", action="store_true", help="Fail if any present source has license_verified=false.")
     p_run.add_argument("--require-all-sources", action="store_true", help="Fail if any enabled source is missing under raw_root.")
-    p_run.add_argument("--qa-decisions", type=Path, nargs="*", default=None, help="Human QA review CSV(s) to apply before splitting.")
+    p_run.add_argument("--enforce-readiness-gate", action="store_true", help="Exit non-zero (3) if training-readiness gate fails.")
+    p_run.add_argument("--allow-unready", action="store_true", help="Override config.enforce_readiness_gate so manifests/reports exit 0 even if unready.")
+    p_run.add_argument("--qa-decisions", type=Path, nargs="*", default=None, help="Human QA review CSV(s) to apply before deduplication and splitting.")
     p_run.add_argument("--generate-contact-sheets", action="store_true", help="Also build visual contact sheets under output_dir/contact_sheets.")
     p_run.add_argument("--contact-sheets-max-per-group", type=int, default=24)
     p_run.add_argument("--allow-stdlib-png-fallback", action="store_true", help="Allow 8-bit PNG fallback when Pillow is absent.")
@@ -206,15 +208,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             config,
             require_pillow=not args.allow_stdlib_png_fallback,
         )
-        records = detect_duplicates(records, args.raw_root, config)
-        records = assign_incident_groups(records, sources=sources, config=config)
+        # Corrected v2.1 order: evaluate augmentation provenance, quarantine, and QA decisions
+        # BEFORE deduplication so excluded/quarantined records never beat eligible originals.
+        records = evaluate_augmentation_provenance(
+            records,
+            sources=sources,
+            config=config,
+            raw_root=args.raw_root,
+        )
         records = apply_quarantine_rules(records, sources, config)
         if args.qa_decisions:
             records, qa_summary = apply_qa_decisions(records, args.qa_decisions, mapping)
             print(f"Applied QA decisions: {qa_summary['applied_decisions']}")
+        records = detect_duplicates(records, args.raw_root, config)
+        records = assign_incident_groups(
+            records,
+            sources=sources,
+            config=config,
+            raw_root=args.raw_root,
+        )
         records = assign_grouped_splits(records, config)
 
         written = write_all_manifests(records, args.output_dir, config, sources)
+        dedup_diag = compute_dedup_diagnostics(records, config)
+        dedup_diag_path = write_dedup_diagnostics(dedup_diag, args.output_dir)
         stats = compute_dataset_stats(records, config, sources, inventory=inv)
         stats_json, report_md = write_dataset_stats(stats, args.output_dir)
 
@@ -241,13 +258,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"WARNING: Missing enabled sources skipped: {', '.join(inv['missing_sources'])}")
         print(f"Split counts: {stats['split_counts']}")
         print(f"Leakage check: {'PASSED' if stats['leakage_check']['passed'] else 'FAILED'}")
+        readiness = stats["training_readiness"]
+        print(f"Training-readiness gate: {'PASSED' if readiness['passed'] else 'FAILED'}")
+        if not readiness["passed"]:
+            for failure in readiness["failures"]:
+                print(f"  READINESS FAILURE: {failure}")
         if stats["source_bias_warnings"]:
             for warn in stats["source_bias_warnings"]:
                 print(f"BIAS WARNING: {warn}")
-        print(f"Report: {report_md} | Stats: {stats_json} | Checksums: {written['checksums']}")
+        print(
+            f"Report: {report_md} | Stats: {stats_json} | "
+            f"Dedup diagnostics: {dedup_diag_path} | Checksums: {written['checksums']}"
+        )
         if present_unverified:
             print(f"WARNING: Unverified licenses on present sources: {', '.join(present_unverified)}")
-        return 0 if stats["leakage_check"]["passed"] else 1
+
+        if not stats["leakage_check"]["passed"]:
+            return 1
+        enforce_gate = (config.enforce_readiness_gate or args.enforce_readiness_gate) and not args.allow_unready
+        if enforce_gate and not readiness["passed"]:
+            print(
+                "ERROR: Training-readiness gate failed (pass --allow-unready to inspect manifests with exit 0).",
+                file=sys.stderr,
+            )
+            return 3
+        return 0
 
     if args.command == "contact-sheets":
         if not args.manifest.is_file():

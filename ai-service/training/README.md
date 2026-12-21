@@ -8,10 +8,10 @@ This directory stays strictly separate from the FastAPI serving application (`ai
 
 The `dataset_prep` package prepares reproducible, leakage-free datasets from external public sources using Google Colab and Google Drive:
 
-- **Source registry & class mapping:** [configs/](dataset_prep/configs/) (`sources.json`, `class_mapping.json`, `pipeline.json` [v1], `pipeline_v2.json` [v2 — 5,000 targets, quarantine, source-bias checks])
+- **Source registry & class mapping:** [configs/](dataset_prep/configs/) (`sources.json`, `class_mapping.json`, `pipeline.json` [v1], `pipeline_v2.json` [v2], `pipeline_v2_1.json` [v2.1 — corrected multi-signal dedup, provenance checks, balanced sampling, readiness gate])
 - **Label & severity rubric:** [LABEL_RUBRIC.md](docs/LABEL_RUBRIC.md)
 - **Step-by-step Colab + Drive guide:** [COLAB_GUIDE.md](docs/COLAB_GUIDE.md)
-- **Colab notebooks:** [civicsignal_issue19_dataset_prep_v2.ipynb](notebooks/civicsignal_issue19_dataset_prep_v2.ipynb) (v2 quality & expansion) | [civicsignal_issue19_dataset_prep.ipynb](notebooks/civicsignal_issue19_dataset_prep.ipynb) (v1 baseline)
+- **Colab notebooks:** [civicsignal_issue19_dataset_prep_v2_1.ipynb](notebooks/civicsignal_issue19_dataset_prep_v2_1.ipynb) (v2.1 recommended rerun) | [civicsignal_issue19_dataset_prep_v2.ipynb](notebooks/civicsignal_issue19_dataset_prep_v2.ipynb) (v2) | [civicsignal_issue19_dataset_prep.ipynb](notebooks/civicsignal_issue19_dataset_prep.ipynb) (v1)
 
 ### Additional v2 CLI commands (from `ai-service/training`)
 

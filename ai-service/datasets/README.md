@@ -23,7 +23,8 @@ CivicSignal/datasets/
     mapillary_vistas_v2/
     rdd2022/                 # skipped by default in v2; preserved if already present
   v1/                        # preserved v1 outputs
-  v2/                        # separate v2 quality & expansion outputs
+  v2/                        # preserved v2 outputs
+  v2_1/                      # separate v2.1 corrected deduplication & readiness outputs
     source_inventory.{json,csv}
     acquisition_log.json
     manifest_all.{jsonl,csv}
@@ -32,6 +33,7 @@ CivicSignal/datasets/
     test.{jsonl,csv}
     quarantined.csv
     multi_target_conflicts.csv
+    dedup_diagnostics.json
     dataset_stats.json
     dataset_report.md
     run_metadata.json

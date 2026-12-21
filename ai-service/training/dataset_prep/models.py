@@ -53,8 +53,8 @@ class SourceSpec:
     source_id: str
     display_name: str
     url: str
-    platform: str  # "roboflow" | "kaggle" | "manual_or_http" | "mendeley_or_manual" | "manual_registration" | "huggingface_selective"
-    annotation_format: str  # "auto" | "coco" | "pascal_voc" | "yolo" | "csv" | "folder"
+    platform: str
+    annotation_format: str
     auth_required: bool
     auth_instructions: str
     env_vars: tuple[str, ...] = ()
@@ -155,9 +155,13 @@ class ImageRecord:
     validation: dict[str, Any] = field(default_factory=dict)
     sha256: str | None = None
     dhash: str | None = None
+    vhash: str | None = None
+    ahash: str | None = None
+    thumb_hex: str | None = None
     exact_dup_cluster_id: str | None = None
     is_exact_duplicate_non_canonical: bool = False
     near_dup_cluster_id: str | None = None
+    near_dup_anchor_id: str | None = None
     is_near_duplicate_non_canonical: bool = False
     incident_group_id: str | None = None
     split: str = "unassigned"  # train | val | test | pool_unused | quarantined | excluded | unassigned
@@ -176,7 +180,7 @@ class ImageRecord:
 
 @dataclass
 class PipelineConfig:
-    """Configurable thresholds, quarantine policies and split settings."""
+    """Configurable thresholds, quarantine policies, dedup confirmation, and readiness gate."""
 
     dataset_version: str = "v1"
     seed: int = 42
@@ -197,6 +201,9 @@ class PipelineConfig:
     drop_augmented_in_eval: bool = True
     exclude_uncertain_augmentations: bool = False
     apply_quarantine_rules: bool = False
+    quarantine_conflicting_duplicates: bool = True
+    quarantine_ambiguous_streetlight_not_working: bool = False
+    streetlight_daytime_brightness_warn: float = 115.0
     source_bias_warning_threshold: float = 0.75
     upload_limit_bytes: int = 5 * 1024 * 1024  # API-CONTRACTS.md photo upload limit
     max_file_bytes: int = 50 * 1024 * 1024
@@ -212,6 +219,18 @@ class PipelineConfig:
     min_contrast_reject: float = 3.0
     blur_warn_threshold: float = 15.0
     blur_reject_threshold: float | None = None
-    dhash_hamming_threshold: int = 6
+    dhash_hamming_threshold: int = 4
+    vhash_hamming_threshold: int = 4
+    ahash_hamming_threshold: int = 6
+    near_dup_min_aspect_similarity: float = 0.85
+    near_dup_max_thumb_mad: float = 12.0
+    near_dup_min_thumb_corr: float = 0.92
+    max_near_dup_cluster_size: int = 25
     multi_target_policy: str = "exclude_for_review"  # "exclude_for_review" | "largest_area"
     include_background_as_other: bool = False
+    enforce_readiness_gate: bool = False
+    required_categories: tuple[str, ...] = CANONICAL_CATEGORIES
+    min_independent_groups_per_class: int = 20
+    min_train_per_class: int = 10
+    min_val_per_class: int = 2
+    min_test_per_class: int = 2

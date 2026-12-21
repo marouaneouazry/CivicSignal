@@ -8,5 +8,5 @@ from __future__ import annotations
 
 __all__ = ["__version__", "SCHEMA_VERSION"]
 
-__version__ = "0.2.0"
-SCHEMA_VERSION = "1.1.0"
+__version__ = "0.2.1"
+SCHEMA_VERSION = "1.2.0"

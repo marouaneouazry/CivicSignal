@@ -52,7 +52,7 @@ IMAGE_EXTENSIONS: frozenset[str] = frozenset(EXTENSION_TO_FORMAT.keys())
 
 @dataclass(frozen=True)
 class DecodedImageStats:
-    """Extracted metadata and visual statistics for a decoded image."""
+    """Extracted metadata, visual quality metrics, and multi-signal perceptual signatures."""
 
     width: int
     height: int
@@ -62,6 +62,9 @@ class DecodedImageStats:
     std_contrast: float
     sharpness_score: float
     dhash: str
+    vhash: str
+    ahash: str
+    thumb_hex: str
     decoder: str
 
 
@@ -143,6 +146,27 @@ def _dhash_from_9x8(grid: list[list[int]]) -> str:
         for x in range(8):
             bits = (bits << 1) | (1 if row[x] > row[x + 1] else 0)
     return f"{bits:016x}"
+
+
+def _vhash_from_8x9(grid: list[list[int]]) -> str:
+    """64-bit vertical difference hash (compares top-to-bottom neighbors)."""
+    bits = 0
+    for y in range(8):
+        row_top = grid[y]
+        row_bot = grid[y + 1]
+        for x in range(8):
+            bits = (bits << 1) | (1 if row_top[x] > row_bot[x] else 0)
+    return f"{bits:016x}"
+
+
+def _ahash_and_thumb_from_8x8(grid: list[list[int]]) -> tuple[str, str]:
+    """Return 64-bit average hash and 128-hex-char 8x8 grayscale thumbnail."""
+    flat = [max(0, min(255, int(v))) for row in grid for v in row]
+    mean_val = sum(flat) / len(flat) if flat else 0.0
+    bits = 0
+    for v in flat:
+        bits = (bits << 1) | (1 if v >= mean_val else 0)
+    return f"{bits:016x}", bytes(flat).hex()
 
 
 def _resize_nearest_rows(rows: list[list[int]], new_w: int, new_h: int) -> list[list[int]]:
@@ -296,10 +320,20 @@ def decode_image_stats(path: Path, *, require_pillow: bool = True) -> DecodedIma
                 rows = [pixels[y * sw : (y + 1) * sw] for y in range(sh)]
                 mean_b, std_c, sharp = _compute_stats_from_gray_rows(rows)
 
-            small = gray_img.resize((9, 8), Image.Resampling.BILINEAR)
-            small_px = list(small.getdata())
-            grid = [small_px[y * 9 : (y + 1) * 9] for y in range(8)]
-            dhash_hex = _dhash_from_9x8(grid)
+            small_h = gray_img.resize((9, 8), Image.Resampling.BILINEAR)
+            small_h_px = list(small_h.getdata())
+            grid_9x8 = [small_h_px[y * 9 : (y + 1) * 9] for y in range(8)]
+            dhash_hex = _dhash_from_9x8(grid_9x8)
+
+            small_v = gray_img.resize((8, 9), Image.Resampling.BILINEAR)
+            small_v_px = list(small_v.getdata())
+            grid_8x9 = [small_v_px[y * 8 : (y + 1) * 8] for y in range(9)]
+            vhash_hex = _vhash_from_8x9(grid_8x9)
+
+            small_8 = gray_img.resize((8, 8), Image.Resampling.BILINEAR)
+            small_8_px = list(small_8.getdata())
+            grid_8x8 = [small_8_px[y * 8 : (y + 1) * 8] for y in range(8)]
+            ahash_hex, thumb_hex = _ahash_and_thumb_from_8x8(grid_8x8)
 
         return DecodedImageStats(
             width=width,
@@ -310,6 +344,9 @@ def decode_image_stats(path: Path, *, require_pillow: bool = True) -> DecodedIma
             std_contrast=round(std_c, 4),
             sharpness_score=round(sharp, 4),
             dhash=dhash_hex,
+            vhash=vhash_hex,
+            ahash=ahash_hex,
+            thumb_hex=thumb_hex,
             decoder="pillow",
         )
 
@@ -326,7 +363,10 @@ def decode_image_stats(path: Path, *, require_pillow: bool = True) -> DecodedIma
 
     width, height, mode, gray_rows = _decode_png_stdlib(path)
     mean_b, std_c, sharp = _compute_stats_from_gray_rows(gray_rows)
-    grid = _resize_nearest_rows(gray_rows, 9, 8)
+    grid_9x8 = _resize_nearest_rows(gray_rows, 9, 8)
+    grid_8x9 = _resize_nearest_rows(gray_rows, 8, 9)
+    grid_8x8 = _resize_nearest_rows(gray_rows, 8, 8)
+    ahash_hex, thumb_hex = _ahash_and_thumb_from_8x8(grid_8x8)
     return DecodedImageStats(
         width=width,
         height=height,
@@ -335,6 +375,9 @@ def decode_image_stats(path: Path, *, require_pillow: bool = True) -> DecodedIma
         mean_brightness=round(mean_b, 4),
         std_contrast=round(std_c, 4),
         sharpness_score=round(sharp, 4),
-        dhash=_dhash_from_9x8(grid),
+        dhash=_dhash_from_9x8(grid_9x8),
+        vhash=_vhash_from_8x9(grid_8x9),
+        ahash=ahash_hex,
+        thumb_hex=thumb_hex,
         decoder="stdlib_png_fallback",
     )

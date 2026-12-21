@@ -1,4 +1,4 @@
-"""Dataset statistics, source-bias diagnostics, and Markdown report generation."""
+"""Dataset statistics, source-bias diagnostics, training-readiness gate, and Markdown reporting."""
 
 from __future__ import annotations
 
@@ -9,8 +9,68 @@ from pathlib import Path
 from typing import Any
 
 from . import SCHEMA_VERSION
+from .dedup import compute_dedup_diagnostics
 from .models import CANONICAL_CATEGORIES, ImageRecord, PipelineConfig, SPLIT_NAMES, SourceSpec
 from .splitting import LeakageError, verify_no_leakage
+
+
+def evaluate_training_readiness(
+    records: list[ImageRecord],
+    split_by_cat: dict[str, dict[str, int]],
+    config: PipelineConfig,
+) -> dict[str, Any]:
+    """Evaluate whether every required class has enough independent groups and train/val/test samples."""
+    groups_by_cat: dict[str, set[str]] = {c: set() for c in CANONICAL_CATEGORIES}
+    for rec in records:
+        if rec.split in SPLIT_NAMES and rec.category in groups_by_cat and rec.incident_group_id:
+            groups_by_cat[rec.category].add(rec.incident_group_id)
+
+    per_category: dict[str, dict[str, Any]] = {}
+    failures: list[str] = []
+
+    for cat in config.required_categories:
+        tr = int(split_by_cat.get("train", {}).get(cat, 0))
+        va = int(split_by_cat.get("val", {}).get(cat, 0))
+        te = int(split_by_cat.get("test", {}).get(cat, 0))
+        indep_groups = len(groups_by_cat.get(cat, set()))
+        issues: list[str] = []
+
+        if indep_groups < config.min_independent_groups_per_class:
+            issues.append(
+                f"independent_groups={indep_groups} < min={config.min_independent_groups_per_class}"
+            )
+        if tr < config.min_train_per_class:
+            issues.append(f"train={tr} < min={config.min_train_per_class}")
+        if va < config.min_val_per_class:
+            issues.append(f"val={va} < min={config.min_val_per_class}")
+        if te < config.min_test_per_class:
+            issues.append(f"test={te} < min={config.min_test_per_class}")
+
+        passed_cat = len(issues) == 0
+        if not passed_cat:
+            failures.append(f"{cat}: {'; '.join(issues)}")
+        per_category[cat] = {
+            "independent_groups": indep_groups,
+            "train": tr,
+            "val": va,
+            "test": te,
+            "passed": passed_cat,
+            "issues": issues,
+        }
+
+    return {
+        "passed": len(failures) == 0,
+        "enforced": config.enforce_readiness_gate,
+        "thresholds": {
+            "required_categories": list(config.required_categories),
+            "min_independent_groups_per_class": config.min_independent_groups_per_class,
+            "min_train_per_class": config.min_train_per_class,
+            "min_val_per_class": config.min_val_per_class,
+            "min_test_per_class": config.min_test_per_class,
+        },
+        "failures": failures,
+        "per_category": per_category,
+    }
 
 
 def compute_dataset_stats(
@@ -20,7 +80,7 @@ def compute_dataset_stats(
     *,
     inventory: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compute summary counts, source-bias breakdowns, QA/quarantine stats, and leakage status."""
+    """Compute summary counts, source-bias breakdowns, dedup diagnostics, and readiness gate."""
     split_counts = Counter(r.split for r in records)
     source_counts = Counter(r.source_id for r in records)
     valid_counts = Counter("valid" if r.validation.get("is_valid") else "invalid" for r in records)
@@ -71,7 +131,6 @@ def compute_dataset_stats(
             eligible_by_cat[rec.category] += 1
             source_by_cat_eligible[rec.source_id][rec.category] += 1
 
-    # Source share by category & dataset-source bias warnings.
     source_share_by_category: dict[str, dict[str, float]] = {}
     source_bias_warnings: list[str] = []
     for cat in CANONICAL_CATEGORIES:
@@ -124,13 +183,22 @@ def compute_dataset_stats(
             s["source_id"] for s in inventory.get("sources", []) if s.get("status") == "present"
         )
         missing_sources = sorted(inventory.get("missing_sources", []))
+        roboflow_provenance = {
+            s["source_id"]: s.get("roboflow_export_provenance", {})
+            for s in inventory.get("sources", [])
+            if s.get("roboflow_export_provenance", {}).get("readme_found")
+        }
     else:
         present_sources = sorted(source_counts.keys())
         missing_sources = [sid for sid in enabled_sources if sid not in present_sources]
+        roboflow_provenance = {}
 
     unverified_present = [
         sid for sid in present_sources if sid in sources and not sources[sid].license_verified
     ]
+
+    dedup_diag = compute_dedup_diagnostics(records, config, top_n=10)
+    readiness = evaluate_training_readiness(records, split_by_cat, config)
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -143,6 +211,7 @@ def compute_dataset_stats(
         "disabled_sources": disabled_sources,
         "present_sources": present_sources,
         "missing_sources": missing_sources,
+        "roboflow_export_provenance": roboflow_provenance,
         "split_counts": dict(sorted(split_counts.items())),
         "source_counts": dict(sorted(source_counts.items())),
         "valid_counts": dict(sorted(valid_counts.items())),
@@ -174,6 +243,15 @@ def compute_dataset_stats(
         "near_duplicate_non_canonical_records": sum(
             1 for r in records if r.is_near_duplicate_non_canonical
         ),
+        "dedup_diagnostics_summary": {
+            "exact_max_cluster_size": dedup_diag["exact_duplicates"]["max_cluster_size"],
+            "exact_cross_category_clusters": dedup_diag["exact_duplicates"]["cross_category_clusters"],
+            "near_max_cluster_size": dedup_diag["near_duplicates"]["max_cluster_size"],
+            "near_cross_source_clusters": dedup_diag["near_duplicates"]["cross_source_clusters"],
+            "near_cross_category_clusters": dedup_diag["near_duplicates"]["cross_category_clusters"],
+            "near_oversized_clusters": dedup_diag["near_duplicates"]["oversized_clusters"],
+            "per_source_exclusion_summary": dedup_diag["per_source_exclusion_summary"],
+        },
         "multi_target_conflicts": sum(1 for r in records if r.has_target_conflict),
         "quarantined_records": int(split_counts.get("quarantined", 0)),
         "quarantined_by_source_category": dict(sorted(quarantined_by_source_cat.items())),
@@ -188,11 +266,13 @@ def compute_dataset_stats(
         "unmapped_classes": dict(sorted(unmapped_counts.items())),
         "unverified_licenses_present": unverified_present,
         "leakage_check": {"passed": leakage_ok, "error": leakage_error},
+        "training_readiness": readiness,
     }
 
 
 def render_dataset_report_md(stats: dict[str, Any]) -> str:
-    """Render a Markdown summary report including source-bias and QA diagnostics."""
+    """Render a Markdown summary report including readiness gate, dedup diagnostics, and bias checks."""
+    readiness = stats.get("training_readiness", {})
     lines: list[str] = [
         f"# CivicSignal AI Dataset Preparation Report ({stats.get('dataset_version', 'v1')})",
         "",
@@ -204,11 +284,29 @@ def render_dataset_report_md(stats: dict[str, Any]) -> str:
         f"- Disabled (skipped) sources: `{stats.get('disabled_sources', [])}`",
         f"- Quarantined records (pending QA review): `{stats.get('quarantined_records', 0)}`",
         f"- Leakage check: `{'PASSED' if stats['leakage_check']['passed'] else 'FAILED'}`",
+        f"- Training-readiness gate: `{'PASSED' if readiness.get('passed') else 'FAILED'}`",
         f"- Decoders used: `{stats['decoders_used']}`",
         "",
         "> **Policy reminders:** `OTHER` is a model-only class, not a `Report` category, and must never trigger automatic citizen report rejection. Uncertain or quarantined annotations are never automatically relabeled as `OTHER`. Source-provided severity labels remain `source_hint_unverified` until human-verified.",
         "",
     ]
+
+    if readiness:
+        lines.extend(
+            [
+                "## Training-Readiness Gate",
+                "",
+                "| Category | Independent Groups | `train` | `val` | `test` | Status |",
+                "| --- | ---: | ---: | ---: | ---: | --- |",
+            ]
+        )
+        for cat, info in readiness.get("per_category", {}).items():
+            status = "PASS" if info["passed"] else f"FAIL ({'; '.join(info['issues'])})"
+            lines.append(
+                f"| `{cat}` | {info['independent_groups']} | {info['train']} | "
+                f"{info['val']} | {info['test']} | {status} |"
+            )
+        lines.append("")
 
     if stats.get("missing_sources"):
         lines.extend(
@@ -266,7 +364,6 @@ def render_dataset_report_md(stats: dict[str, Any]) -> str:
         vals = " | ".join(str(row[c]) for c in CANONICAL_CATEGORIES)
         lines.append(f"| `{s}` | {groups_s} | {vals} | {total_s} |")
 
-    # Dataset-source bias diagnostics
     lines.extend(
         [
             "",
@@ -311,6 +408,15 @@ def render_dataset_report_md(stats: dict[str, Any]) -> str:
         for warn in stats["source_bias_warnings"]:
             lines.append(f"- **WARNING:** {warn}")
 
+    if stats.get("roboflow_export_provenance"):
+        lines.extend(["", "## Roboflow Export Provenance (`README.roboflow.txt`)", ""])
+        for sid, prov in sorted(stats["roboflow_export_provenance"].items()):
+            lines.append(
+                f"- `{sid}`: status=`{prov.get('export_augmentation_status')}`, "
+                f"version=`{prov.get('export_version_text')}`, "
+                f"summary=`{prov.get('augmentation_summary')}`"
+            )
+
     if stats.get("quarantined_by_source_category"):
         lines.extend(["", "## Quarantined Annotations (Pending Human QA Review)", ""])
         for k, v in stats["quarantined_by_source_category"].items():
@@ -326,16 +432,24 @@ def render_dataset_report_md(stats: dict[str, Any]) -> str:
         for k, v in stats["augmentation_provenance_counts"].items():
             lines.append(f"- `{k}`: `{v}`")
 
+    dd = stats.get("dedup_diagnostics_summary", {})
     lines.extend(
         [
             "",
-            "## Duplicates & Conflicts",
+            "## Deduplication & Cluster Diagnostics",
             "",
             f"- Exact duplicate clusters: `{stats['exact_duplicate_clusters']}` "
-            f"(non-canonical excluded: `{stats['exact_duplicate_non_canonical_records']}`)",
-            f"- Near-duplicate clusters (dHash): `{stats['near_duplicate_clusters']}` "
-            f"(non-canonical count: `{stats['near_duplicate_non_canonical_records']}`)",
+            f"(max size: `{dd.get('exact_max_cluster_size', 0)}`, "
+            f"cross-category conflicts: `{dd.get('exact_cross_category_clusters', 0)}`, "
+            f"non-canonical excluded: `{stats['exact_duplicate_non_canonical_records']}`)",
+            f"- Confirmed near-duplicate clusters: `{stats['near_duplicate_clusters']}` "
+            f"(max size: `{dd.get('near_max_cluster_size', 0)}`, "
+            f"cross-source: `{dd.get('near_cross_source_clusters', 0)}`, "
+            f"cross-category conflicts: `{dd.get('near_cross_category_clusters', 0)}`, "
+            f"oversized suspects: `{dd.get('near_oversized_clusters', 0)}`, "
+            f"non-canonical count: `{stats['near_duplicate_non_canonical_records']}`)",
             f"- Multi-target conflicts: `{stats['multi_target_conflicts']}`",
+            "- Full cluster table saved in `dedup_diagnostics.json`.",
             "",
             "## Severity Verification Status",
             "",
