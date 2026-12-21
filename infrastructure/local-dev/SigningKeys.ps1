@@ -35,12 +35,11 @@ function ConvertFrom-Base64Url([string]$Value) {
     [Convert]::FromBase64String($base64.PadRight(4 * [int][Math]::Ceiling($base64.Length / 4), '='))
 }
 
-function Initialize-WorkloadKey($Config, [string]$Service) {
-    $prefix = "${Service}_DIRECTORY"
+function Initialize-WorkloadKey($Config, [string]$Prefix, [string]$FileStem) {
     $privateName = "${prefix}_PRIVATE_JWK_FILE"
     $publicName = "${prefix}_PUBLIC_JWK_FILE"
-    $privatePath = Get-LocalKeyPath $Config $privateName "$($Service.ToLowerInvariant())-private.jwk"
-    $publicPath = Get-LocalKeyPath $Config $publicName "$($Service.ToLowerInvariant())-public.jwk"
+    $privatePath = Get-LocalKeyPath $Config $privateName "$FileStem-private.jwk"
+    $publicPath = Get-LocalKeyPath $Config $publicName "$FileStem-public.jwk"
     $rsa = [Security.Cryptography.RSA]::Create(3072)
     try {
         if (Test-Path -LiteralPath $privatePath) {
@@ -63,7 +62,7 @@ function Initialize-WorkloadKey($Config, [string]$Service) {
             } catch { throw "$privateName must contain a valid RSA private JWK (2048+ bits, with kid)." }
             $public = @{ kty = 'RSA'; kid = $private.kid; n = $private.n; e = $private.e }
         } else {
-            if (Test-Path -LiteralPath $publicPath) { throw "Restore the private $Service JWK before retrying. The existing public key will be preserved." }
+            if (Test-Path -LiteralPath $publicPath) { throw "Restore $privateName before retrying. The existing public key will be preserved." }
             $parameters = $rsa.ExportParameters($true)
             $public = @{ kty = 'RSA'; kid = [guid]::NewGuid().ToString('N')
                 n = ConvertTo-Base64Url $parameters.Modulus; e = ConvertTo-Base64Url $parameters.Exponent }
@@ -117,9 +116,11 @@ function Initialize-SigningKeys($Config) {
     } finally {
         $auth.Dispose()
     }
-    $workflowModulus = Initialize-WorkloadKey $Config 'WORKFLOW'
-    $notificationModulus = Initialize-WorkloadKey $Config 'NOTIFICATION'
-    if ((@($authModulus, $workflowModulus, $notificationModulus) | Sort-Object -CaseSensitive -Unique).Count -ne 3) {
-        throw 'Auth, Workflow and Notification must use three distinct RSA signing identities.'
+    $workflowModulus = Initialize-WorkloadKey $Config 'WORKFLOW_DIRECTORY' 'workflow'
+    $notificationModulus = Initialize-WorkloadKey $Config 'NOTIFICATION_DIRECTORY' 'notification'
+    $eligibilityModulus = Initialize-WorkloadKey $Config 'AUTH_ELIGIBILITY' 'auth-eligibility'
+    if ((@($authModulus, $workflowModulus, $notificationModulus, $eligibilityModulus) |
+            Sort-Object -CaseSensitive -Unique).Count -ne 4) {
+        throw 'Auth access tokens and each of the three workload keypairs must use distinct RSA signing identities.'
     }
 }

@@ -65,6 +65,7 @@ class ReportApiTest {
     private static final UUID PHOTO_PASSWORD = UUID.randomUUID();
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Map<String, WorkflowReply> WORKFLOW = new ConcurrentHashMap<>();
+    private static final Map<String, String> AUTH_USERS = new ConcurrentHashMap<>();
 
     @Container
     private static final PostgreSQLContainer POSTGRES = ReportTestFixtures.postgres();
@@ -115,6 +116,19 @@ class ReportApiTest {
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(reply.status(), body.length == 0 ? -1 : body.length);
                 exchange.getResponseBody().write(body);
+            }
+        });
+        jwks.createContext("/users/me", exchange -> {
+            try (exchange) {
+                var body = AUTH_USERS.get(exchange.getRequestHeaders().getFirst("Authorization"));
+                if (body == null) {
+                    exchange.sendResponseHeaders(503, -1);
+                    return;
+                }
+                byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, payload.length);
+                exchange.getResponseBody().write(payload);
             }
         });
         jwks.start();
@@ -381,6 +395,128 @@ class ReportApiTest {
     }
 
     @Test
+    void administersCategoriesOnlyForLiveAdminsAndAuditsActualChanges() throws Exception {
+        UUID actor = UUID.randomUUID();
+        String admin = token(actor, "ADMIN");
+        String manager = token(UUID.randomUUID(), "MANAGER");
+        String citizen = token(UUID.randomUUID(), "CITIZEN");
+        String code = "ADMIN_TEST";
+        String input = categoryJson(code, "  Panne locale  ", false);
+        AUTH_USERS.put("Bearer " + admin, liveUser(actor, true, "ADMIN"));
+        try {
+            problem(send(request("/categories/admin", citizen).GET()), 403, "FORBIDDEN");
+            problem(categoryWrite("POST", "/categories", manager, input), 403, "FORBIDDEN");
+            problem(categoryWrite("POST", "/categories", admin, categoryJson("bad-code", "Libellé", true)),
+                    400, "VALIDATION_ERROR");
+            var createdResponse = categoryWrite("POST", "/categories", admin, input);
+            assertThat(createdResponse.statusCode()).isEqualTo(201);
+            var created = JSON.readTree(createdResponse.body());
+            assertThat(created.path("label").asText()).isEqualTo("Panne locale");
+            UUID id = UUID.fromString(created.path("id").asText());
+            String path = "/categories/" + id;
+            problem(categoryWrite("POST", "/categories", admin, input), 409, "CATEGORY_CODE_CONFLICT");
+            problem(categoryWrite("PUT", path, admin, categoryJson("CHANGED", "Panne locale", true)),
+                    409, "CATEGORY_CODE_IMMUTABLE");
+            problem(categoryWrite("PUT", "/categories/" + UUID.randomUUID(), admin, input),
+                    404, "CATEGORY_NOT_FOUND");
+            assertThat(page("/categories", citizen).toString()).doesNotContain(code);
+            assertThat(page("/categories/admin", admin).path("items").toString()).contains(code, "INACTIVE");
+            problem(send(request("/categories/admin?size=101", admin).GET()), 400, "INVALID_QUERY");
+            problem(send(request("/categories/admin?page=2147483647&size=100", admin).GET()), 400, "INVALID_QUERY");
+
+            db().update("""
+                    INSERT INTO report.reports (id, user_id, description, latitude, longitude, category_code)
+                    VALUES (?, ?, 'Historical category fixture', 33.59, -7.62, ?)
+                    """, id, actor, code);
+            String update = categoryJson(code, "Panne publique", true);
+            assertThat(categoryWrite("PUT", path, admin, update).statusCode()).isEqualTo(200);
+            assertThat(categoryWrite("PUT", path, admin, update).statusCode()).isEqualTo(200);
+            assertThat(page("/categories", citizen).toString()).contains(code);
+            assertThat(db().queryForObject("SELECT category_code FROM report.reports WHERE id=?", String.class, id))
+                    .isEqualTo(code);
+            assertThat(db().queryForList("SELECT operation FROM report.category_audit WHERE category_id=? ORDER BY id",
+                    String.class, id)).containsExactly("CREATE", "UPDATE");
+            assertThat(db().queryForObject("""
+                    SELECT count(*) FROM report.category_audit
+                    WHERE category_id=? AND actor_id=? AND previous_label='Panne locale'
+                      AND NOT previous_active AND label='Panne publique' AND active
+                    """, Long.class, id, actor)).isEqualTo(1);
+
+            AUTH_USERS.put("Bearer " + admin, liveUser(actor, false, "ADMIN"));
+            problem(categoryWrite("PUT", path, admin, input), 403, "FORBIDDEN");
+            AUTH_USERS.put("Bearer " + admin, liveUser(actor, true, "MANAGER"));
+            problem(categoryWrite("POST", "/categories/import", admin, ""), 403, "FORBIDDEN");
+            problem(send(request("/categories/admin", admin).GET()), 403, "FORBIDDEN");
+            AUTH_USERS.put("Bearer " + admin, liveUser(UUID.randomUUID(), true, "ADMIN"));
+            problem(categoryWrite("PUT", path, admin, input), 503, "AUTH_UNAVAILABLE");
+            AUTH_USERS.remove("Bearer " + admin);
+            problem(categoryWrite("PUT", path, admin, input), 503, "AUTH_UNAVAILABLE");
+            assertThat(db().queryForObject("SELECT active FROM report.categories WHERE id=?", Boolean.class, id)).isTrue();
+            db().update("DELETE FROM report.reports WHERE id=?", id);
+        } finally {
+            AUTH_USERS.remove("Bearer " + admin);
+            db().update("DELETE FROM report.reports WHERE category_code=?", code);
+            deleteCategoryFixture(code);
+        }
+    }
+
+    @Test
+    void importsMissingStarterCategoriesWithoutOverwritingExistingConfiguration() throws Exception {
+        UUID actor = UUID.randomUUID();
+        String admin = token(actor, "ADMIN");
+        AUTH_USERS.put("Bearer " + admin, liveUser(actor, true, "ADMIN"));
+        db().update("INSERT INTO report.categories(code,label,active) VALUES ('WASTE','Libellé local',false)");
+        try {
+            var first = http.sendAsync(request("/categories/import", admin).POST(BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            var second = http.sendAsync(request("/categories/import", admin).POST(BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            var responses = List.of(first.orTimeout(15, java.util.concurrent.TimeUnit.SECONDS).join(),
+                    second.orTimeout(15, java.util.concurrent.TimeUnit.SECONDS).join());
+            int created = 0;
+            for (var response : responses) {
+                assertThat(response.statusCode()).isEqualTo(200);
+                created += JSON.readTree(response.body()).path("created").asInt();
+            }
+            assertThat(created).isEqualTo(1);
+            assertThat(db().queryForObject("SELECT label FROM report.categories WHERE code='STREETLIGHT'", String.class))
+                    .isEqualTo("Éclairage public");
+            assertThat(db().queryForObject("SELECT label FROM report.categories WHERE code='POTHOLE'", String.class))
+                    .isEqualTo("Nid de poule");
+            assertThat(db().queryForObject("SELECT label FROM report.categories WHERE code='WASTE'", String.class))
+                    .isEqualTo("Libellé local");
+            assertThat(db().queryForObject("SELECT active FROM report.categories WHERE code='WASTE'", Boolean.class)).isFalse();
+            assertThat(db().queryForObject("""
+                    SELECT count(*) FROM report.category_audit WHERE actor_id=? AND operation='IMPORT'
+                    """, Long.class, actor)).isEqualTo(1);
+            var repeated = categoryWrite("POST", "/categories/import", admin, "");
+            assertThat(JSON.readTree(repeated.body()).path("created").asInt()).isZero();
+        } finally {
+            AUTH_USERS.remove("Bearer " + admin);
+            deleteCategoryFixture("WASTE");
+            deleteCategoryFixture("STREETLIGHT");
+        }
+    }
+
+    private void deleteCategoryFixture(String code) {
+        db().update("DELETE FROM report.category_audit WHERE category_id=(SELECT id FROM report.categories WHERE code=?)", code);
+        db().update("DELETE FROM report.categories WHERE code=?", code);
+    }
+
+    private static String categoryJson(String code, String label, boolean active) {
+        return JSON.writeValueAsString(Map.of("code", code, "label", label, "active", active));
+    }
+
+    private static String liveUser(UUID actor, boolean enabled, String role) {
+        return JSON.writeValueAsString(Map.of("id", actor, "enabled", enabled, "roles", List.of(role)));
+    }
+
+    private HttpResponse<String> categoryWrite(String method, String path, String token, String input) throws Exception {
+        return send(request(path, token).header("Content-Type", "application/json")
+                .method(method, input.isEmpty() ? BodyPublishers.noBody() : BodyPublishers.ofString(input)));
+    }
+
+    @Test
     void projectsOutOfOrderWorkflowEventsAndReturnsOnlyPublicHistory() throws Exception {
         UUID owner = UUID.randomUUID();
         String citizen = token(owner, "CITIZEN");
@@ -549,6 +685,7 @@ class ReportApiTest {
                 "--REPORT_PHOTO_SECRET_KEY=" + PHOTO_PASSWORD,
                 "--AUTH_JWT_ISSUER=" + ISSUER, "--AUTH_JWT_AUDIENCE=" + AUDIENCE,
                 "--AUTH_JWKS_URI=http://127.0.0.1:" + jwks.getAddress().getPort() + "/jwks",
+                "--REPORT_AUTH_URL=http://127.0.0.1:" + jwks.getAddress().getPort(),
                 "--REPORT_WORKFLOW_URL=http://127.0.0.1:" + jwks.getAddress().getPort(),
                 "--RABBITMQ_HOST=" + RABBIT.getHost(), "--RABBITMQ_PORT=" + RABBIT.getMappedPort(5672),
                 "--RABBITMQ_USER=report_test", "--RABBITMQ_PASSWORD=" + BROKER_PASSWORD,

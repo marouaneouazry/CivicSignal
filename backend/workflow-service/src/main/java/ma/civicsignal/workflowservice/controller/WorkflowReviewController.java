@@ -82,6 +82,16 @@ public class WorkflowReviewController {
     public ResponseEntity<Department> department(@AuthenticationPrincipal Jwt jwt,@RequestBody DepartmentWrite input) {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(review.createDepartment(jwt,input));
     }
+    @PutMapping("/departments/{id}")
+    public ResponseEntity<Department> updateDepartment(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                                       @RequestBody DepartmentWrite input) {
+        return noStore(review.updateDepartment(jwt, id, input));
+    }
+    @GetMapping("/departments/{id}/eligible-agents")
+    public ResponseEntity<Page<EligibleAgent>> eligibleAgents(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+        return noStore(review.eligibleAgents(jwt, id, page, size));
+    }
     @GetMapping("/priority-rules")
     public ResponseEntity<List<PriorityRule>> rules(@AuthenticationPrincipal Jwt jwt) { return noStore(review.rules(jwt)); }
     @PutMapping("/priority-rules")

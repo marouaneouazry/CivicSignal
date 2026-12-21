@@ -7,7 +7,8 @@ import { DashboardApi,CaseRow,ReportDetail,Category,Department,severities,priori
 import { reportDetailText } from './report-detail-text';
 import { ReportComments } from './report-comments';
 import { ReportPhotoGallery } from './report-photo-gallery';
-@Component({imports:[RouterLink,FormsModule,DatePipe,DecimalPipe,ReportComments,ReportPhotoGallery],templateUrl:'./report-detail.html'})
+import { EligibleAgentPicker } from './eligible-agent-picker';
+@Component({imports:[RouterLink,FormsModule,DatePipe,DecimalPipe,ReportComments,ReportPhotoGallery,EligibleAgentPicker],templateUrl:'./report-detail.html'})
 export class ReportDetailPage {
   readonly api=inject(DashboardApi);private route=inject(ActivatedRoute);private destroy=inject(DestroyRef);
   row=signal<CaseRow|null>(null);report=signal<ReportDetail|null>(null);categories=signal<Category[]>([]);departments=signal<Department[]>([]);
@@ -24,7 +25,7 @@ export class ReportDetailPage {
     try{const page=await this.api.cases({reportIdFilter:this.id,size:'1'});if(seq!==this.sequence)return;
       const row=page.items[0];if(!row){this.error.set('Dossier introuvable ou hors de votre périmètre.');return;}
       this.row.set(row);const c=row.detail;this.category=c.categoryCode||c.analysis?.predictedCategory.code||'';this.severity=c.severity||c.analysis?.predictedSeverity.level||'';
-      this.priority='';this.reason='';this.department=row.assignment?.departmentId||'';this.agent=row.assignment?.agentId||'';this.dueDate=row.assignment?.dueDate||'';
+      this.priority='';this.reason='';this.department=row.assignment?.departmentId||'';this.agent='';this.dueDate=row.assignment?.dueDate||'';
       void this.loadReport(this.id, seq);
     }catch(e){if(seq===this.sequence)this.error.set(errorText(e));}finally{if(seq===this.sequence)this.loading.set(false);}
   }
@@ -54,6 +55,10 @@ export class ReportDetailPage {
     if (!this.api.manager() || this.row()?.detail.status !== 'UNDER_ANALYSIS') return;
     return this.action('POST', 'manual-review', undefined, 'Revue manuelle ouverte. Choisissez la catégorie et la gravité.');
   }
-  assign(){return this.action('POST','assign',{departmentId:this.department,agentId:this.agent.trim(),dueDate:this.dueDate||undefined});}
+  selectDepartment(department: string) { this.department=department; this.agent=''; }
+  assign(){
+    if (!this.department || !this.agent) return;
+    return this.action('POST','assign',{departmentId:this.department,agentId:this.agent,dueDate:this.dueDate||undefined});
+  }
   status(status:string){return this.action('PUT','status',{status,comment:this.statusNote.trim()||undefined});}
 }

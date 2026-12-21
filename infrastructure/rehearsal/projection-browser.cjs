@@ -54,6 +54,19 @@ async function respondTo(page, suffix, button, status, method = 'POST') {
   return result;
 }
 
+async function openManualReview(page, suffix) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const pending = page.waitForResponse(r => r.url().endsWith(suffix) && r.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Ouvrir la revue manuelle', exact: true }).click();
+    const response = await pending;
+    if (response.status() === 200) return;
+    assert.equal(response.status(), 409);
+    assert.equal((await response.json()).code, 'ANALYSIS_TIMEOUT_NOT_ELAPSED');
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  throw new Error('Disposable manual review did not become available');
+}
+
 async function submit(page) {
   await page.goto(portal + '/signaler');
   await page.getByRole('link', { name: 'Créer un compte citoyen' }).click();
@@ -143,7 +156,7 @@ async function main() {
     await manager.getByRole('dialog').waitFor();
     await manager.keyboard.press('Escape');
     const base = '/api/workflow/cases/' + caseId;
-    await respondTo(manager, base + '/manual-review', 'Ouvrir la revue manuelle', 200);
+    await openManualReview(manager, base + '/manual-review');
     const validation = manager.locator('article').filter({ has: manager.getByRole('heading', { name: 'Validation', exact: true }) });
     await validation.locator('label').filter({ hasText: /^Catégorie/ }).locator('select').selectOption('POTHOLE');
     await validation.locator('label').filter({ hasText: /^Gravité/ }).locator('select').selectOption('HIGH');
@@ -158,7 +171,7 @@ async function main() {
     const streamUpdate = agent.page.waitForResponse(r => new URL(r.url()).pathname === '/api/notifications' && r.ok());
     const assignment = manager.locator('article').filter({ has: manager.getByRole('heading', { name: 'Affecter un agent' }) });
     await assignment.locator('label').filter({ hasText: /^Service/ }).locator('select').selectOption(fixture.department);
-    await manager.getByLabel('UUID de l’agent habilité').fill(fixture.users.agent.id);
+    await assignment.getByRole('radio', { name: 'Synthetic agent', exact: true }).check();
     await respondTo(manager, base + '/assign', 'Enregistrer l’affectation', 201);
     await streamUpdate;
     await agent.page.getByText('Nouvelle intervention', { exact: true }).waitFor();
@@ -212,7 +225,11 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error(error.stack);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch(error => {
+    console.error(error.stack);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { fixture, assertFixture, pageFor, login, respondTo, openManualReview, submit, api, findCase };

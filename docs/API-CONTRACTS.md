@@ -34,11 +34,20 @@ Notation for role cells: C = `CITIZEN`, M = `MANAGER`, G = `AGENT`, A = `ADMIN`.
 | `POST /auth/refresh` | Valid refresh cookie, no access token required | No body → 200 `Session` and replacement cookie. |
 | `POST /auth/logout` | Refresh cookie when present | No body → 204, revoke the presented session and expire cookie. Repeating logout is safe. |
 | `GET /users/me` | Authenticated | → 200 `User` for token subject. |
-| `GET /users`, `POST /users` | A | Page and optional role/enabled filter → 200 page of `User`. `Register` plus allowed admin account fields → 201 `User`. |
-| `PUT /users/{id}`, `DELETE /users/{id}` | A | ID paths resolve the §3.3 shorthand. `UserUpdate{firstName,lastName,phone?,enabled}` → 200 `User`. DELETE → 204, disable the account and revoke its refresh sessions. |
-| `PUT /users/{id}/roles` | A | `RoleUpdate{roles[]}` → 200 `User`. |
+| `GET /users`, `GET /users/{id}` | Live A | Staff directory restricted to single-role M/G accounts. List accepts page, size and optional role/enabled filters, ordered by email then ID → 200 page of `User`. Detail → 200 `User` or 404. |
+| `PUT /users/{id}`, `DELETE /users/{id}` | Live A | `UserUpdate{firstName,lastName,phone?,enabled}` → 200 `User`. DELETE → 204. Changing enabled state requires the Workflow safeguard below. |
+| `PUT /users/{id}/roles`, `PUT /users/{id}/department` | Live A | `RoleUpdate{roles[]}` carries exactly one M/G role. `DepartmentUpdate{departmentId}` uses a Workflow UUID. → 200 `User`. Changes require the Workflow safeguard below. |
+| `POST /users/{id}/sessions/revoke` | Live A | No body → 204. Revoke all active staff refresh sessions. Repetition is safe. |
+| `GET /users/invitations` | Live A | Page and size → 200 page of invitation metadata, newest issue first. |
+| `POST /users/invitations` | Live A | `Invite{email,role}` with M/G → 201 `IssuedInvitation`. This implements the v2.1 administrator onboarding capability through private invitations. |
+| `POST /users/invitations/{id}/reissue`, `DELETE /users/invitations/{id}` | Live A | Reissue an unaccepted invitation → 200 `IssuedInvitation` with a new token. Revoke an unaccepted invitation → 204. An accepted invitation returns 409 for both actions. |
+| `POST /auth/invitations/accept` | Public, rate limited | `AcceptInvitation{token,password,firstName,lastName,phone?}` → 204 without minting access or refresh credentials. Auth creates a disabled staff account without a department. |
 
 `User{id,email,firstName,lastName,phone?,enabled,roles[],departmentId?}`. Passwords, hashes and refresh secrets stay out of response DTOs.
+
+**Decision.** Staff administration checks the verified ADMIN claim and the current enabled ADMIN account in Auth. Effective role, department and enabled-state changes require a Workflow reservation, followed by an atomic Auth change and refresh-session revocation. Auth returns 409 `UNRESOLVED_ASSIGNMENTS` for an affected current ASSIGNED or IN_PROGRESS case, 409 `DEPARTMENT_INACTIVE` when an active destination or department is required, and 409 `ELIGIBILITY_CONFLICT` for competing mutations while an Auth eligibility operation is pending. Profile-only updates and explicit refresh revocation operate within Auth and respect the same pending-operation check. An unavailable Workflow safeguard returns 503 `WORKFLOW_SAFEGUARD_UNAVAILABLE` before Auth changes eligibility. Loss of an outcome acknowledgement after Auth commits leaves the reservation held for recovery. Existing access JWTs retain their usual maximum lifetime. Administrative routes still check live Auth authorization on every call.
+
+`Invitation{id,email,role,issuedAt,expiresAt,state}` has state `PENDING`, `EXPIRED`, `REVOKED` or `ACCEPTED`. `IssuedInvitation{invitation,token}` carries the raw token only on creation or reissuance. Treat the token as a credential and deliver it through a trusted private channel. Send it in the acceptance request body. Auth stores a digest and applies a 24-hour expiry. Unknown, expired, revoked and spent tokens produce the same 400 `INVALID_INVITATION`. Use an allowed browser Origin when present. First-admin provisioning is a non-HTTP operator command.
 
 ### Report
 
@@ -51,7 +60,11 @@ Notation for role cells: C = `CITIZEN`, M = `MANAGER`, G = `AGENT`, A = `ADMIN`.
 | `GET /reports/map` | M/A, G limited to assignments | Bounds and filters → 200 bounded collection of `MapPoint{reportId,latitude,longitude,status,categoryCode}`. |
 | `GET /reports/nearby` | Internal AI workload only. | `latitude,longitude,radiusMeters,from,to,excludeReportId?` → 200 limited `NearbyCandidate{reportId,distanceMeters,createdAt,embeddingRef?}[]`. |
 | `GET /categories` | Authenticated. Citizens can read active categories. | → 200 active `Category{id,code,label,active}[]`. |
+| `GET /categories/admin` | A, verified live | `page,size` → 200 page of `Category`, including inactive entries, ordered by code. |
 | `POST /categories`, `PUT /categories/{id}` | A | `CategoryWrite{code,label,active}` → 201 or 200 `Category`. The update ID path resolves the §3.3 shorthand. |
+| `POST /categories/import` | A, verified live | No request body → 200 `{created,existing}`. Adds missing entries in the approved starter catalog. |
+
+Report checks the authenticated subject against Auth's live `GET /users/me` record for category administration. A disabled or demoted account receives 403 even with an otherwise valid admin token. If Auth cannot verify the account, Report returns 503. Codes are immutable. Duplicate creation and changes to a code return 409. Updating a label or active flag preserves the category ID, historical reports and Workflow rule keys. The import adds only missing codes. Report audits actual changes with the actor and prior values in the same transaction.
 
 `ReportSummary{id,userId,description,categoryCode?,latitude,longitude,severity?,priority?,status,createdAt,updatedAt}`. `ReportDetail` adds `attachments[]{id,fileName,contentType,sizeBytes,downloadUrl,expiresAt}` and `statusHistory[]{oldStatus,newStatus,changedAt,publicComment?}` from the Workflow projection in Report. Citizen report responses omit staff identifiers, internal comments and analysis. Report builds public history from status transitions ordered by Workflow revision. Only the optional, explicitly public `ReportStatusChanged.data.publicComment` from the existing agent start/resolve status-note form is returned; the legacy `comment` field and review reasons are never projected. Portal reads use Report only. `nearby` remains off browser traffic even though the Gateway has a broad `/reports/**` matcher. Report must authorize the internal caller independently.
 
@@ -71,6 +84,8 @@ Notation for role cells: C = `CITIZEN`, M = `MANAGER`, G = `AGENT`, A = `ADMIN`.
 | `GET /workflow/cases/{id}/comments` | G currently assigned in own department, scoped M/A | `page` (default 0), `size` (default 20, max 100) → 200 page of internal `Comment` records ordered by `createdAt`, then ID, ascending. Workflow rechecks live staff scope per request. |
 | `POST /workflow/duplicates/{id}/merge`, `POST /workflow/duplicates/{id}/dismiss` | M/A | `DuplicateDecision{reason?,canonicalReportId?}` → 200 `DuplicateResult{id,decision,canonicalReportId?}`. |
 | `GET /departments`, `POST /departments` | A per §3.3. M may use GET to list active departments for assignments. | Page → 200 page of `Department`. `DepartmentWrite{name,description?,active}` → 201 `Department`. |
+| `PUT /departments/{id}` | Live A | `DepartmentWrite{name,description?,active}` → 200 `Department`. `active` is required on update. Deactivation returns 409 if it would strand work or affect an outstanding reservation. |
+| `GET /departments/{id}/eligible-agents` | Live A, live M in own active department | Page and size → 200 page of `EligibleAgent{id,firstName,lastName}`, ordered by last name, first name and ID. Lists currently enabled agents with exact membership and excludes reserved staff. Assignment rechecks live eligibility. |
 | `GET /priority-rules`, `PUT /priority-rules` | A | → 200 `PriorityRule[]`. Full replacement with `PriorityRule[]` → 200 saved rules. |
 | `GET /stats/dashboard` | M/A | Date range and optional department → 200 `DashboardStats{totals,byStatus,byCategory,byDay}`. |
 

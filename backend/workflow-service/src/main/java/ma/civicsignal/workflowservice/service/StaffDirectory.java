@@ -16,8 +16,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import ma.civicsignal.workflowservice.dto.WorkflowDtos.EligibleAgent;
+import ma.civicsignal.workflowservice.dto.WorkflowDtos.Page;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
@@ -38,17 +42,7 @@ public class StaffDirectory {
     /** Fail closed; no account or membership inferred from a caller-supplied UUID. */
     public Staff lookup(UUID id) {
         try {
-            if (privateKey.isBlank()) throw WorkflowProblem.unavailable();
-            var key = RSAKey.parse(Files.readString(Path.of(privateKey)));
-            if (!key.isPrivate() || key.getKeyID() == null || key.size() < 2048) throw WorkflowProblem.unavailable();
-            var now = Instant.now();
-            var claims = new JWTClaimsSet.Builder().issuer("https://civicsignal.internal/workflow").subject("workflow-service")
-                    .audience("civicsignal-auth-directory").claim("scope", "staff:read")
-                    .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(60)))
-                    .jwtID(UUID.randomUUID().toString()).build();
-            var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims);
-            token.sign(new RSASSASigner(key));
-            var response = get(authUrl + "/internal/workflow/staff/" + id, token.serialize());
+            var response = get(authUrl + "/internal/workflow/staff/" + id, token());
             if (response.statusCode() == 404) return null;
             if (response.statusCode() != 200) throw WorkflowProblem.unavailable();
             var staff = json.readValue(response.body(), Staff.class);
@@ -57,6 +51,39 @@ public class StaffDirectory {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt(); throw WorkflowProblem.unavailable();
         } catch (Exception exception) { throw WorkflowProblem.unavailable(); }
+    }
+
+    public Page<EligibleAgent> eligibleAgents(UUID id, int page, int size, List<UUID> excluded) {
+        try {
+            var request = HttpRequest.newBuilder(URI.create(authUrl + "/internal/workflow/staff/eligible-agents"))
+                    .header("Authorization", "Bearer " + token()).header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(5)).POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(
+                            Map.of("departmentId", id, "page", page, "size", size, "excluded", excluded)))).build();
+            var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) throw WorkflowProblem.unavailable();
+            return json.readValue(response.body(), new tools.jackson.core.type.TypeReference<Page<EligibleAgent>>() {});
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw WorkflowProblem.unavailable();
+        } catch (Exception exception) {
+            throw WorkflowProblem.unavailable();
+        }
+    }
+
+    private String token() throws Exception {
+        if (privateKey.isBlank()) throw WorkflowProblem.unavailable();
+        var key = RSAKey.parse(Files.readString(Path.of(privateKey)));
+        if (!key.isPrivate() || key.getKeyID() == null || key.getKeyID().isBlank() || key.size() < 2048) {
+            throw WorkflowProblem.unavailable();
+        }
+        var now = Instant.now();
+        var claims = new JWTClaimsSet.Builder().issuer("https://civicsignal.internal/workflow").subject("workflow-service")
+                .audience("civicsignal-auth-directory").claim("scope", "staff:read")
+                .issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(60)))
+                .jwtID(UUID.randomUUID().toString()).build();
+        var token = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(key.getKeyID()).build(), claims);
+        token.sign(new RSASSASigner(key));
+        return token.serialize();
     }
 
     /** Report owns category activity; forward the already-verified user token to its approved endpoint. */

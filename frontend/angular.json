@@ -132,11 +132,15 @@
       "root": "projects/dashboard",
       "sourceRoot": "projects/dashboard/src",
       "prefix": "app",
+      "i18n": {
+        "sourceLocale": "fr"
+      },
       "architect": {
         "build": {
           "builder": "@angular/build:application",
           "options": {
             "browser": "projects/dashboard/src/main.ts",
+            "polyfills": ["@angular/localize/init"],
             "tsConfig": "projects/dashboard/tsconfig.app.json",
             "inlineStyleLanguage": "scss",
             "assets": [

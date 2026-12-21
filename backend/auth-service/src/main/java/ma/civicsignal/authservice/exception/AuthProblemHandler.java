@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.Locale;
 import java.util.UUID;
 import ma.civicsignal.authservice.controller.AuthController;
+import ma.civicsignal.authservice.controller.StaffAdministrationController;
 import ma.civicsignal.authservice.controller.UserIdentityController;
 import org.slf4j.MDC;
 import org.springframework.core.Ordered;
@@ -18,9 +19,11 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
-@RestControllerAdvice(assignableTypes = {AuthController.class, UserIdentityController.class})
+@RestControllerAdvice(assignableTypes = {AuthController.class, UserIdentityController.class,
+        StaffAdministrationController.class})
 public class AuthProblemHandler {
     @ExceptionHandler(AuthFailure.class)
     ResponseEntity<ProblemDetail> authFailure(AuthFailure error) {
@@ -40,6 +43,11 @@ public class AuthProblemHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     ResponseEntity<ProblemDetail> invalidBody() {
         return response(problem(HttpStatus.BAD_REQUEST, "INVALID_BODY", "Request body is invalid"));
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    ResponseEntity<ProblemDetail> invalidParameter() {
+        return response(problem(HttpStatus.BAD_REQUEST, "INVALID_QUERY", "A request parameter is invalid"));
     }
 
     private ProblemDetail problem(HttpStatus status, String code, String detail) {

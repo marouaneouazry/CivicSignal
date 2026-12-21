@@ -40,6 +40,7 @@ class GatewayAuthorizationTest {
         HttpServer upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var forwarded = new AtomicInteger();
         var uploadBytes = new AtomicInteger();
+
         upstream.createContext("/jwks", exchange -> {
             byte[] keys = new JWKSet(trusted.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -48,6 +49,7 @@ class GatewayAuthorizationTest {
                 output.write(keys);
             }
         });
+
         upstream.createContext("/", exchange -> {
             forwarded.incrementAndGet();
             if (exchange.getRequestMethod().equals("POST") && exchange.getRequestURI().getPath().equals("/api/reports")) {
@@ -60,9 +62,11 @@ class GatewayAuthorizationTest {
             exchange.sendResponseHeaders(identityStripped ? 204 : 500, -1);
             exchange.close();
         });
+
         upstream.start();
 
         String backend = "http://127.0.0.1:" + upstream.getAddress().getPort();
+
         try (var http = HttpClient.newHttpClient(); var application = new SpringApplicationBuilder(ApiGatewayApplication.class).run(
                 "--server.port=0", "--eureka.client.enabled=false",
                 "--AUTH_JWKS_URI=" + backend + "/jwks", "--AUTH_JWT_ISSUER=" + ISSUER,
@@ -70,9 +74,11 @@ class GatewayAuthorizationTest {
                 "--spring.cloud.gateway.server.webflux.routes[0].id=test-upstream",
                 "--spring.cloud.gateway.server.webflux.routes[0].uri=" + backend,
                 "--spring.cloud.gateway.server.webflux.routes[0].predicates[0]=Path=/api/**")) {
+
             int port = ((WebServerApplicationContext) application).getWebServer().getPort();
             String gateway = "http://127.0.0.1:" + port;
             Instant deadline = Instant.now().plusSeconds(600);
+
             String citizen = token(trusted, trusted.getKeyID(), JWSAlgorithm.RS256, ISSUER, AUDIENCE, deadline, "CITIZEN");
             String manager = token(trusted, trusted.getKeyID(), JWSAlgorithm.RS256, ISSUER, AUDIENCE, deadline, "MANAGER");
             String admin = token(trusted, trusted.getKeyID(), JWSAlgorithm.RS256, ISSUER, AUDIENCE, deadline, "ADMIN");
@@ -81,6 +87,7 @@ class GatewayAuthorizationTest {
                     Instant.now().minusSeconds(120), "CITIZEN");
 
             assertDenied(send(http, request(gateway, "/api/reports/my", null)), 401);
+
             for (String invalid : List.of(
                     token(attacker, trusted.getKeyID(), JWSAlgorithm.RS256, ISSUER, AUDIENCE, deadline, "CITIZEN"),
                     expired,
@@ -111,15 +118,18 @@ class GatewayAuthorizationTest {
             assertThat(send(http, request(gateway, "/api/users", admin)).statusCode()).isEqualTo(204);
 
             assertCors(http, gateway);
+
             assertThat(send(http, request(gateway, "/api/auth/refresh", expired)
                     .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
             assertThat(send(http, request(gateway, "/api/workflow/cases", agent)).statusCode()).isEqualTo(204);
             assertThat(forwarded).hasValue(6);
+
             assertReportUploadLimit(http, gateway, citizen);
             assertThat(forwarded).hasValue(7);
             assertThat(uploadBytes).hasValue(3);
 
             String manualReview = "/api/workflow/cases/00000000-0000-4000-8000-000000000001/manual-review";
+
             assertDenied(send(http, request(gateway, manualReview, citizen)
                     .POST(HttpRequest.BodyPublishers.noBody())), 403);
             assertDenied(send(http, request(gateway, manualReview, agent)
@@ -129,12 +139,50 @@ class GatewayAuthorizationTest {
             assertThat(send(http, request(gateway, manualReview, admin)
                     .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
             assertThat(forwarded).hasValue(9);
+
             String comments = "/api/workflow/cases/00000000-0000-4000-8000-000000000001/comments";
             assertDenied(send(http, request(gateway, comments, citizen)), 403);
+
             for (String staff : List.of(agent, manager, admin)) {
                 assertThat(send(http, request(gateway, comments, staff)).statusCode()).isEqualTo(204);
             }
+
             assertThat(forwarded).hasValue(12);
+
+            String invitations = "/api/users/invitations";
+            String acceptance = "/api/auth/invitations/accept";
+            assertDenied(send(http, request(gateway, invitations, manager)), 403);
+            assertDenied(send(http, request(gateway, invitations, null)
+                    .POST(HttpRequest.BodyPublishers.noBody())), 401);
+            assertThat(send(http, request(gateway, invitations, admin)
+                    .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, acceptance, expired)
+                    .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(forwarded).hasValue(14);
+
+            String department = "/api/departments/00000000-0000-4000-8000-000000000001";
+            assertDenied(send(http, request(gateway, department, manager)
+                    .PUT(HttpRequest.BodyPublishers.noBody())), 403);
+            assertDenied(send(http, request(gateway, department + "/eligible-agents", agent)), 403);
+            assertDenied(send(http, request(gateway, "/api/internal/auth/eligibility/00000000-0000-4000-8000-000000000001",
+                    admin)), 403);
+            assertThat(send(http, request(gateway, department, admin)
+                    .PUT(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, department + "/eligible-agents", manager)).statusCode()).isEqualTo(204);
+            assertThat(forwarded).hasValue(16);
+
+            for (String nonAdmin : List.of(citizen, agent, manager)) {
+                assertDenied(send(http, request(gateway, "/api/categories/admin", nonAdmin)), 403);
+                assertDenied(send(http, request(gateway, "/api/categories/import", nonAdmin)
+                        .POST(HttpRequest.BodyPublishers.noBody())), 403);
+            }
+
+            assertThat(send(http, request(gateway, "/api/categories", citizen)).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, "/api/categories/admin", admin)).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, "/api/categories/import", admin)
+                    .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+
+            assertThat(forwarded).hasValue(19);
         } finally {
             upstream.stop(0);
         }
@@ -142,17 +190,22 @@ class GatewayAuthorizationTest {
 
     private void assertReportUploadLimit(HttpClient http, String gateway, String citizen) throws Exception {
         byte[] oversized = new byte[26 * 1024 * 1024 + 1];
+
         for (var publisher : List.of(HttpRequest.BodyPublishers.ofByteArray(oversized),
                 HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(oversized)))) {
+
             var result = send(http, request(gateway, "/api/reports", citizen)
                     .header("Content-Type", "multipart/form-data; boundary=test").POST(publisher));
+
             assertThat(result.statusCode()).isEqualTo(413);
             assertThat(result.headers().firstValue("Content-Type")).contains("application/problem+json");
             assertThat(result.body()).contains("PAYLOAD_TOO_LARGE");
         }
+
         var streamed = send(http, request(gateway, "/api/reports", citizen)
                 .header("Content-Type", "multipart/form-data; boundary=test")
                 .POST(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(new byte[]{1, 2, 3}))));
+
         assertThat(streamed.statusCode()).isEqualTo(204);
     }
 
@@ -162,6 +215,7 @@ class GatewayAuthorizationTest {
                 .header("Origin", ORIGIN)
                 .header("Access-Control-Request-Method", "GET")
                 .header("Access-Control-Request-Headers", "authorization,last-event-id"));
+
         assertThat(allowed.statusCode()).isEqualTo(200);
         assertThat(allowed.headers().firstValue("Access-Control-Allow-Origin")).contains(ORIGIN);
         assertThat(allowed.headers().firstValue("Access-Control-Allow-Credentials")).contains("true");
@@ -169,18 +223,22 @@ class GatewayAuthorizationTest {
         var denied = send(http, request(gateway, "/api/auth/login", null)
                 .method("OPTIONS", HttpRequest.BodyPublishers.noBody())
                 .header("Origin", "https://untrusted.example.test").header("Access-Control-Request-Method", "POST"));
+
         assertThat(denied.statusCode()).isEqualTo(403);
         assertThat(denied.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
     }
 
     private String token(RSAKey key, String kid, JWSAlgorithm algorithm, String issuer, String audience,
                          Instant expiry, String role) throws Exception {
+
         var builder = new JWTClaimsSet.Builder().issuer(issuer).audience(audience)
                 .subject(UUID.randomUUID().toString()).jwtID(UUID.randomUUID().toString())
                 .issueTime(Date.from(Instant.now().minusSeconds(300))).claim("roles", List.of(role));
+
         if (expiry != null) {
             builder.expirationTime(Date.from(expiry));
         }
+
         var jwt = new SignedJWT(new JWSHeader.Builder(algorithm).keyID(kid).build(), builder.build());
         jwt.sign(new RSASSASigner(key));
         return jwt.serialize();
@@ -188,9 +246,11 @@ class GatewayAuthorizationTest {
 
     private HttpRequest.Builder request(String gateway, String path, String token) {
         var request = HttpRequest.newBuilder(URI.create(gateway + path)).timeout(Duration.ofSeconds(10));
+
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
         }
+
         return request;
     }
 
@@ -200,9 +260,12 @@ class GatewayAuthorizationTest {
 
     private void assertDenied(HttpResponse<String> response, int status) {
         assertThat(response.statusCode()).isEqualTo(status);
+
         assertThat(response.headers().firstValue("Content-Type")).hasValueSatisfying(value ->
                 assertThat(value).startsWith("application/problem+json"));
+
         assertThat(response.body()).contains(status == 401 ? "UNAUTHENTICATED" : "FORBIDDEN");
+
         if (status == 401) {
             assertThat(response.headers().firstValue("WWW-Authenticate")).contains("Bearer");
         }

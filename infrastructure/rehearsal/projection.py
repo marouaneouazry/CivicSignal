@@ -190,11 +190,11 @@ def web_proxy(static, gateway, marker, cleanup):
     return f"http://127.0.0.1:{server.server_port}"
 
 
-def create_keys(work):
+def create_keys(work, *, eligibility=False):
     program = """
     const {generateKeyPairSync,randomUUID}=require('node:crypto');
     const fs=require('node:fs');
-    for(const name of ['auth','workflow','notification']){
+    for(const name of ['auth','workflow','notification',...process.argv.slice(1)]){
       const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
       if(name==='auth') fs.writeFileSync('auth.pem',privateKey.export({type:'pkcs8',format:'pem'}));
       else {
@@ -204,7 +204,7 @@ def create_keys(work):
       }
     }
     """
-    run("node", "-e", program, cwd=work)
+    run("node", "-e", program, *(["auth-eligibility"] if eligibility else []), cwd=work)
 
 
 def app_environment(work, ports, db_port, broker_port, storage_port, fixtures, origins, photo):

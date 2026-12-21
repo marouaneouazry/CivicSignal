@@ -9,9 +9,10 @@ $ComposeArgs = @('compose', '--project-name', 'civicsignal', '--project-director
     '--env-file', $DotEnv, '-f', (Join-Path $Root 'docker-compose.yml'))
 $Apps = [ordered]@{
     'eureka-server' = 8761
+    # Start the Workflow verifier before Auth's eligibility sender and recovery scheduler.
+    'workflow-service' = 8083
     'auth-service' = 8081
     'report-service' = 8082
-    'workflow-service' = 8083
     'notification-service' = 8084
     'api-gateway' = 8080
     'portal' = 4200
@@ -24,6 +25,7 @@ $InfraRequired = @('POSTGRES_USER', 'POSTGRES_PASSWORD', 'AUTH_DB_USER', 'AUTH_D
 $ConfigNames = $InfraRequired + @('DB_HOST', 'DB_PORT', 'RABBITMQ_HOST', 'RABBITMQ_PORT', 'RABBITMQ_VHOST',
     'REPORT_PHOTO_ENDPOINT', 'REPORT_PHOTO_BUCKET', 'REPORT_PHOTO_REGION',
     'AUTH_JWT_PRIVATE_KEY_LOCATION', 'AUTH_JWT_RETIRED_PUBLIC_KEYS', 'AUTH_JWT_ISSUER', 'AUTH_JWT_AUDIENCE',
+    'AUTH_ELIGIBILITY_PRIVATE_JWK_FILE', 'AUTH_ELIGIBILITY_PUBLIC_JWK_FILE',
     'WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE', 'WORKFLOW_DIRECTORY_PUBLIC_JWK_FILE',
     'NOTIFICATION_DIRECTORY_PRIVATE_JWK_FILE', 'NOTIFICATION_DIRECTORY_PUBLIC_JWK_FILE',
     'NOTIFICATION_EMAIL_ENABLED', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_FROM', 'SMTP_USERNAME', 'SMTP_PASSWORD',
