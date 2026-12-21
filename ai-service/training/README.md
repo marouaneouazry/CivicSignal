@@ -8,10 +8,28 @@ This directory stays strictly separate from the FastAPI serving application (`ai
 
 The `dataset_prep` package prepares reproducible, leakage-free datasets from external public sources using Google Colab and Google Drive:
 
-- **Source registry & class mapping:** [configs/](dataset_prep/configs/) (`sources.json`, `class_mapping.json`, `pipeline.json`)
+- **Source registry & class mapping:** [configs/](dataset_prep/configs/) (`sources.json`, `class_mapping.json`, `pipeline.json` [v1], `pipeline_v2.json` [v2 — 5,000 targets, quarantine, source-bias checks])
 - **Label & severity rubric:** [LABEL_RUBRIC.md](docs/LABEL_RUBRIC.md)
 - **Step-by-step Colab + Drive guide:** [COLAB_GUIDE.md](docs/COLAB_GUIDE.md)
-- **Colab notebook:** [civicsignal_issue19_dataset_prep.ipynb](notebooks/civicsignal_issue19_dataset_prep.ipynb)
+- **Colab notebooks:** [civicsignal_issue19_dataset_prep_v2.ipynb](notebooks/civicsignal_issue19_dataset_prep_v2.ipynb) (v2 quality & expansion) | [civicsignal_issue19_dataset_prep.ipynb](notebooks/civicsignal_issue19_dataset_prep.ipynb) (v1 baseline)
+
+### Additional v2 CLI commands (from `ai-service/training`)
+
+```bash
+# Run v2 pipeline into a separate v2 output directory with visual contact sheets
+python -m dataset_prep run-all \
+  --raw-root ../datasets/raw \
+  --output-dir ../datasets/v2 \
+  --pipeline-config dataset_prep/configs/pipeline_v2.json \
+  --generate-contact-sheets
+
+# Export annotation QA queue (quarantined + stratified audit sample) and apply human decisions
+python -m dataset_prep qa-init --manifest ../datasets/v2/manifest_all.jsonl --output-dir ../datasets/v2/annotation_qa
+python -m dataset_prep qa-apply --manifest ../datasets/v2/manifest_all.jsonl --decisions ../datasets/v2/annotation_qa/completed.csv --output-dir ../datasets/v2 --pipeline-config dataset_prep/configs/pipeline_v2.json
+
+# Optional training-only bounding-box crops (strictly split == 'train')
+python -m dataset_prep export-crops --manifest ../datasets/v2/manifest_all.jsonl --raw-root ../datasets/raw --output-dir ../datasets/v2/train_crops
+```
 
 ### Quick CLI usage (from `ai-service/training`)
 

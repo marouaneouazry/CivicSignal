@@ -81,6 +81,24 @@ Once Marouane and Yazid have manually checked and agreed on the live license of 
 4. Export the completed sheet as CSV to Google Drive and run `severity-merge` to produce `manifest_with_severity.jsonl` and inspect **exact agreement** and **Cohen's kappa**.
 5. Resolve any `disputed` rows by filling `adjudicated_label` and `adjudicated_by`, then re-run `severity-merge`.
 
+## v2 Quality & Expansion Workflow (Recommended)
+
+Use [civicsignal_issue19_dataset_prep_v2.ipynb](../notebooks/civicsignal_issue19_dataset_prep_v2.ipynb) with `configs/pipeline_v2.json` to keep v1 outputs untouched while generating clean v2 outputs:
+
+1. **Reuse existing Drive `raw/` downloads** (`smartathon_visual_pollution`, `kaggle_annotated_potholes_severity`, etc.) and write strictly to `/content/drive/MyDrive/CivicSignal/datasets/v2/`.
+2. **Prioritize the 6 Tier-1 sources** (`--priority-tier 1`):
+   - `roboflow_illegal_dumping`, `roboflow_damaged_lights`, `roboflow_taco_v12` (pinned to version `12`, no augmentation), `mendeley_illegal_dumping_bangladesh` (manual download from `https://data.mendeley.com/datasets/rkh7nz2rcp/1`; verify CC BY-NC 4.0 terms; augmented subfolders are excluded automatically), `roboflow_damages_detection`, and `roboflow_annotated_potholes_kaggle`.
+   - Prefer non-augmented Roboflow versions; `pipeline_v2.json` excludes uncertain multi-`.rf.` variants and explicit augmentation suffixes/folders.
+   - `rdd2022` is disabled by default for v2 (existing raw files remain untouched).
+3. **Optional Tier-2 selective sources** (only if more waste or hard-negative diversity is needed):
+   - `streetview_waste`: register and accept GDPR academic terms at `https://streetview-waste.di.ubi.pt/`, then extract a diverse track-sampled subset.
+   - `mapillary_vistas_v2`: accept gated CC BY-NC-SA 4.0 terms on Hugging Face, add `HF_TOKEN` to Colab Secrets, install `datasets huggingface_hub`, and stream a capped hard-negative subset (`--max-samples 300`).
+4. **Run `run-all` with `--pipeline-config dataset_prep/configs/pipeline_v2.json --generate-contact-sheets`**:
+   - Reviews `dataset_report.md` for **Source Distribution by Category**, **Source Distribution by Split**, **Dataset-Source Bias Warnings**, **Quarantined Annotations** (Smartathon `WASTE`/`STREETLIGHT` and `Crack-damage-hole`), and **Verified Hard-Negative Subtypes**.
+5. **Visually audit contact sheets (`v2/contact_sheets/`)** showing original images + bounding boxes + primary object crops, then run `qa-init` and re-run with `--qa-decisions` (or `qa-apply`) to apply explicit human `APPROVE` / `REJECT` / `RELABEL` / `UNCERTAIN` decisions.
+6. **Optional training-only crops (`export-crops`)**: generates crops strictly from `split == "train"` records (`val`/`test`/`quarantined` are never cropped).
+7. **Preserved human severity review (`severity-init` / `severity-merge`)**: unverified hints remain `source_hint_unverified` until human-verified.
+
 ## What to keep on Drive vs. what to commit to Git
 
 - **Keep on Google Drive ONLY (never commit):** `raw/` images, `kaggle.json`, API keys, extracted archives, and future `.pt`/`.onnx` model weights.

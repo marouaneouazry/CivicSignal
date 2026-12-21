@@ -5,6 +5,7 @@ Supported formats:
 - Pascal VOC XML (e.g. RDD2022, Kaggle annotated potholes)
 - YOLO ``.txt`` + ``data.yaml`` / ``classes.txt``
 - CSV (Roboflow TFRecord CSV or generic ``filename,class`` tables)
+- Folder classification trees (e.g. Mendeley Illegal Dumping in Bangladesh)
 """
 
 from __future__ import annotations
@@ -38,6 +39,9 @@ except ImportError:  # pragma: no cover
     YAML_AVAILABLE = False
 
 _SEVERITY_RANK: dict[str, int] = {level: idx for idx, level in enumerate(SEVERITY_LEVELS)}
+_GENERIC_FOLDER_NAMES: frozenset[str] = frozenset(
+    {"images", "image", "img", "imgs", "train", "training", "val", "valid", "validation", "test", "testing", "data", "dataset", "original", "originals", "raw", "real"}
+)
 
 
 def make_record_id(source_id: str, relative_path: str) -> str:
@@ -58,6 +62,13 @@ def _infer_source_split(rel_parts: tuple[str, ...]) -> str | None:
         if token in lowered:
             return "test"
     return None
+
+
+def _matches_excluded_path(rel_posix: str, patterns: tuple[str, ...]) -> bool:
+    if not patterns:
+        return False
+    lowered = rel_posix.lower()
+    return any(pat.lower() in lowered for pat in patterns if pat)
 
 
 def _index_source_images(source_dir: Path) -> tuple[dict[str, Path], dict[str, list[Path]]]:
@@ -104,7 +115,6 @@ def _resolve_image_path(
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
-        # Prefer a match sharing the same parent split folder name as the annotation.
         anchor_split = _infer_source_split(anchor_dir.relative_to(source_dir).parts)
         for m in matches:
             if _infer_source_split(m.relative_to(source_dir).parts) == anchor_split:
@@ -185,7 +195,6 @@ def _parse_pascal_voc(
         except OSError:
             continue
         if "<!ENTITY" in raw_text.upper():
-            # Reject XML entity declarations to prevent entity expansion attacks.
             continue
         try:
             root = ET.fromstring(raw_text)
@@ -255,7 +264,6 @@ def _load_yolo_names(source_dir: Path) -> dict[int, str]:
                     if isinstance(names, dict):
                         return {int(k): str(v) for k, v in names.items()}
             else:
-                # Minimal subset parser for `names: ['a', 'b']` or indented `0: a`
                 text = yaml_path.read_text(encoding="utf-8")
                 inline = re.search(r"names\s*:\s*\[([^\]]*)\]", text)
                 if inline:
@@ -359,7 +367,7 @@ def _parse_csv(
                 if not fn_col or not lbl_col:
                     continue
                 split_col = lower_fields.get("split")
-                inc_col = lower_fields.get("incident_id") or lower_fields.get("group_id")
+                inc_col = lower_fields.get("incident_id") or lower_fields.get("group_id") or lower_fields.get("track_id")
                 for row in reader:
                     hint = (row.get(fn_col) or "").strip()
                     raw_label = (row.get(lbl_col) or "").strip()
@@ -397,6 +405,46 @@ def _parse_csv(
     return ann_map, seen_images
 
 
+def _parse_folder(
+    by_rel: dict[str, Path],
+    source_mapping: dict[str, dict[str, Any]],
+) -> tuple[dict[Path, list[RawAnnotation]], set[Path]]:
+    """Infer image-level class from parent folder names (e.g. Positive/Clean)."""
+    normalized_keys = {normalize_label(k) for k in source_mapping.keys()}
+    ann_map: dict[Path, list[RawAnnotation]] = defaultdict(list)
+    seen_images: set[Path] = set()
+    for rel, img_path in sorted(by_rel.items()):
+        rel_parts = Path(rel).parts[:-1]
+        if not rel_parts:
+            continue
+        split_hint = _infer_source_split(rel_parts)
+        chosen: str | None = None
+        # Prefer the deepest parent folder matching a configured class label.
+        for folder in reversed(rel_parts):
+            if normalize_label(folder) in normalized_keys:
+                chosen = folder
+                break
+        if chosen is None:
+            # Fall back to deepest non-generic folder so unmapped folders stay visible.
+            for folder in reversed(rel_parts):
+                if folder.lower() not in _GENERIC_FOLDER_NAMES:
+                    chosen = folder
+                    break
+        if chosen is None:
+            continue
+        seen_images.add(img_path)
+        ann_map[img_path].append(
+            RawAnnotation(
+                raw_label=chosen,
+                bbox_xywh=None,
+                area=None,
+                normalized_bbox=False,
+                source_split=split_hint,
+            )
+        )
+    return ann_map, seen_images
+
+
 def _extract_image_level_labels(
     annotations: list[RawAnnotation],
     source_mapping: dict[str, dict[str, Any]],
@@ -409,27 +457,43 @@ def _extract_image_level_labels(
     unmapped_raw: list[str] = []
     severity_raw: list[str] = []
     severity_hints: list[str] = []
+    hard_neg_subtypes: list[str] = []
     area_by_target: dict[str, float] = defaultdict(float)
+    serialized_annotations: list[dict[str, Any]] = []
 
     for ann in annotations:
         raw_labels.append(ann.raw_label)
         norm = normalize_label(ann.raw_label)
         entry = normalized_map.get(norm)
+        mapped_cat: str | None = None
         if entry is None:
             if ann.raw_label not in unmapped_raw:
                 unmapped_raw.append(ann.raw_label)
-            continue
-        cat = entry.get("category")
-        if cat == "EXCLUDE" or cat is None:
-            continue
-        mapped_labels.append(cat)
-        if cat in REPORT_CATEGORIES:
-            area_by_target[cat] += ann.area if ann.area is not None else 1.0
-        hint = entry.get("source_severity_hint")
-        if hint:
-            severity_raw.append(ann.raw_label)
-            if hint in _SEVERITY_RANK:
-                severity_hints.append(hint)
+        else:
+            cat = entry.get("category")
+            if cat and cat != "EXCLUDE":
+                mapped_cat = cat
+                mapped_labels.append(cat)
+                if cat in REPORT_CATEGORIES:
+                    area_by_target[cat] += ann.area if ann.area is not None else 1.0
+                subtype = entry.get("hard_negative_subtype")
+                if subtype:
+                    hard_neg_subtypes.append(str(subtype))
+            hint = entry.get("source_severity_hint")
+            if hint:
+                severity_raw.append(ann.raw_label)
+                if hint in _SEVERITY_RANK:
+                    severity_hints.append(hint)
+
+        serialized_annotations.append(
+            {
+                "raw_label": ann.raw_label,
+                "mapped_category": mapped_cat,
+                "bbox_xywh": list(ann.bbox_xywh) if ann.bbox_xywh is not None else None,
+                "area": round(ann.area, 4) if ann.area is not None else None,
+                "normalized_bbox": ann.normalized_bbox,
+            }
+        )
 
     distinct_mapped = sorted(set(mapped_labels))
     distinct_targets = sorted(c for c in distinct_mapped if c in REPORT_CATEGORIES)
@@ -470,20 +534,23 @@ def _extract_image_level_labels(
     if category is not None:
         is_report_cat = bool(class_defs[category]["is_report_category"])
 
+    hard_neg_subtype = sorted(set(hard_neg_subtypes))[0] if (category == "OTHER" and hard_neg_subtypes) else None
+
     if category == "OTHER":
         sev_status = "not_applicable"
     elif best_hint is not None:
-        # NEVER automatically treat source severity labels as human-verified ground truth.
         sev_status = "source_hint_unverified"
     else:
         sev_status = "unlabeled"
 
     return {
+        "annotations": serialized_annotations,
         "raw_labels": raw_labels,
         "mapped_labels": distinct_mapped,
         "unmapped_raw_labels": sorted(unmapped_raw),
         "category": category,
         "is_report_category": is_report_cat,
+        "hard_negative_subtype": hard_neg_subtype,
         "label_status": label_status,
         "has_target_conflict": has_conflict,
         "conflict_categories": conflict_categories,
@@ -500,7 +567,9 @@ def parse_source(
     class_mapping: dict[str, Any],
     config: PipelineConfig,
 ) -> list[ImageRecord]:
-    """Parse all available annotations for a single source directory."""
+    """Parse all available annotations for a single enabled source directory."""
+    if not spec.enabled:
+        return []
     source_dir = raw_root / spec.source_id
     if not source_dir.exists() or not source_dir.is_dir():
         return []
@@ -509,6 +578,7 @@ def parse_source(
     if not by_rel:
         return []
 
+    source_mapping = class_mapping.get("source_mappings", {}).get(spec.source_id, {})
     fmt = spec.annotation_format.lower()
     ann_map: dict[Path, list[RawAnnotation]] = {}
     seen_images: set[Path] = set()
@@ -529,8 +599,11 @@ def parse_source(
         s_map, s_seen = _parse_csv(source_dir, by_name)
         if s_seen:
             ann_map, seen_images = s_map, s_seen
+    if (not seen_images and fmt == "auto") or fmt == "folder":
+        f_map, f_seen = _parse_folder(by_rel, source_mapping)
+        if f_seen:
+            ann_map, seen_images = f_map, f_seen
 
-    source_mapping = class_mapping.get("source_mappings", {}).get(spec.source_id, {})
     class_defs = class_mapping["classes"]
     records: list[ImageRecord] = []
 
@@ -551,25 +624,22 @@ def parse_source(
         explicit_incident = next((a.incident_id for a in anns if a.incident_id), None)
         source_split = next((a.source_split for a in anns if a.source_split), inferred_split)
 
+        in_aug_folder = _matches_excluded_path(rel, spec.exclude_path_patterns)
         record = ImageRecord(
             record_id=make_record_id(spec.source_id, rel_from_raw),
             source_id=spec.source_id,
             relative_path=rel_from_raw,
             filename=img_path.name,
             source_split=source_split,
-            annotations=[
-                {
-                    "raw_label": a.raw_label,
-                    "bbox_xywh": list(a.bbox_xywh) if a.bbox_xywh is not None else None,
-                    "area": round(a.area, 4) if a.area is not None else None,
-                    "normalized_bbox": a.normalized_bbox,
-                }
-                for a in anns
-            ],
             explicit_incident_id=explicit_incident,
+            augmentation_provenance="source_augmented_folder" if in_aug_folder else "verified_original",
+            is_augmented_variant=in_aug_folder,
             **extracted,
         )
-        if record.category is None:
+        if in_aug_folder and config.exclude_uncertain_augmentations:
+            record.split = "excluded"
+            record.exclusion_reason = "source_augmented_folder"
+        elif record.category is None:
             record.split = "excluded"
             record.exclusion_reason = f"label_excluded:{record.label_status}"
         records.append(record)
@@ -583,7 +653,7 @@ def parse_all_sources(
     class_mapping: dict[str, Any],
     config: PipelineConfig,
 ) -> list[ImageRecord]:
-    """Parse all configured sources present under ``raw_root``."""
+    """Parse all enabled configured sources present under ``raw_root``."""
     all_records: list[ImageRecord] = []
     for source_id in sorted(sources.keys()):
         all_records.extend(parse_source(sources[source_id], raw_root, class_mapping, config))

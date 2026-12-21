@@ -4,14 +4,25 @@ This rubric governs dataset harmonization for Issue #19 and downstream baseline 
 
 ## 1. Category taxonomy
 
-| Class | Report category? | Initial target | Included examples | Excluded / notes |
-| --- | --- | ---: | --- | --- |
-| `POTHOLE` | Yes | 800 | Road surface cavities, potholes, localized deep pavement depressions (`D40`, `POTHOLES`, `*_pothole`). | Simple linear/transverse/alligator cracks without a pothole (`D00`, `D10`, `D20`) map to `OTHER` as hard negatives. |
-| `WASTE` | Yes | 800 | Illegal dumping, accumulated garbage, rubbish, discarded bulky items (`pallet`, `tyre`, `mattress`, `furniture`), overflowing waste piles. | Single tiny litter item with no dump/pile should be reviewed during audit. |
-| `STREETLIGHT` | Yes | 400 | Damaged, broken, tilted, fallen, or non-working public streetlights (`BAD_STREETLIGHT`, `Not Working`). | Intact/working streetlights (`Working`) map to `OTHER` as hard negatives. |
-| `OTHER` | **No (model-only)** | 600 | Other urban visual issues (graffiti, broken signage, bad billboard, construction road, sand on road, unkept facade), non-pothole road cracks, intact working streetlights. | **Never** insert `OTHER` into `report.categories`. **Never** auto-reject a citizen report predicted as `OTHER`; route to municipal staff manual validation (`AWAITING_VALIDATION`). |
+| Class | Report category? | v1 target | v2 target | Included examples | Excluded / hard-negative rules |
+| --- | --- | ---: | ---: | --- | --- |
+| `POTHOLE` | Yes | 800 | 1,500 | Road surface cavities, potholes, localized deep pavement depressions (`D40`, `POTHOLES`, `Pothole`, `*_pothole`). | Simple linear/transverse/alligator cracks without a pothole (`D00`, `D10`, `D20`) map to `OTHER`. Mixed `Crack-damage-hole` labels are quarantined pending human QA review. |
+| `WASTE` | Yes | 800 | 1,500 | Reportable illegal dumping, overflowing waste (`Overflow`, `Litter`), accumulated garbage, rubbish piles, TACO litter, discarded bulky items (`pallet`, `tyre`, `mattress`, `furniture`). | **Ordinary intact rubbish containers** (`Default`/`Green`/`Blue`/`Yellow`/`Biodegradable`/`Oil`/`Battery` bins in StreetView-Waste, `trash_bin`, `Object--Trash-Can`) map to `OTHER` (`rubbish_container` hard negative), NOT `WASTE`. |
+| `STREETLIGHT` | Yes | 400 | 800 | Damaged, broken, tilted, fallen, or non-working public streetlights (`Not Working`, `broken_streetlight`, `street light broken`). | **Healthy/working streetlights** (`Working`, `Object--Street-Light`) and **traffic lights** (`traffic light broken`, `Object--Traffic-Light`) map to `OTHER` (`healthy_streetlight` / `traffic_light` hard negatives), NOT `STREETLIGHT`. |
+| `OTHER` | **No (model-only)** | 600 | 1,200 | Verified hard negatives (intact roads, healthy streetlights, traffic lights, ordinary rubbish containers, clean urban environments such as Mendeley `Negative`/`Critical Clean` and Mapillary Vistas) plus other urban visual pollution (graffiti, broken signage, bad billboard). | **Never** insert `OTHER` into `report.categories`. **Never** auto-reject a citizen report predicted as `OTHER`; route to municipal staff manual validation (`AWAITING_VALIDATION`). **Never** automatically relabel uncertain or quarantined items as `OTHER`. |
 
-Targets are adjustable based on verified data availability after running `run-all` in Colab and inspecting `dataset_report.md`.
+v2 total target: **5,000 unique, validated original images** (flexible based on verified availability after visual QA).
+
+### Annotation quality quarantine & human review rules
+
+Real Colab v1 visual inspection showed that Smartathon `WASTE` and `STREETLIGHT` bounding boxes frequently highlight buildings, walls, fences, and sky even though parsed coordinates matched the raw COCO annotations. Therefore in `pipeline_v2.json`:
+
+1. Smartathon `WASTE` and `STREETLIGHT` records and `roboflow_damages_detection` `Crack-damage-hole` records are placed in `split = "quarantined"` (`annotation_qa_status = "quarantined_pending_review"`).
+2. Reviewers visually inspect contact sheets (`contact_sheets/`) and record explicit human decisions in `annotation_qa_queue.csv`:
+   - `APPROVE` -> promotes the record to `human_approved` (eligible for splits).
+   - `REJECT` -> excludes the record (`human_rejected`).
+   - `RELABEL` -> requires an explicit `corrected_category` and `reviewer_id`.
+   - `UNCERTAIN` -> keeps the record quarantined (`quarantined_pending_review`); **never** relabeled to `OTHER`.
 
 ### Image-level category extraction (multi-box images)
 

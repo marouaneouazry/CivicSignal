@@ -12,6 +12,7 @@ CONFIG_DIR = Path(__file__).resolve().parent / "configs"
 DEFAULT_SOURCES_PATH = CONFIG_DIR / "sources.json"
 DEFAULT_MAPPING_PATH = CONFIG_DIR / "class_mapping.json"
 DEFAULT_PIPELINE_PATH = CONFIG_DIR / "pipeline.json"
+DEFAULT_PIPELINE_V2_PATH = CONFIG_DIR / "pipeline_v2.json"
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -22,13 +23,19 @@ def _read_json(path: Path) -> dict[str, Any]:
     return data
 
 
-def load_sources(path: Path | None = None) -> dict[str, SourceSpec]:
+def load_sources(
+    path: Path | None = None,
+    *,
+    include_disabled: bool = True,
+) -> dict[str, SourceSpec]:
     """Load dataset source specifications keyed by source_id."""
     config_path = path or DEFAULT_SOURCES_PATH
     payload = _read_json(config_path)
     sources: dict[str, SourceSpec] = {}
     for entry in payload.get("sources", []):
-        env_vars = tuple(entry.get("env_vars", []))
+        enabled = bool(entry.get("enabled", True))
+        if not include_disabled and not enabled:
+            continue
         spec = SourceSpec(
             source_id=entry["source_id"],
             display_name=entry["display_name"],
@@ -37,7 +44,19 @@ def load_sources(path: Path | None = None) -> dict[str, SourceSpec]:
             annotation_format=entry.get("annotation_format", "auto"),
             auth_required=bool(entry.get("auth_required", False)),
             auth_instructions=entry.get("auth_instructions", ""),
-            env_vars=env_vars,
+            env_vars=tuple(entry.get("env_vars", [])),
+            enabled=enabled,
+            priority_tier=int(entry.get("priority_tier", 1)),
+            selective_acquisition=bool(entry.get("selective_acquisition", False)),
+            max_samples_recommended=(
+                None
+                if entry.get("max_samples_recommended") is None
+                else int(entry["max_samples_recommended"])
+            ),
+            no_augmentation=bool(entry.get("no_augmentation", False)),
+            exclude_path_patterns=tuple(entry.get("exclude_path_patterns", [])),
+            quarantined_categories=tuple(entry.get("quarantined_categories", [])),
+            quarantined_raw_labels=tuple(entry.get("quarantined_raw_labels", [])),
             license_name=entry.get("license_name", "pending_verification"),
             license_url=entry.get("license_url"),
             license_verified=bool(entry.get("license_verified", False)),
@@ -49,7 +68,9 @@ def load_sources(path: Path | None = None) -> dict[str, SourceSpec]:
             roboflow_version=entry.get("roboflow_version"),
             roboflow_export_format=entry.get("roboflow_export_format", "coco"),
             kaggle_dataset=entry.get("kaggle_dataset"),
+            hf_dataset=entry.get("hf_dataset"),
             skip_unlabeled_test_splits=bool(entry.get("skip_unlabeled_test_splits", True)),
+            skip_reason=entry.get("skip_reason"),
             notes=entry.get("notes", ""),
         )
         if spec.source_id in sources:
@@ -87,6 +108,7 @@ def load_pipeline_config(path: Path | None = None) -> PipelineConfig:
         raise ValueError("Each split ratio must be strictly positive")
 
     return PipelineConfig(
+        dataset_version=str(payload.get("dataset_version", "v1")),
         seed=int(payload.get("seed", 42)),
         split_ratios={k: float(v) for k, v in ratios.items()},
         target_counts={k: int(v) for k, v in payload.get("target_counts", {}).items()},
@@ -94,6 +116,9 @@ def load_pipeline_config(path: Path | None = None) -> PipelineConfig:
         drop_exact_duplicates=bool(payload.get("drop_exact_duplicates", True)),
         drop_near_duplicates=bool(payload.get("drop_near_duplicates", False)),
         drop_augmented_in_eval=bool(payload.get("drop_augmented_in_eval", True)),
+        exclude_uncertain_augmentations=bool(payload.get("exclude_uncertain_augmentations", False)),
+        apply_quarantine_rules=bool(payload.get("apply_quarantine_rules", False)),
+        source_bias_warning_threshold=float(payload.get("source_bias_warning_threshold", 0.75)),
         upload_limit_bytes=int(payload.get("upload_limit_bytes", 5 * 1024 * 1024)),
         max_file_bytes=int(payload.get("max_file_bytes", 50 * 1024 * 1024)),
         min_dimension=int(payload.get("min_dimension", 128)),

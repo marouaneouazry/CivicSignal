@@ -26,16 +26,20 @@ if str(TRAINING_DIR) not in sys.path:
 from dataset_prep.acquire import acquire_source  # noqa: E402
 from dataset_prep.cli import main as cli_main  # noqa: E402
 from dataset_prep.config import (  # noqa: E402
+    DEFAULT_PIPELINE_V2_PATH,
     load_class_mapping,
     load_pipeline_config,
     load_sources,
 )
+from dataset_prep.contact_sheets import generate_contact_sheets  # noqa: E402
+from dataset_prep.crops import export_training_crops  # noqa: E402
 from dataset_prep.dedup import detect_duplicates  # noqa: E402
-from dataset_prep.grouping import assign_incident_groups, extract_base_stem  # noqa: E402
+from dataset_prep.grouping import assign_incident_groups, extract_base_stem, extract_sequence_key  # noqa: E402
 from dataset_prep.inventory import build_source_inventory  # noqa: E402
 from dataset_prep.manifests import read_records_jsonl, write_all_manifests  # noqa: E402
 from dataset_prep.models import PipelineConfig  # noqa: E402
 from dataset_prep.parsers import parse_all_sources  # noqa: E402
+from dataset_prep.qa import apply_qa_decisions, apply_quarantine_rules, export_qa_review_queue  # noqa: E402
 from dataset_prep.severity import (  # noqa: E402
     compute_inter_annotator_agreement,
     export_severity_review_queue,
@@ -43,7 +47,7 @@ from dataset_prep.severity import (  # noqa: E402
     summarize_severity,
 )
 from dataset_prep.splitting import LeakageError, assign_grouped_splits, verify_no_leakage  # noqa: E402
-from dataset_prep.stats import compute_dataset_stats  # noqa: E402
+from dataset_prep.stats import compute_dataset_stats, render_dataset_report_md  # noqa: E402
 from dataset_prep.validation import validate_image_file, validate_records  # noqa: E402
 
 
@@ -99,11 +103,25 @@ class ConfigAndInvariantTests(unittest.TestCase):
             "kaggle_annotated_potholes_severity",
             "roboflow_illegal_dumping",
             "roboflow_damaged_lights",
+            "roboflow_taco_v12",
+            "mendeley_illegal_dumping_bangladesh",
+            "roboflow_damages_detection",
+            "roboflow_annotated_potholes_kaggle",
+            "streetview_waste",
+            "mapillary_vistas_v2",
         }
         self.assertEqual(set(sources.keys()), expected)
         for spec in sources.values():
             self.assertFalse(spec.license_verified, f"{spec.source_id} must start unverified")
             self.assertTrue(spec.url.startswith("https://"))
+        # v2-specific policy checks
+        self.assertFalse(sources["rdd2022"].enabled)
+        self.assertEqual(sources["roboflow_taco_v12"].roboflow_version, 12)
+        self.assertTrue(sources["roboflow_taco_v12"].no_augmentation)
+        self.assertEqual(
+            set(sources["smartathon_visual_pollution"].quarantined_categories),
+            {"WASTE", "STREETLIGHT"},
+        )
 
     def test_other_is_model_only_and_never_auto_rejects(self) -> None:
         mapping = load_class_mapping()
@@ -118,39 +136,77 @@ class ConfigAndInvariantTests(unittest.TestCase):
                 load_class_mapping(bad_path)
 
     def test_pipeline_defaults(self) -> None:
-        cfg = load_pipeline_config()
-        self.assertEqual(cfg.seed, 42)
-        self.assertEqual(cfg.split_ratios, {"train": 0.70, "val": 0.15, "test": 0.15})
+        cfg_v1 = load_pipeline_config()
+        self.assertEqual(cfg_v1.seed, 42)
+        self.assertEqual(cfg_v1.split_ratios, {"train": 0.70, "val": 0.15, "test": 0.15})
         self.assertEqual(
-            cfg.target_counts,
+            cfg_v1.target_counts,
             {"POTHOLE": 800, "WASTE": 800, "STREETLIGHT": 400, "OTHER": 600},
         )
 
-    def test_notebook_is_valid_json_without_outputs_or_secrets(self) -> None:
-        nb_path = TRAINING_DIR / "notebooks" / "civicsignal_issue19_dataset_prep.ipynb"
-        raw = nb_path.read_text(encoding="utf-8")
-        nb = json.loads(raw)
-        self.assertEqual(nb["nbformat"], 4)
-        self.assertGreaterEqual(len(nb["cells"]), 10)
-        all_text = []
-        for idx, cell in enumerate(nb["cells"]):
-            src = "".join(cell.get("source", []))
-            all_text.append(src)
-            if cell["cell_type"] == "code":
-                self.assertEqual(cell.get("outputs", []), [])
-                self.assertIsNone(cell.get("execution_count"))
-                # Every code cell must be valid Python syntax (no unguarded shell magics).
-                ast.parse(src, filename=f"{nb_path.name}:cell[{idx}]")
+        cfg_v2 = load_pipeline_config(DEFAULT_PIPELINE_V2_PATH)
+        self.assertEqual(cfg_v2.dataset_version, "v2")
+        self.assertEqual(cfg_v2.seed, 42)
+        self.assertEqual(cfg_v2.split_ratios, {"train": 0.70, "val": 0.15, "test": 0.15})
+        self.assertEqual(
+            cfg_v2.target_counts,
+            {"POTHOLE": 1500, "WASTE": 1500, "STREETLIGHT": 800, "OTHER": 1200},
+        )
+        self.assertEqual(sum(cfg_v2.target_counts.values()), 5000)
+        self.assertTrue(cfg_v2.apply_quarantine_rules)
+        self.assertTrue(cfg_v2.exclude_uncertain_augmentations)
+        self.assertTrue(cfg_v2.drop_near_duplicates)
 
-        combined = "\n".join(all_text)
-        sources = load_sources()
-        for sid, spec in sources.items():
-            self.assertIn(sid, combined, f"Notebook should reference source_id {sid}")
-            self.assertIn(spec.url, combined, f"Notebook should reference URL {spec.url}")
-        self.assertIn("sys.executable", combined)
-        self.assertIn("missing_sources", combined)
-        self.assertIn("--require-all-sources", combined)
-        self.assertNotIn("rf_live_", combined)
+    def test_notebooks_are_valid_json_and_python_without_outputs_or_secrets(self) -> None:
+        v1_sources = {
+            "smartathon_visual_pollution",
+            "rdd2022",
+            "kaggle_annotated_potholes_severity",
+            "roboflow_illegal_dumping",
+            "roboflow_damaged_lights",
+        }
+        all_sources = load_sources()
+        for nb_name, required_sids, extra_tokens in (
+            (
+                "civicsignal_issue19_dataset_prep.ipynb",
+                v1_sources,
+                ("sys.executable", "missing_sources", "--require-all-sources"),
+            ),
+            (
+                "civicsignal_issue19_dataset_prep_v2.ipynb",
+                set(all_sources.keys()) - {"rdd2022"},
+                (
+                    "sys.executable",
+                    "pipeline_v2.json",
+                    "contact_sheets",
+                    "qa-init",
+                    "export-crops",
+                    "severity-init",
+                    "'v2'",
+                ),
+            ),
+        ):
+            nb_path = TRAINING_DIR / "notebooks" / nb_name
+            nb = json.loads(nb_path.read_text(encoding="utf-8"))
+            self.assertEqual(nb["nbformat"], 4)
+            self.assertGreaterEqual(len(nb["cells"]), 10)
+            all_text = []
+            for idx, cell in enumerate(nb["cells"]):
+                src = "".join(cell.get("source", []))
+                all_text.append(src)
+                if cell["cell_type"] == "code":
+                    self.assertEqual(cell.get("outputs", []), [])
+                    self.assertIsNone(cell.get("execution_count"))
+                    ast.parse(src, filename=f"{nb_path.name}:cell[{idx}]")
+            combined = "\n".join(all_text)
+            for sid in required_sids:
+                self.assertIn(sid, combined, f"{nb_name} should reference {sid}")
+                if sid in ("smartathon_visual_pollution", "kaggle_annotated_potholes_severity") and nb_name.endswith("_v2.ipynb"):
+                    continue
+                self.assertIn(all_sources[sid].url, combined, f"{nb_name} should reference URL for {sid}")
+            for token in extra_tokens:
+                self.assertIn(token, combined, f"{nb_name} missing token {token}")
+            self.assertNotIn("rf_live_", combined)
 
 
 class ValidationTests(unittest.TestCase):
@@ -270,7 +326,10 @@ class StemAndParserTests(unittest.TestCase):
             }
             (sm_dir / "_annotations.coco.json").write_text(json.dumps(coco), encoding="utf-8")
 
-            # 2. Pascal VOC (rdd2022): D40, D00, unlabeled test skipped, XML entity ignored
+            # 2. Pascal VOC (rdd2022 re-enabled in-memory): D40, D00, unlabeled test skipped
+            from dataclasses import replace
+
+            sources["rdd2022"] = replace(sources["rdd2022"], enabled=True)
             rdd_tr = raw / "rdd2022" / "India" / "train"
             _write_textured_png(rdd_tr / "images" / "r1.png", 20)
             _write_textured_png(rdd_tr / "images" / "r2.png", 21)
@@ -561,10 +620,15 @@ class InventoryAndAcquireTests(unittest.TestCase):
         sources = load_sources()
         with tempfile.TemporaryDirectory() as tmp:
             inv = build_source_inventory(sources, Path(tmp))
-            self.assertEqual(inv["source_count"], 5)
+            self.assertEqual(inv["source_count"], 10)
+            self.assertEqual(inv["total_registered_sources"], 11)
+            self.assertEqual(inv["disabled_sources"], ["rdd2022"])
             self.assertEqual(inv["present_source_count"], 0)
             for s in inv["sources"]:
-                self.assertEqual(s["status"], "not_downloaded")
+                if s["enabled"]:
+                    self.assertEqual(s["status"], "not_downloaded")
+                else:
+                    self.assertEqual(s["status"], "disabled")
                 self.assertEqual(s["image_file_count"], 0)
 
     def test_acquire_dry_run_never_leaks_secret_values(self) -> None:
@@ -578,14 +642,22 @@ class InventoryAndAcquireTests(unittest.TestCase):
                 self.assertEqual(res.status, "dry_run")
                 self.assertNotIn(secret, res.message)
                 self.assertNotIn(secret, res.action_required or "")
-                # Missing version number must be surfaced during dry-run.
                 self.assertIn("version number not set", res.message)
                 self.assertIn("--roboflow-version", res.action_required or "")
 
+                # TACO v12 has pinned version=12
+                taco_res = acquire_source(sources["roboflow_taco_v12"], Path(tmp), dry_run=True)
+                self.assertEqual(taco_res.status, "dry_run")
+                self.assertIn("version=12", taco_res.message)
+
+                # RDD2022 is disabled in v2
                 rdd_res = acquire_source(sources["rdd2022"], Path(tmp), dry_run=True)
-                self.assertEqual(rdd_res.status, "dry_run")
-                self.assertIn("manual download", rdd_res.message)
-                self.assertIn("figshare", (rdd_res.action_required or "").lower())
+                self.assertEqual(rdd_res.status, "skipped_disabled")
+
+                # Mendeley manual download surfaces instructions
+                mend_res = acquire_source(sources["mendeley_illegal_dumping_bangladesh"], Path(tmp), dry_run=True)
+                self.assertEqual(mend_res.status, "dry_run")
+                self.assertIn("mendeley", (mend_res.action_required or "").lower())
         finally:
             if old is None:
                 os.environ.pop("ROBOFLOW_API_KEY", None)
@@ -598,17 +670,31 @@ class InventoryAndAcquireTests(unittest.TestCase):
             raw = Path(tmp)
 
             # Empty/placeholder directory (.gitkeep only) must NOT falsely report already_present.
-            placeholder = raw / "rdd2022"
+            placeholder = raw / "mendeley_illegal_dumping_bangladesh"
             placeholder.mkdir()
             (placeholder / ".gitkeep").write_text("", encoding="utf-8")
-            res_rdd = acquire_source(sources["rdd2022"], raw)
-            self.assertEqual(res_rdd.status, "blocked_manual_action")
-            self.assertIn("figshare", (res_rdd.action_required or "").lower())
+            res_mend = acquire_source(sources["mendeley_illegal_dumping_bangladesh"], raw)
+            self.assertEqual(res_mend.status, "blocked_manual_action")
+            self.assertIn("mendeley", (res_mend.action_required or "").lower())
 
-            # Directory with actual image file reports already_present.
+            # Directory with actual image file reports already_present (preserved).
             _write_textured_png(placeholder / "sample.png", 7)
-            res_present = acquire_source(sources["rdd2022"], raw)
+            res_present = acquire_source(sources["mendeley_illegal_dumping_bangladesh"], raw)
             self.assertEqual(res_present.status, "already_present")
+
+            # StreetView-Waste manual registration & Mapillary missing HF_TOKEN
+            sv_res = acquire_source(sources["streetview_waste"], raw)
+            self.assertEqual(sv_res.status, "blocked_manual_action")
+            self.assertIn("streetview-waste", (sv_res.action_required or "").lower())
+
+            old_hf = os.environ.pop("HF_TOKEN", None)
+            try:
+                mp_res = acquire_source(sources["mapillary_vistas_v2"], raw)
+                self.assertEqual(mp_res.status, "blocked_manual_action")
+                self.assertIn("HF_TOKEN", mp_res.message)
+            finally:
+                if old_hf is not None:
+                    os.environ["HF_TOKEN"] = old_hf
 
             # Roboflow download exception is caught cleanly and scrubs API key.
             secret = "rf_secret_value_12345"
@@ -663,9 +749,9 @@ class InventoryAndAcquireTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             stats = json.loads((out_empty / "dataset_stats.json").read_text(encoding="utf-8"))
             self.assertEqual(stats["total_records"], 0)
-            self.assertEqual(len(stats["missing_sources"]), 5)
+            self.assertEqual(len(stats["missing_sources"]), 10)
             report_md = (out_empty / "dataset_report.md").read_text(encoding="utf-8")
-            self.assertIn("## Missing Sources", report_md)
+            self.assertIn("## Missing Enabled Sources", report_md)
 
             # 2. severity-init on empty manifest exports 0 tasks cleanly; missing manifest returns 2.
             rc_sev_empty = cli_main(
@@ -722,12 +808,12 @@ class InventoryAndAcquireTests(unittest.TestCase):
             p_stats = json.loads((out_partial / "dataset_stats.json").read_text(encoding="utf-8"))
             self.assertEqual(p_stats["total_records"], 1)
             self.assertEqual(p_stats["present_sources"], ["kaggle_annotated_potholes_severity"])
-            self.assertEqual(len(p_stats["missing_sources"]), 4)
+            self.assertEqual(len(p_stats["missing_sources"]), 9)
 
     def test_cli_strict_licenses_blocks_unverified_present_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "raw"
-            _write_textured_png(raw / "rdd2022" / "a.png", 1)
+            _write_textured_png(raw / "kaggle_annotated_potholes_severity" / "a.png", 1)
             rc = cli_main(
                 [
                     "run-all",
@@ -740,6 +826,214 @@ class InventoryAndAcquireTests(unittest.TestCase):
                 ]
             )
             self.assertEqual(rc, 2)
+
+
+class QualityExpansionV2Tests(unittest.TestCase):
+    def test_v2_quarantine_qa_hard_negatives_and_folder_aug_exclusion(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config(
+            dataset_version="v2",
+            apply_quarantine_rules=True,
+            exclude_uncertain_augmentations=True,
+            drop_near_duplicates=True,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = root / "raw"
+
+            # Smartathon: WASTE and STREETLIGHT must be quarantined, POTHOLE active.
+            sm = raw / "smartathon_visual_pollution"
+            _write_textured_png(sm / "sm_pothole.png", 101, 48, 48)
+            _write_textured_png(sm / "sm_waste.png", 102, 48, 48)
+            _write_textured_png(sm / "sm_light.png", 103, 48, 48)
+            (sm / "labels.csv").write_text(
+                "filename,class,xmin,ymin,xmax,ymax\n"
+                "sm_pothole.png,POTHOLES,2,2,40,40\n"
+                "sm_waste.png,GARBAGE,2,2,40,40\n"
+                "sm_light.png,BAD_STREETLIGHT,2,2,40,40\n",
+                encoding="utf-8",
+            )
+
+            # Mendeley folder dataset: Positive -> WASTE, Critical Clean -> OTHER, augmented/ excluded.
+            mend = raw / "mendeley_illegal_dumping_bangladesh"
+            _write_textured_png(mend / "Real" / "Positive" / "m_dump.png", 110, 48, 48)
+            _write_textured_png(mend / "Real" / "Critical Clean" / "m_clean.png", 111, 48, 48)
+            _write_textured_png(mend / "augmented" / "Positive" / "m_aug.png", 112, 48, 48)
+
+            # Damages detection: broken streetlight -> STREETLIGHT, traffic light -> OTHER, Crack-damage-hole -> quarantined.
+            dmg = raw / "roboflow_damages_detection"
+            _write_textured_png(dmg / "d_sl.png", 120, 48, 48)
+            _write_textured_png(dmg / "d_tl.png", 121, 48, 48)
+            _write_textured_png(dmg / "d_crack.png", 122, 48, 48)
+            (dmg / "labels.csv").write_text(
+                "filename,class,xmin,ymin,xmax,ymax\n"
+                "d_sl.png,street light broken,4,4,42,42\n"
+                "d_tl.png,traffic light broken,4,4,42,42\n"
+                "d_crack.png,Crack-damage-hole,4,4,42,42\n",
+                encoding="utf-8",
+            )
+
+            # StreetView-Waste: Overflow -> WASTE, Yellow container -> OTHER rubbish_container.
+            sv = raw / "streetview_waste"
+            _write_textured_png(sv / "track_04_frame_0001.png", 130, 48, 48)
+            _write_textured_png(sv / "track_04_frame_0002.png", 131, 48, 48)
+            (sv / "labels.csv").write_text(
+                "filename,class\n"
+                "track_04_frame_0001.png,Overflow\n"
+                "track_04_frame_0002.png,Yellow\n",
+                encoding="utf-8",
+            )
+
+            # TACO v12 (no_augmentation=True): single .rf. file stays verified_original.
+            taco = raw / "roboflow_taco_v12"
+            _write_textured_png(taco / "taco01_jpg.rf.abcdef123456.png", 140, 48, 48)
+            (taco / "labels.csv").write_text(
+                "filename,class\ntaco01_jpg.rf.abcdef123456.png,Clear plastic bottle\n",
+                encoding="utf-8",
+            )
+
+            # Uncertain multi-.rf. variants on a source without no_augmentation=True -> excluded.
+            il = raw / "roboflow_illegal_dumping"
+            _write_textured_png(il / "pile_jpg.rf.11111111.png", 150, 48, 48)
+            _write_textured_png(il / "pile_jpg.rf.22222222.png", 151, 48, 48)
+            (il / "labels.csv").write_text(
+                "filename,class\n"
+                "pile_jpg.rf.11111111.png,rubbish\n"
+                "pile_jpg.rf.22222222.png,rubbish\n",
+                encoding="utf-8",
+            )
+
+            recs = parse_all_sources(sources, raw, mapping, cfg)
+            recs = validate_records(recs, raw, cfg, require_pillow=False)
+            recs = detect_duplicates(recs, raw, cfg)
+            recs = assign_incident_groups(recs, sources=sources, config=cfg)
+            recs = apply_quarantine_rules(recs, sources, cfg)
+            recs = assign_grouped_splits(recs, cfg)
+            by_fn = {r.filename: r for r in recs}
+
+            # Smartathon quarantine preserves original category (never auto-relabeled to OTHER!).
+            self.assertEqual(by_fn["sm_waste.png"].split, "quarantined")
+            self.assertEqual(by_fn["sm_waste.png"].category, "WASTE")
+            self.assertEqual(by_fn["sm_light.png"].split, "quarantined")
+            self.assertEqual(by_fn["sm_light.png"].category, "STREETLIGHT")
+            self.assertIn(by_fn["sm_pothole.png"].split, ("train", "val", "test"))
+
+            # Mendeley folder parsing & augmented folder exclusion.
+            self.assertEqual(by_fn["m_dump.png"].category, "WASTE")
+            self.assertEqual(by_fn["m_clean.png"].category, "OTHER")
+            self.assertEqual(by_fn["m_clean.png"].hard_negative_subtype, "clean_urban_scene")
+            self.assertEqual(by_fn["m_aug.png"].augmentation_provenance, "source_augmented_folder")
+            self.assertEqual(by_fn["m_aug.png"].split, "excluded")
+
+            # Traffic light vs streetlight distinction + Crack-damage-hole quarantine.
+            self.assertEqual(by_fn["d_sl.png"].category, "STREETLIGHT")
+            self.assertEqual(by_fn["d_tl.png"].category, "OTHER")
+            self.assertEqual(by_fn["d_tl.png"].hard_negative_subtype, "traffic_light")
+            self.assertEqual(by_fn["d_crack.png"].split, "quarantined")
+            self.assertEqual(by_fn["d_crack.png"].category, "POTHOLE")
+
+            # StreetView-Waste overflow vs ordinary bin + sequence frame grouping.
+            self.assertEqual(by_fn["track_04_frame_0001.png"].category, "WASTE")
+            self.assertEqual(by_fn["track_04_frame_0002.png"].category, "OTHER")
+            self.assertEqual(by_fn["track_04_frame_0002.png"].hard_negative_subtype, "rubbish_container")
+            self.assertEqual(extract_sequence_key("track_04_frame_0001"), "track_04")
+            self.assertEqual(
+                by_fn["track_04_frame_0001.png"].incident_group_id,
+                by_fn["track_04_frame_0002.png"].incident_group_id,
+            )
+            self.assertEqual(
+                by_fn["track_04_frame_0001.png"].split,
+                by_fn["track_04_frame_0002.png"].split,
+            )
+
+            # TACO v12 single .rf. is verified_original; multi-.rf. uncertain variants excluded.
+            self.assertEqual(by_fn["taco01_jpg.rf.abcdef123456.png"].augmentation_provenance, "verified_original")
+            self.assertEqual(by_fn["pile_jpg.rf.11111111.png"].augmentation_provenance, "uncertain_roboflow_augmentation")
+            self.assertEqual(by_fn["pile_jpg.rf.11111111.png"].split, "excluded")
+            self.assertEqual(by_fn["pile_jpg.rf.22222222.png"].split, "excluded")
+
+            # Contact sheets (HTML/JSON index works even without Pillow).
+            cs_res = generate_contact_sheets(recs, raw, root / "sheets", render_images=False)
+            self.assertGreater(cs_res["sheet_count"], 0)
+            self.assertTrue(Path(cs_res["index_html"]).is_file())
+            self.assertTrue(Path(cs_res["index_json"]).is_file())
+
+            # QA queue export & human decisions: APPROVE / REJECT / UNCERTAIN / RELABEL.
+            qa_csv, qa_count = export_qa_review_queue(recs, root / "qa", audit_sample_per_bucket=5)
+            self.assertGreaterEqual(qa_count, 3)
+            with qa_csv.open("r", encoding="utf-8") as handle:
+                qa_rows = list(csv.DictReader(handle))
+
+            for row in qa_rows:
+                if row["record_id"] == by_fn["sm_waste.png"].record_id:
+                    row["qa_decision"] = "APPROVE"
+                    row["reviewer_id"] = "marouane"
+                elif row["record_id"] == by_fn["sm_light.png"].record_id:
+                    row["qa_decision"] = "UNCERTAIN"
+                    row["reviewer_id"] = "yazid"
+                elif row["record_id"] == by_fn["d_crack.png"].record_id:
+                    row["qa_decision"] = "REJECT"
+                    row["reviewer_id"] = "marouane"
+
+            qa_done = root / "qa" / "done.csv"
+            with qa_done.open("w", encoding="utf-8", newline="") as handle:
+                w = csv.DictWriter(handle, fieldnames=list(qa_rows[0].keys()))
+                w.writeheader()
+                w.writerows(qa_rows)
+
+            updated, qa_summary = apply_qa_decisions(recs, [qa_done], mapping)
+            self.assertEqual(qa_summary["applied_decisions"], {"APPROVE": 1, "REJECT": 1, "UNCERTAIN": 1})
+            updated = assign_grouped_splits(updated, cfg)
+            by_fn2 = {r.filename: r for r in updated}
+            self.assertIn(by_fn2["sm_waste.png"].split, ("train", "val", "test"))
+            self.assertEqual(by_fn2["sm_light.png"].split, "quarantined")
+            self.assertEqual(by_fn2["sm_light.png"].category, "STREETLIGHT")  # NEVER auto-relabeled to OTHER!
+            self.assertEqual(by_fn2["d_crack.png"].split, "excluded")
+
+            # Training-only crops: strictly split == 'train', zero val/test/quarantined leakage.
+            crop_res = export_training_crops(updated, raw, root / "crops", write_images=False)
+            crop_lines = [
+                json.loads(line)
+                for line in Path(crop_res["jsonl_path"]).read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            for crop in crop_lines:
+                self.assertEqual(crop["split"], "train")
+                self.assertIn(crop["category"], ("POTHOLE", "WASTE", "STREETLIGHT"))
+
+    def test_source_bias_reporting(self) -> None:
+        sources = load_sources()
+        mapping = load_class_mapping()
+        cfg = _test_config(dataset_version="v2", apply_target_caps=False, source_bias_warning_threshold=0.75)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw"
+            kg = raw / "kaggle_annotated_potholes_severity"
+            rows = []
+            for i in range(12):
+                fn = f"p_{i:02d}.png"
+                _write_textured_png(kg / fn, 300 + i, 32, 32)
+                rows.append((fn, "minor_pothole"))
+            with (kg / "labels.csv").open("w", encoding="utf-8", newline="") as handle:
+                w = csv.writer(handle)
+                w.writerow(["filename", "class"])
+                w.writerows(rows)
+
+            recs = parse_all_sources(sources, raw, mapping, cfg)
+            recs = validate_records(recs, raw, cfg, require_pillow=False)
+            recs = detect_duplicates(recs, raw, cfg)
+            recs = assign_incident_groups(recs, sources=sources, config=cfg)
+            recs = assign_grouped_splits(recs, cfg)
+            stats = compute_dataset_stats(recs, cfg, sources)
+
+            self.assertEqual(stats["source_share_by_category"]["POTHOLE"]["kaggle_annotated_potholes_severity"], 1.0)
+            self.assertTrue(any("POTHOLE" in w for w in stats["source_bias_warnings"]))
+            md = render_dataset_report_md(stats)
+            self.assertIn("## Source Distribution by Category", md)
+            self.assertIn("## Source Distribution by Split", md)
+            self.assertIn("### Dataset-Source Bias Warnings", md)
 
 
 if __name__ == "__main__":

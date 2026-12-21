@@ -12,30 +12,34 @@ For team execution, dataset files and generated manifests are stored in Google D
 CivicSignal/datasets/
   raw/
     smartathon_visual_pollution/
-    rdd2022/
     kaggle_annotated_potholes_severity/
     roboflow_illegal_dumping/
     roboflow_damaged_lights/
-  v1/
-    source_inventory.json
-    source_inventory.csv
+    roboflow_taco_v12/
+    mendeley_illegal_dumping_bangladesh/
+    roboflow_damages_detection/
+    roboflow_annotated_potholes_kaggle/
+    streetview_waste/
+    mapillary_vistas_v2/
+    rdd2022/                 # skipped by default in v2; preserved if already present
+  v1/                        # preserved v1 outputs
+  v2/                        # separate v2 quality & expansion outputs
+    source_inventory.{json,csv}
     acquisition_log.json
-    manifest_all.jsonl
-    manifest_all.csv
-    train.csv
-    train.jsonl
-    val.csv
-    val.jsonl
-    test.csv
-    test.jsonl
+    manifest_all.{jsonl,csv}
+    train.{jsonl,csv}
+    val.{jsonl,csv}
+    test.{jsonl,csv}
+    quarantined.csv
     multi_target_conflicts.csv
     dataset_stats.json
     dataset_report.md
     run_metadata.json
     manifests_checksums.sha256
+    contact_sheets/
+    annotation_qa/
+    train_crops/             # optional training-only crops
     severity_review/
-      severity_review_queue.csv
-      severity_label_studio_tasks.json
 ```
 
 Record dataset provenance, verified license statuses, and class mapping adjustments in [ai-service/training/dataset_prep/configs/](../training/dataset_prep/configs/).
