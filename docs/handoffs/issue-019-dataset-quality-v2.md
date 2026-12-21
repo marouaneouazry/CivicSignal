@@ -1,7 +1,7 @@
 # Issue 019 — Dataset quality audit & expansion (v2)
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/19 (follow-up to merged PR #60)
-- PR URL (branch/compare until opened; update afterward): pending (branch `chore/dataset-quality` -> `develop`)
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/62
 - Responsible developer / reviewer: Both (@marouaneouazry & @yazidixon per `docs/TEAM.md`); reviewer requested on PR
 - Branch and base develop SHA: `chore/dataset-quality` based on `origin/develop` (`ac0af8c80fd56c262811e0e6e2d464837e859e97`)
 - Status and date (verify live): Ready for review (v2 pipeline extensions, source expansion, quarantine/QA, visual contact sheets, source-bias reporting, training-only crops, v2 Colab notebook, and 17 unit tests complete; live Colab execution pending) — 2026-12-21
@@ -104,9 +104,13 @@ Extends the existing offline pipeline (`ai-service/training/dataset_prep/`) with
 - **Live dataset downloads:** Not executed locally (require Colab Secrets `ROBOFLOW_API_KEY`, `KAGGLE_USERNAME`/`KAGGLE_KEY`, optional `HF_TOKEN`, manual Mendeley download, and manual StreetView-Waste GDPR registration).
 - **Java / Angular / RabbitMQ local suites:** Executed by GitHub Actions CI on the PR.
 
-### CI runs
+### CI runs (PR #62, commit `0372ca4`, 2026-12-21, 10/10 passed)
 
-- Pending PR creation (update below once GitHub Actions finishes).
+- **Python CI (`FastAPI checks and HTTP smoke test`):** `pass` (11s — runs `pip check`, `compileall -q app tests training`, 17 `test_dataset_prep.py` unit tests, and Uvicorn `test_health.py` smoke test) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50885855906/job/157069156227
+- **Angular CI (`Angular build and unit tests`):** `pass` (37s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50885855936/job/157069156955
+- **Java CI (all 6 Maven services):** `pass` — https://github.com/marouaneouazry/CivicSignal/actions/runs/50885855847 (`api-gateway` 21s, `auth-service` 1m35s, `eureka-server` 14s, `notification-service` 1m18s, `report-service` 1m21s, `workflow-service` 1m31s)
+- **RabbitMQ CI (`contracts-and-broker`):** `pass` (1m4s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50885855820/job/157069156296
+- **GitGuardian Security Checks:** `pass` (1s)
 
 ## Security and privacy
 
