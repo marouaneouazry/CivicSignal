@@ -1,7 +1,7 @@
 # Issue 019 — Dataset deduplication, provenance, balanced sampling & readiness gate (v2.1)
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/19 (follow-up to merged PRs #60 and #62)
-- PR URL (branch/compare until opened; update afterward): pending (branch `fix/dataset-deduplication` -> `develop`)
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/63
 - Responsible developer / reviewer: Both (@marouaneouazry & @yazidixon per `docs/TEAM.md`); reviewer requested on PR
 - Branch and base develop SHA: `fix/dataset-deduplication` based on `origin/develop` (`d4b53881446c7639f5b34452ab1d962b7217b759`)
 - Status and date (verify live): Ready for review (deduplication root causes fixed, provenance/diagnostics/balanced sampling/readiness gate/streetlight fault plausibility checks implemented, 24 tests passing, v2.1 Colab rerun notebook ready; real Drive rerun pending in Colab) — 2026-12-21
@@ -95,9 +95,13 @@ Addresses critical dataset-selection failures observed in real Google Colab v2 e
 - **Pillow decoding/rendering:** Pillow is not installed locally; executes in Colab with `requirements-dataset.txt`.
 - **Java / Angular / RabbitMQ suites:** Executed by GitHub Actions CI on the PR.
 
-### CI runs
+### CI runs (PR #63, commit `10bdf43`, 2026-12-21, 10/10 passed)
 
-- Pending PR creation (update below once GitHub Actions completes).
+- **Python CI (`FastAPI checks and HTTP smoke test`):** `pass` (17s — runs `pip check`, `compileall -q app tests training`, all 24 `test_dataset_prep.py` unit/regression tests, and Uvicorn `test_health.py` smoke test) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50907553291/job/157143554231
+- **Angular CI (`Angular build and unit tests`):** `pass` (40s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50907553482/job/157143554530
+- **Java CI (all 6 Maven services):** `pass` — https://github.com/marouaneouazry/CivicSignal/actions/runs/50907553476 (`api-gateway` 23s, `auth-service` 1m18s, `eureka-server` 12s, `notification-service` 1m12s, `report-service` 1m43s, `workflow-service` 2m18s)
+- **RabbitMQ CI (`contracts-and-broker`):** `pass` (1m4s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50907553376/job/157143554228
+- **GitGuardian Security Checks:** `pass` (1s)
 
 ## Security and privacy
 
