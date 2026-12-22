@@ -10,9 +10,53 @@
   <p role="alert">Contenu citoyen indisponible : {{reportError()}}</p>
   <button type="button" (click)="refreshReportPhotos()">{{ copy.photos.retryReport }}</button>
 }@else{<p role="status">Chargement du contenu citoyen…</p>}
-<dl><dt>Statut</dt><dd>{{labels[r.detail.status]}}</dd><dt>Catégorie</dt><dd>{{r.detail.categoryCode||'—'}}</dd><dt>Gravité</dt><dd>{{severityLabels[r.detail.severity||'']||'—'}}</dd><dt>Priorité</dt><dd>{{r.detail.priority||'—'}}</dd></dl>
+<dl><dt>Statut</dt><dd>{{labels[r.detail.status]}}</dd><dt i18n>{{copy.analysis.citizenCategory}}</dt><dd>{{citizenCategoryCode()||'—'}}</dd><dt i18n>{{copy.analysis.validatedCategory}}</dt><dd>{{r.detail.categoryCode||'—'}}</dd><dt>Gravité</dt><dd>{{severityLabels[r.detail.severity||'']||'—'}}</dd><dt>Priorité</dt><dd>{{r.detail.priority||'—'}}</dd></dl>
 @if(r.assignment;as a){<h2>Affectation actuelle</h2><dl><dt>Agent</dt><dd>{{a.agentId}}</dd><dt>Service</dt><dd>{{a.departmentId}}</dd><dt>Échéance</dt><dd>{{a.dueDate||'—'}}</dd></dl>}</article>
-<article class="card stack"><h2>Analyse assistée</h2>@if(r.detail.analysis;as a){<dl><dt>Catégorie proposée</dt><dd>{{a.predictedCategory.code}} ({{a.predictedCategory.confidence * 100 | number:'1.0-0'}} %)</dd><dt>Gravité proposée</dt><dd>{{severityLabels[a.predictedSeverity.level]}} ({{a.predictedSeverity.confidence * 100 | number:'1.0-0'}} %)</dd><dt>Modèle</dt><dd>{{a.modelVersion}}</dd><dt>Doublons possibles</dt><dd>{{a.similarReports.length}}</dd></dl>}@else{<p>Aucune analyse disponible.</p>}</article></div>
+<article class="card stack"><h2 i18n>Analyse assistée</h2>@if(r.detail.analysis;as a){
+  @if(hasCategoryDisagreement()){<p role="status" class="alert-disagreement" i18n>{{copy.analysis.disagreementAlert}}</p>}
+  <dl>
+    <dt i18n>{{copy.analysis.citizenCategory}}</dt><dd>{{citizenCategoryCode()||'—'}}</dd>
+    <dt i18n>{{copy.analysis.aiCategory}}</dt>
+    <dd>{{a.predictedCategory.code}} ({{a.predictedCategory.confidence * 100 | number:'1.0-0'}} %)@if(a.predictedCategory.code==='OTHER'){ · <span i18n>{{copy.analysis.otherModelOnly}}</span>}</dd>
+    <dt i18n>{{copy.analysis.severityHeading}}</dt>
+    <dd>
+      @if(a.predictedSeverity;as sev){
+        {{severityLabels[sev.level]||sev.level}}@if(sev.confidence!==null && sev.confidence!==undefined){ ({{sev.confidence * 100 | number:'1.0-0'}} %)}@else{ · <span i18n>{{copy.analysis.severityUncalibrated}}</span>}
+      }@else{
+        <span i18n>{{copy.analysis.severityUnavailable}}</span>
+      }
+    </dd>
+    @if(a.severityAssessment;as sa){
+      @if(sa.observableDamage){<dt i18n>{{copy.analysis.observableDamage}}</dt><dd>{{sa.observableDamage}}</dd>}
+      @if(sa.justification){<dt i18n>{{copy.analysis.justification}}</dt><dd>{{sa.justification}}</dd>}
+      @if(sa.recommendedIntervention){<dt i18n>{{copy.analysis.intervention}}</dt><dd>{{sa.recommendedIntervention}}</dd>}
+      @if(sa.uncertaintyNotes || sa.missingInformation?.length){
+        <dt i18n>{{copy.analysis.uncertainty}}</dt>
+        <dd>@if(sa.uncertaintyNotes){<p>{{sa.uncertaintyNotes}}</p>}@if(sa.missingInformation?.length){<ul>@for(m of sa.missingInformation;track m){<li>{{m}}</li>}</ul>}</dd>
+      }
+    }
+    <dt>Modèle</dt><dd>{{a.modelVersion}}</dd>
+    <dt>Doublons possibles</dt><dd>{{a.similarReports.length}}</dd>
+  </dl>
+  @if(a.costEstimate;as cost){
+    <div class="stack">
+      <h3 i18n>{{copy.analysis.costHeading}}</h3>
+      @if(cost.available){
+        <p><strong>{{cost.minimum}} – {{cost.maximum}} {{cost.currency}}</strong>@if(cost.catalogVersion){ ({{cost.catalogVersion}})}</p>
+        @if(cost.isDemonstrationEstimate || !cost.approvedBudget){<p class="muted" i18n>{{copy.analysis.costDemoNotice}}</p>}
+        @if(cost.itemizedBreakdown?.length){
+          <ul>@for(line of cost.itemizedBreakdown;track line.itemCode){<li>{{line.label}} ({{line.quantityMin}}–{{line.quantityMax}} {{line.unit}}) : {{line.subtotalMin}}–{{line.subtotalMax}} {{cost.currency}}</li>}</ul>
+        }
+      }@else{
+        <p class="muted" i18n>{{copy.analysis.costUnavailable}}</p>
+      }
+      @if(cost.informationRequiringConfirmation?.length){
+        <p class="muted" i18n>{{copy.analysis.costAssumptions}}</p>
+        <ul>@for(info of cost.informationRequiringConfirmation;track info){<li>{{info}}</li>}</ul>
+      }
+    </div>
+  }
+}@else{<p>Aucune analyse disponible.</p>}</article></div>
 @if(feedback()){<p role="status">{{feedback()}}</p>}@if(actionError()){<p role="alert">{{actionError()}}</p><button (click)="load()">Recharger le dossier</button>}
 @if(optionsError()){<p role="alert">{{optionsError()}}</p>}
 @if(api.manager()&&r.detail.status==='UNDER_ANALYSIS'){

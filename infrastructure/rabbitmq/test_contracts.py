@@ -91,7 +91,23 @@ class ContractsTest(unittest.TestCase):
         msg = fixture("ReportCreated")
         msg["futureEnvelopeField"] = "optional"
         msg["data"]["futurePayloadField"] = True
+        msg["data"]["citizenCategoryCode"] = "POTHOLE"
         VALIDATOR.validate(msg)
+
+    def test_hybrid_ai_nullable_severity_and_uncalibrated_assisted_severity(self):
+        # 1. Unavailable severity (null) + null embedding (never invented!)
+        no_sev = fixture("AIAnalysisCompleted")
+        no_sev["data"]["predictedSeverity"] = None
+        no_sev["data"]["imageEmbeddingReference"] = None
+        no_sev["data"]["citizenCategoryCode"] = "WASTE"
+        no_sev["data"]["requiresManualReview"] = True
+        VALIDATOR.validate(no_sev)
+
+        # 2. Gemini assisted severity without calibrated probability (confidence: null)
+        assisted = fixture("AIAnalysisCompleted")
+        assisted["data"]["predictedSeverity"] = {"level": "HIGH", "confidence": None, "calibrated": False, "provider": "gemini"}
+        assisted["data"]["imageEmbeddingReference"] = None
+        VALIDATOR.validate(assisted)
 
 
 if __name__ == "__main__":

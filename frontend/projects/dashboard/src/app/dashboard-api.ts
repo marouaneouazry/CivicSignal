@@ -12,13 +12,79 @@ export interface User { id:string; firstName:string; lastName:string; enabled:bo
 export interface Page<T> { items:T[]; page:number; size:number; totalItems:number; totalPages:number }
 export interface Category { code:string; label:string; active:boolean }
 export interface Assignment { id:string; caseId:string; reportId:string; departmentId:string; agentId:string; assignedAt:string; dueDate?:string }
-export interface Case { id:string; reportId:string; categoryCode?:string; severity?:string; priority?:string; status:string; validatedAt?:string; analysis?: { predictedCategory:{code:string;confidence:number}; predictedSeverity:{level:string;confidence:number}; similarReports:{reportId:string}[]; modelVersion:string; analysisDate:string } }
+export interface CategoryDisagreement {
+  hasCitizenSelection: boolean;
+  citizenCategoryCode?: string | null;
+  predictedCategoryCode: string;
+  disagreement: boolean;
+  disagreementType: string;
+}
+export interface SeverityAssessment {
+  severity?: string | null;
+  status: string;
+  provider?: string;
+  model?: string | null;
+  isTemporaryAssistedProvider?: boolean;
+  calibratedProbability?: boolean;
+  observableDamage?: string | null;
+  justification?: string | null;
+  recommendedIntervention?: string | null;
+  interventionType?: string | null;
+  missingInformation?: string[];
+  uncertaintyNotes?: string | null;
+  requiresManualReview?: boolean;
+}
+export interface CostEstimateLine {
+  costCategory: string;
+  itemCode: string;
+  label: string;
+  unit: string;
+  quantityMin: number;
+  quantityMax: number;
+  unitPriceMin: string;
+  unitPriceMax: string;
+  subtotalMin: string;
+  subtotalMax: string;
+  assumption?: string;
+}
+export interface CostEstimate {
+  available: boolean;
+  currency: string;
+  minimum?: string | null;
+  maximum?: string | null;
+  source?: string | null;
+  catalogVersion?: string | null;
+  catalogType?: string | null;
+  isDemonstrationEstimate?: boolean;
+  authoritativeMarketPrices?: boolean;
+  approvedBudget?: boolean;
+  manualValidationStatus?: string;
+  interventionLabel?: string;
+  itemizedBreakdown?: CostEstimateLine[];
+  quantityAssumptions?: string[];
+  unitPriceAssumptions?: string[];
+  informationRequiringConfirmation?: string[];
+}
+export interface CaseAnalysis {
+  predictedCategory: { code: string; confidence: number };
+  predictedSeverity?: { level: string; confidence?: number | null; calibrated?: boolean; provider?: string } | null;
+  similarReports: { reportId: string }[];
+  modelVersion: string;
+  analysisDate: string;
+  citizenCategoryCode?: string | null;
+  categoryDisagreement?: CategoryDisagreement | null;
+  severityAssessment?: SeverityAssessment | null;
+  costEstimate?: CostEstimate | null;
+  requiresManualReview?: boolean;
+  manualReviewReasons?: string[];
+}
+export interface Case { id:string; reportId:string; categoryCode?:string; severity?:string; priority?:string; status:string; validatedAt?:string; analysis?: CaseAnalysis }
 export interface CaseRow { detail:Case; assignment?:Assignment; createdAt:string }
 export interface Stats { totals:Record<string,number>; byStatus:Record<string,number>; byCategory:Record<string,number>; byDay:Record<string,number> }
 export interface Department { id:string; name:string; active:boolean }
 export interface EligibleAgent { id: string; firstName: string; lastName: string }
 export interface ReportPhoto { id:string; fileName:string; downloadUrl:string; expiresAt:string }
-export interface ReportDetail { description:string; latitude:number; longitude:number; attachments:ReportPhoto[] }
+export interface ReportDetail { description:string; categoryCode?:string; citizenCategoryCode?:string; latitude:number; longitude:number; attachments:ReportPhoto[] }
 export interface CaseComment { id:string; message:string; authorId:string; createdAt:string }
 interface Session { accessToken:string }
 export function errorText(error:unknown):string {

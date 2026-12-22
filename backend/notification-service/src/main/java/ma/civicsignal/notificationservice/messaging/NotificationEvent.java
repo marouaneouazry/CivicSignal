@@ -20,7 +20,7 @@ record NotificationEvent(UUID id,UUID reportId,String type,UUID agentId,String s
    case "ReportAssigned" -> {route="workflow.assigned";agent=uuid(d,"agentId");uuid(d,"departmentId");if(d.hasNonNull("dueDate"))java.time.LocalDate.parse(str(d,"dueDate"));}
    case "ReportValidated" -> {route="workflow.validated";uuid(d,"validatedBy");str(d,"category");require(Set.of("LOW","MEDIUM","HIGH","CRITICAL").contains(str(d,"severity")));require(Set.of("P1","P2","P3","P4").contains(str(d,"priority")));}
    case "DuplicatesMerged" -> {route="workflow.duplicates.merged";require(d.path("mergedReportIds").isArray()&&!d.path("mergedReportIds").isEmpty());for(var v:d.path("mergedReportIds"))UUID.fromString(v.asText());}
-   case "AIAnalysisCompleted" -> {route="ai.analysis.completed";str(d.path("predictedCategory"),"code");str(d.path("predictedSeverity"),"level");str(d,"modelVersion");require(d.path("similarReports").isArray());}
+   case "AIAnalysisCompleted" -> {route="ai.analysis.completed";str(d.path("predictedCategory"),"code");require(d.has("predictedSeverity"));if(!d.get("predictedSeverity").isNull())str(d.get("predictedSeverity"),"level");str(d,"modelVersion");require(d.path("similarReports").isArray());}
    default -> throw new IllegalArgumentException("unsupported event");
   }
   require(producer.equals(type.equals("AIAnalysisCompleted")?"ai-service":"workflow-service"));

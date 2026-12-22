@@ -43,10 +43,21 @@ record WorkflowEvent(UUID id, UUID reportId, UUID correlationId, Trigger trigger
                 require(producer.equals("ai-service"));
                 route = "ai.analysis.completed"; trigger = ANALYSIS_COMPLETED;
                 var category = data.path("predictedCategory"); string(category, "code"); number(category, "confidence", 0, 1);
-                var severity = data.path("predictedSeverity");
-                require(Set.of("LOW", "MEDIUM", "HIGH", "CRITICAL").contains(string(severity, "level")));
-                number(severity, "confidence", 0, 1);
-                string(data, "imageEmbeddingReference"); string(data, "modelVersion");
+                require(data.has("predictedSeverity"));
+                var severity = data.get("predictedSeverity");
+                if (!severity.isNull()) {
+                    require(severity.isObject());
+                    require(Set.of("LOW", "MEDIUM", "HIGH", "CRITICAL").contains(string(severity, "level")));
+                    if (severity.has("confidence") && !severity.get("confidence").isNull()) {
+                        number(severity, "confidence", 0, 1);
+                    }
+                }
+                require(data.has("imageEmbeddingReference"));
+                var emb = data.get("imageEmbeddingReference");
+                if (!emb.isNull()) {
+                    require(emb.isTextual() && !emb.asText().isBlank());
+                }
+                string(data, "modelVersion");
                 require(data.path("possibleDuplicate").isBoolean());
                 var similar = data.path("similarReports"); require(similar.isArray());
                 for (var candidate : similar) {

@@ -99,8 +99,17 @@ public class WorkflowReviewService {
         if (rows.isEmpty()) return null;
         var envelope = json.readTree(rows.getFirst());
         var data = envelope.path("data");
-        return new Analysis(data.path("predictedCategory"), data.path("predictedSeverity"), data.path("similarReports"),
-                data.path("modelVersion").asText(), envelope.path("occurredAt").asText());
+        var severityNode = data.has("predictedSeverity") && !data.get("predictedSeverity").isNull()
+                ? data.get("predictedSeverity") : null;
+        var citizenCat = data.hasNonNull("citizenCategoryCode") ? data.get("citizenCategoryCode").asText() : null;
+        var disagreement = data.hasNonNull("categoryDisagreement") ? data.get("categoryDisagreement") : null;
+        var sevAssessment = data.hasNonNull("severityAssessment") ? data.get("severityAssessment") : null;
+        var costEstimate = data.hasNonNull("costEstimate") ? data.get("costEstimate") : null;
+        Boolean reqManual = data.hasNonNull("requiresManualReview") ? data.get("requiresManualReview").asBoolean() : null;
+        var reasons = data.hasNonNull("manualReviewReasons") ? data.get("manualReviewReasons") : null;
+        return new Analysis(data.path("predictedCategory"), severityNode, data.path("similarReports"),
+                data.path("modelVersion").asText(), envelope.path("occurredAt").asText(),
+                citizenCat, disagreement, sevAssessment, costEstimate, reqManual, reasons);
     }
     private Case view(UUID caseId) {
         var rows = db.query("""
@@ -139,10 +148,17 @@ public class WorkflowReviewService {
             return view(id);
         }
         var ai = analysis(c.reportId());
+        String aiCategory = (ai == null || ai.predictedCategory() == null || ai.predictedCategory().isNull())
+                ? null : ai.predictedCategory().path("code").asText(null);
+        if ("OTHER".equalsIgnoreCase(aiCategory)) {
+            aiCategory = null;
+        }
+        String aiSeverity = (ai == null || ai.predictedSeverity() == null || ai.predictedSeverity().isNull())
+                ? null : ai.predictedSeverity().path("level").asText(null);
         String category = input.categoryCode() != null ? text(input.categoryCode(), 64, true)
-                : c.category() != null ? c.category() : ai == null ? null : ai.predictedCategory().path("code").asText();
+                : c.category() != null ? c.category() : aiCategory;
         Severity severity = input.severity() != null ? input.severity()
-                : c.severity() != null ? c.severity() : ai == null ? null : enumValue(Severity.class, ai.predictedSeverity().path("level").asText());
+                : c.severity() != null ? c.severity() : enumValue(Severity.class, aiSeverity);
         if (category == null || severity == null) throw invalid("Category and severity are required for manual review");
         if (!directory.activeCategories(jwt.getTokenValue()).contains(category)) throw invalid("Category is not active");
         var rules = db.queryForList("SELECT base_priority FROM workflow.priority_rules WHERE category_code = ? AND severity = ?",

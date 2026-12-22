@@ -24,7 +24,11 @@ export class ReportDetailPage {
   async load(){const seq=++this.sequence;this.row.set(null);this.report.set(null);this.error.set('');this.reportError.set('');this.loading.set(true);
     try{const page=await this.api.cases({reportIdFilter:this.id,size:'1'});if(seq!==this.sequence)return;
       const row=page.items[0];if(!row){this.error.set('Dossier introuvable ou hors de votre périmètre.');return;}
-      this.row.set(row);const c=row.detail;this.category=c.categoryCode||c.analysis?.predictedCategory.code||'';this.severity=c.severity||c.analysis?.predictedSeverity.level||'';
+      this.row.set(row);const c=row.detail;
+      const aiCode=c.analysis?.predictedCategory.code;
+      const preselectAi=aiCode && aiCode!=='OTHER' ? aiCode : '';
+      this.category=c.categoryCode||preselectAi||'';
+      this.severity=c.severity||c.analysis?.predictedSeverity?.level||'';
       this.priority='';this.reason='';this.department=row.assignment?.departmentId||'';this.agent='';this.dueDate=row.assignment?.dueDate||'';
       void this.loadReport(this.id, seq);
     }catch(e){if(seq===this.sequence)this.error.set(errorText(e));}finally{if(seq===this.sequence)this.loading.set(false);}
@@ -54,6 +58,16 @@ export class ReportDetailPage {
   requestManualReview() {
     if (!this.api.manager() || this.row()?.detail.status !== 'UNDER_ANALYSIS') return;
     return this.action('POST', 'manual-review', undefined, 'Revue manuelle ouverte. Choisissez la catégorie et la gravité.');
+  }
+  citizenCategoryCode(): string | null {
+    return this.report()?.citizenCategoryCode || this.row()?.detail.analysis?.citizenCategoryCode || null;
+  }
+  hasCategoryDisagreement(): boolean {
+    const analysis = this.row()?.detail.analysis;
+    if (!analysis) return false;
+    if (analysis.categoryDisagreement) return analysis.categoryDisagreement.disagreement;
+    const citizen = this.citizenCategoryCode();
+    return !!citizen && citizen !== analysis.predictedCategory.code;
   }
   selectDepartment(department: string) { this.department=department; this.agent=''; }
   assign(){
