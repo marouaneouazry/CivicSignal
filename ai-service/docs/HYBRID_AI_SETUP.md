@@ -28,11 +28,15 @@ $env:AI_VERIFY_CHECKSUMS = "true"
 $env:AI_FAIL_FAST_ON_MISSING_MODEL = "true"
 
 # 2. Optional Gemini severity provider (DISABLED by default)
-$env:GEMINI_ENABLED = "false"          # Set "true" only when GEMINI_API_KEY is configured
-$env:GEMINI_API_KEY = ""               # Store in ignored local .env or PowerShell session only
-$env:GEMINI_MODEL = "gemini-2.5-flash"
+$env:GEMINI_ENABLED = "false"                # Set "true" only when GEMINI_API_KEY is configured
+$env:GEMINI_MODEL = "gemini-3.5-flash-lite"  # Verified with google-genai>=1.0; gemini-2.5-flash may return 404 for new keys
 $env:GEMINI_TIMEOUT_SECONDS = "20"
 $env:GEMINI_MAX_RETRIES = "2"
+
+# Safe PowerShell 5.1 key capture (never echo, never commit, and verify length > 20):
+# $sec = Read-Host -AsSecureString "Enter GEMINI_API_KEY"
+# $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", $sec).Password.Trim()
+# Write-Host "GEMINI_API_KEY length:" $env:GEMINI_API_KEY.Length
 
 # 3. Local MAD cost catalog (optional override; defaults to bundled demonstration synthetic catalog)
 $env:AI_COST_CATALOG_PATH = ""

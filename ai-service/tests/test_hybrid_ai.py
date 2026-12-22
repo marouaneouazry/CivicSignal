@@ -37,8 +37,13 @@ from app.cost_estimation import CostCatalog, LocalCostEstimator  # noqa: E402
 from app.errors import AIProblemError  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.model_runtime import ClassificationModelRuntime, evaluate_category_disagreement  # noqa: E402
-from app.settings import AISettings, DEFAULT_COST_CATALOG_PATH  # noqa: E402
-from app.severity import GeminiSeverityProvider  # noqa: E402
+from app.settings import AISettings, DEFAULT_COST_CATALOG_PATH, DEFAULT_GEMINI_MODEL  # noqa: E402
+from app.severity import (  # noqa: E402
+    GeminiEmptyResponseError,
+    GeminiSchemaError,
+    GeminiSeverityProvider,
+    build_gemini_response_schema,
+)
 from app.worker import AIAnalysisWorker, EventLedger  # noqa: E402
 
 from tests.test_inference import create_disposable_bundle  # noqa: E402
@@ -277,7 +282,7 @@ class GeminiSeverityAndCostTests(unittest.TestCase):
         self.assertNotIn(b"SecretCameraMake", captured_imgs[0])
         self.assertNotIn("test@example.com", captured_prompts[0])
 
-        # Malformed JSON -> MALFORMED_RESPONSE fallback
+        # Malformed JSON -> MALFORMED_JSON fallback (distinguished from schema/validation errors)
         bad_prov = GeminiSeverityProvider(cfg, generate_fn=lambda _i, _p, _s: "{not valid json")
         r_bad = bad_prov.assess(
             images_bytes=[img],
@@ -287,8 +292,83 @@ class GeminiSeverityAndCostTests(unittest.TestCase):
             external_approval_basis="SYNTHETIC_FIXTURE",
         )
         self.assertIsNone(r_bad["severity"])
-        self.assertEqual(r_bad["status"], "MALFORMED_RESPONSE")
+        self.assertEqual(r_bad["status"], "MALFORMED_JSON")
+        self.assertEqual(r_bad["failureStage"], "json_parsing")
         self.assertTrue(r_bad["requiresManualReview"])
+
+        # Empty response -> EMPTY_RESPONSE fallback
+        empty_prov = GeminiSeverityProvider(cfg, generate_fn=lambda _i, _p, _s: "   ")
+        r_empty = empty_prov.assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.9,
+            external_processing_approved=True,
+            external_approval_basis="SYNTHETIC_FIXTURE",
+        )
+        self.assertIsNone(r_empty["severity"])
+        self.assertEqual(r_empty["status"], "EMPTY_RESPONSE")
+        self.assertEqual(r_empty["failureStage"], "response_extraction")
+
+        # Valid JSON failing strict local Pydantic validation -> VALIDATION_FAILED (sanitized field path)
+        invalid_payload = json.dumps({"severity": "EXTREME_INVALID", "sufficient_evidence": True})
+        val_prov = GeminiSeverityProvider(cfg, generate_fn=lambda _i, _p, _s: invalid_payload)
+        r_val = val_prov.assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.9,
+            external_processing_approved=True,
+            external_approval_basis="SYNTHETIC_FIXTURE",
+        )
+        self.assertIsNone(r_val["severity"])
+        self.assertEqual(r_val["status"], "VALIDATION_FAILED")
+        self.assertEqual(r_val["diagnosticCode"], "PYDANTIC_VALIDATION_FAILED")
+        self.assertEqual(r_val["failureStage"], "local_validation")
+        self.assertIn("severity", r_val["diagnosticDetail"])
+        self.assertNotIn("EXTREME_INVALID", r_val["diagnosticDetail"])
+
+        # SDK request schema conversion error -> INVALID_SCHEMA (never misreported as MALFORMED_JSON)
+        def fake_schema_err(_i: list[bytes], _p: str, _s: str) -> str:
+            raise GeminiSchemaError("exclusiveMinimum forbidden")
+
+        r_schema = GeminiSeverityProvider(cfg, generate_fn=fake_schema_err).assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.9,
+            external_processing_approved=True,
+            external_approval_basis="SYNTHETIC_FIXTURE",
+        )
+        self.assertIsNone(r_schema["severity"])
+        self.assertEqual(r_schema["status"], "INVALID_SCHEMA")
+        self.assertEqual(r_schema["diagnosticCode"], "SDK_SCHEMA_CONVERSION_ERROR")
+        self.assertEqual(r_schema["failureStage"], "request_schema")
+
+        # HTTP 404 model unavailable -> PROVIDER_ERROR with PROVIDER_MODEL_NOT_FOUND diagnostic
+        def fake_404(_i: list[bytes], _p: str, _s: str) -> str:
+            raise RuntimeError("404 NOT_FOUND models/gemini-2.5-flash is not found")
+
+        r_404 = GeminiSeverityProvider(cfg, generate_fn=fake_404).assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.9,
+            external_processing_approved=True,
+            external_approval_basis="SYNTHETIC_FIXTURE",
+        )
+        self.assertIsNone(r_404["severity"])
+        self.assertEqual(r_404["status"], "PROVIDER_ERROR")
+        self.assertEqual(r_404["diagnosticCode"], "PROVIDER_MODEL_NOT_FOUND")
+        self.assertEqual(r_404["failureStage"], "api_call")
+
+        # Optional markdown ```json fence is cleanly parsed when valid
+        fenced_prov = GeminiSeverityProvider(cfg, generate_fn=lambda _i, _p, _s: f"```json\n{_valid_gemini_json(severity='MEDIUM')}\n```")
+        r_fenced = fenced_prov.assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.9,
+            external_processing_approved=True,
+            external_approval_basis="SYNTHETIC_FIXTURE",
+        )
+        self.assertEqual(r_fenced["status"], "ASSESSED")
+        self.assertEqual(r_fenced["severity"], "MEDIUM")
 
         # Quota / 429 -> PROVIDER_QUOTA_EXCEEDED without retrying
         calls = {"n": 0}
@@ -382,6 +462,42 @@ class GeminiSeverityAndCostTests(unittest.TestCase):
         self.assertIsNone(r_bad_basis["severity"])
         self.assertEqual(r_bad_basis["status"], "EXTERNAL_PROCESSING_NOT_APPROVED")
         self.assertEqual(invoked["n"], 0)
+
+    def test_sdk_response_schema_converts_and_serializes_without_exclusive_minimum_error(self) -> None:
+        """Regression test for google-genai SDK t_schema + MLDev serialization compatibility."""
+        import types as pytypes
+
+        from google.genai import _transformers as genai_transformers
+        from google.genai import models as genai_models
+        from google.genai import types as genai_types
+
+        self.assertEqual(DEFAULT_GEMINI_MODEL, "gemini-3.5-flash-lite")
+        self.assertEqual(AISettings().gemini_model, "gemini-3.5-flash-lite")
+        schema = build_gemini_response_schema()
+        converted = genai_transformers.t_schema(None, schema)
+        self.assertIsInstance(converted, genai_types.Schema)
+
+        config = genai_types.GenerateContentConfig(
+            system_instruction="test",
+            response_mime_type="application/json",
+            response_schema=schema,
+            temperature=0.1,
+        )
+        fake_client = pytypes.SimpleNamespace(vertexai=False)
+        wire = genai_models._GenerateContentParameters_to_mldev(
+            fake_client,
+            {"model": "gemini-3.5-flash-lite", "contents": ["test"], "config": config},
+        )
+        gen_cfg = wire["generationConfig"]
+        self.assertEqual(gen_cfg["responseMimeType"], "application/json")
+        wire_schema = gen_cfg["responseSchema"]
+        dumped = json.dumps(
+            wire_schema,
+            default=lambda o: o.model_dump(by_alias=True, exclude_none=True),
+        )
+        self.assertNotIn("exclusiveMinimum", dumped)
+        self.assertIn("estimated_quantity_min", dumped)
+        self.assertIn("proposed_materials", dumped)
 
     def test_cost_estimation_mad_catalog_and_unavailable_cases(self) -> None:
         catalog = CostCatalog.load(DEFAULT_COST_CATALOG_PATH)

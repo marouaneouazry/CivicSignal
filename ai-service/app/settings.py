@@ -21,7 +21,7 @@ DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MiB (API-CONTRACTS.md & PhotoVali
 DEFAULT_MAX_TOTAL_UPLOAD_BYTES = 26 * 1024 * 1024  # 26 MiB (API-CONTRACTS.md)
 DEFAULT_MAX_IMAGE_PIXELS = 25_000_000  # 25M pixels (PhotoValidator.java)
 
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_COST_CATALOG_PATH = (
     Path(__file__).resolve().parent / "catalogs" / "morocco_indicative_unit_prices_demo.json"
 )
