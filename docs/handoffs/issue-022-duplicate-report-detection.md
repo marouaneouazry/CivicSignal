@@ -1,7 +1,7 @@
 # Issue 022 — Duplicate report detection (PostGIS, SHA-256, optional Gemini comparison, Workflow & Dashboard review)
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/22 (coordination comment: https://github.com/marouaneouazry/CivicSignal/issues/22#issuecomment-7965259322)
-- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/duplicates
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/73
 - Responsible developer / reviewer: `@marouaneouazry` / `@yazidixon`
 - Branch and base develop SHA: `feature/duplicates` based on `origin/develop` (`faf5374`, preserving PR #72 citizen map improvements)
 - Status and date (verify live): Ready for review — 2026-12-22
