@@ -3,6 +3,12 @@
 Pure-Python helpers (class mapping, parity math, metadata, checksums, and Model Card rendering)
 have zero external ML dependencies so they run cleanly in minimal CI environments.
 PyTorch / ONNX / ONNX Runtime imports are lazy inside GPU/Colab export functions.
+
+ONNX Runtime parity & runtime contract:
+- Explicitly configures ``CPUExecutionProvider`` and ``ORT_ENABLE_EXTENDED``.
+- Preserves both numerical tolerances of ``0.001`` (logits and calibrated probabilities).
+- Enforces finite-value checks and 100% agreement on argmax, ``OTHER`` routing, and
+  validation-selected confidence-threshold manual-review routing across the full validation split.
 """
 
 from __future__ import annotations
@@ -11,6 +17,8 @@ import datetime as dt
 import hashlib
 import inspect
 import json
+import math
+import platform
 import shutil
 import subprocess
 from pathlib import Path
@@ -23,10 +31,10 @@ from . import (
     MODEL_ONLY_CATEGORIES,
     REPORT_CATEGORIES,
 )
-from .config import ClassificationConfig
-from .dataset import SplitBundle
-from .metrics import apply_temperature_to_logits
-from .transforms import build_preprocessing_metadata
+from .config import ClassificationConfig, SAFE_ORT_OPTIMIZATION_LEVELS
+from .dataset import ManifestSample, SplitBundle, build_torch_dataset
+from .metrics import apply_temperature_to_logits, format_prediction_for_contract
+from .transforms import build_eval_transform, build_preprocessing_metadata
 
 
 def _sha256_file(path: Path) -> str:
@@ -51,6 +59,16 @@ def _detect_git_commit() -> str | None:
         return out or None
     except Exception:  # noqa: BLE001
         return None
+
+
+def resolve_ort_graph_optimization_level(ort_module: Any, level_name: str) -> Any:
+    """Map validated ONNX Runtime graph optimization level name to enum value."""
+    if level_name not in SAFE_ORT_OPTIMIZATION_LEVELS:
+        raise ValueError(
+            f"Unsupported or unsafe ONNX Runtime graph optimization level: {level_name!r}. "
+            f"Allowed: {SAFE_ORT_OPTIMIZATION_LEVELS}"
+        )
+    return getattr(ort_module.GraphOptimizationLevel, level_name)
 
 
 def build_class_mapping_artifact(config: ClassificationConfig) -> dict[str, Any]:
@@ -92,8 +110,11 @@ def verify_logit_parity(
     max_abs_diff_tol: float = 1e-3,
     prob_abs_diff_tol: float = 1e-3,
     temperature: float = 1.0,
+    confidence_threshold: float | None = None,
+    classes: tuple[str, ...] = CANONICAL_CLASS_ORDER,
+    model_version: str = "efficientnet_b0_cls_v1",
 ) -> dict[str, Any]:
-    """Pure-Python numerical parity check between PyTorch and ONNX model outputs."""
+    """Pure-Python numerical, finite-value, and routing parity verifier between PyTorch and ONNX."""
     if not pytorch_logits or len(pytorch_logits) != len(onnx_logits):
         raise ValueError(
             f"Logit batch length mismatch: pytorch={len(pytorch_logits)}, onnx={len(onnx_logits)}"
@@ -101,6 +122,11 @@ def verify_logit_parity(
 
     n = len(pytorch_logits)
     num_classes = len(pytorch_logits[0])
+    if num_classes != len(classes):
+        raise ValueError(f"Expected {len(classes)} class logits per row, got {num_classes}")
+
+    non_finite_pt = 0
+    non_finite_ox = 0
     max_logit_diff = 0.0
     sum_logit_diff = 0.0
     total_elements = 0
@@ -109,39 +135,122 @@ def verify_logit_parity(
         if len(pt_row) != num_classes or len(ox_row) != num_classes:
             raise ValueError("Inconsistent class dimension across logit rows")
         for a, b in zip(pt_row, ox_row):
-            diff = abs(float(a) - float(b))
-            max_logit_diff = max(max_logit_diff, diff)
-            sum_logit_diff += diff
-            total_elements += 1
+            fa = float(a)
+            fb = float(b)
+            pt_ok = math.isfinite(fa)
+            ox_ok = math.isfinite(fb)
+            if not pt_ok:
+                non_finite_pt += 1
+            if not ox_ok:
+                non_finite_ox += 1
+            if pt_ok and ox_ok:
+                diff = abs(fa - fb)
+                max_logit_diff = max(max_logit_diff, diff)
+                sum_logit_diff += diff
+                total_elements += 1
+
+    all_finite = (non_finite_pt == 0) and (non_finite_ox == 0)
+    effective_threshold = 0.60 if confidence_threshold is None else float(confidence_threshold)
+
+    if not all_finite:
+        return {
+            "passed": False,
+            "all_finite": False,
+            "non_finite_pytorch_count": non_finite_pt,
+            "non_finite_onnx_count": non_finite_ox,
+            "sample_count": n,
+            "num_classes": num_classes,
+            "temperature": round(float(temperature), 6),
+            "confidence_threshold": round(effective_threshold, 4),
+            "max_logit_abs_diff": None,
+            "mean_logit_abs_diff": None,
+            "max_prob_abs_diff": None,
+            "argmax_agreement_rate": 0.0,
+            "manual_review_routing_agreement_rate": 0.0,
+            "other_class_agreement_rate": 0.0,
+            "threshold_pass_agreement_rate": 0.0,
+            "routing_mismatch_count": n,
+            "tolerances": {
+                "max_abs_diff_tol": max_abs_diff_tol,
+                "prob_abs_diff_tol": prob_abs_diff_tol,
+            },
+        }
 
     pt_probs = apply_temperature_to_logits(pytorch_logits, temperature)
     ox_probs = apply_temperature_to_logits(onnx_logits, temperature)
 
     max_prob_diff = 0.0
     argmax_matches = 0
+    routing_matches = 0
+    other_matches = 0
+    threshold_matches = 0
+
     for pt_p, ox_p in zip(pt_probs, ox_probs):
+        if not all(math.isfinite(x) for x in pt_p) or not all(math.isfinite(x) for x in ox_p):
+            all_finite = False
+            continue
         for a, b in zip(pt_p, ox_p):
             max_prob_diff = max(max_prob_diff, abs(a - b))
+
         pt_top = max(range(num_classes), key=lambda i: pt_p[i])
         ox_top = max(range(num_classes), key=lambda i: ox_p[i])
         if pt_top == ox_top:
             argmax_matches += 1
 
+        pt_contract = format_prediction_for_contract(
+            pt_p,
+            model_version=model_version,
+            confidence_threshold=effective_threshold,
+            classes=classes,
+        )
+        ox_contract = format_prediction_for_contract(
+            ox_p,
+            model_version=model_version,
+            confidence_threshold=effective_threshold,
+            classes=classes,
+        )
+        if pt_contract["requiresManualReview"] == ox_contract["requiresManualReview"]:
+            routing_matches += 1
+        if (pt_contract["predictedCategory"]["code"] == "OTHER") == (
+            ox_contract["predictedCategory"]["code"] == "OTHER"
+        ):
+            other_matches += 1
+        if (pt_contract["predictedCategory"]["confidence"] >= effective_threshold) == (
+            ox_contract["predictedCategory"]["confidence"] >= effective_threshold
+        ):
+            threshold_matches += 1
+
     argmax_rate = argmax_matches / n
+    routing_rate = routing_matches / n
+    other_rate = other_matches / n
+    threshold_rate = threshold_matches / n
+    routing_mismatches = n - routing_matches
+
     passed = (
-        max_logit_diff <= max_abs_diff_tol
+        all_finite
+        and max_logit_diff <= max_abs_diff_tol
         and max_prob_diff <= prob_abs_diff_tol
         and argmax_matches == n
+        and routing_mismatches == 0
+        and other_matches == n
     )
     return {
         "passed": passed,
+        "all_finite": all_finite,
+        "non_finite_pytorch_count": non_finite_pt,
+        "non_finite_onnx_count": non_finite_ox,
         "sample_count": n,
         "num_classes": num_classes,
         "temperature": round(float(temperature), 6),
+        "confidence_threshold": round(effective_threshold, 4),
         "max_logit_abs_diff": round(max_logit_diff, 8),
         "mean_logit_abs_diff": round(sum_logit_diff / max(1, total_elements), 8),
         "max_prob_abs_diff": round(max_prob_diff, 8),
         "argmax_agreement_rate": round(argmax_rate, 6),
+        "manual_review_routing_agreement_rate": round(routing_rate, 6),
+        "other_class_agreement_rate": round(other_rate, 6),
+        "threshold_pass_agreement_rate": round(threshold_rate, 6),
+        "routing_mismatch_count": int(routing_mismatches),
         "tolerances": {
             "max_abs_diff_tol": max_abs_diff_tol,
             "prob_abs_diff_tol": prob_abs_diff_tol,
@@ -189,9 +298,11 @@ def export_onnx_model(
         torch.onnx.export(model_cpu, dummy_input, str(onnx_path), **export_kwargs)
 
     onnx_checker_passed: bool | None = None
+    onnx_version: str | None = None
     try:
         import onnx  # type: ignore[import-not-found]
 
+        onnx_version = getattr(onnx, "__version__", None)
         proto = onnx.load(str(onnx_path))
         onnx.checker.check_model(proto)
         onnx_checker_passed = True
@@ -201,12 +312,15 @@ def export_onnx_model(
     return {
         "onnx_path": str(onnx_path),
         "opset_version": config.onnx_opset,
+        "execution_provider": config.onnx_execution_provider,
+        "graph_optimization_level": config.onnx_graph_optimization_level,
         "input_name": "pixel_values",
         "output_name": "logits",
         "dynamic_batch_axis": True,
         "file_size_bytes": onnx_path.stat().st_size,
         "sha256": _sha256_file(onnx_path),
         "onnx_checker_passed": onnx_checker_passed,
+        "onnx_version": onnx_version,
     }
 
 
@@ -216,14 +330,24 @@ def run_pytorch_onnx_parity_check(
     config: ClassificationConfig,
     *,
     sample_tensors: Any | None = None,
+    val_samples: Sequence[ManifestSample] | None = None,
+    image_root: Path | None = None,
     temperature: float = 1.0,
+    confidence_threshold: float | None = None,
     num_random_samples: int = 8,
 ) -> dict[str, Any]:
-    """Verify numerical agreement between CPU PyTorch inference and ONNX Runtime."""
+    """Verify numerical and routing agreement between CPU PyTorch and ONNX Runtime.
+
+    Explicitly configures ``CPUExecutionProvider`` and ``config.onnx_graph_optimization_level``
+    (default ``ORT_ENABLE_EXTENDED``) to match production FastAPI inference.
+    When ``val_samples`` and ``image_root`` are provided, streams the entire validation split
+    in batches so parity is verified on all validation images (e.g. 664/664).
+    """
     try:
         import numpy as np  # type: ignore[import-not-found]
         import onnxruntime as ort  # type: ignore[import-not-found]
         import torch  # type: ignore[import-not-found]
+        from torch.utils.data import DataLoader  # type: ignore[import-not-found]
     except ImportError as exc:
         raise RuntimeError(
             "torch, numpy, and onnxruntime are required to verify PyTorch/ONNX parity. "
@@ -233,34 +357,86 @@ def run_pytorch_onnx_parity_check(
     model_cpu = model.to("cpu")
     model_cpu.eval()
 
-    if sample_tensors is not None:
+    sess_options = ort.SessionOptions()
+    sess_options.graph_optimization_level = resolve_ort_graph_optimization_level(
+        ort, config.onnx_graph_optimization_level
+    )
+    session = ort.InferenceSession(
+        str(onnx_path),
+        sess_options=sess_options,
+        providers=[config.onnx_execution_provider],
+    )
+    input_name = session.get_inputs()[0].name
+
+    pt_logits: list[list[float]] = []
+    ox_logits: list[list[float]] = []
+
+    if val_samples and image_root is not None:
+        ds = build_torch_dataset(val_samples, image_root, build_eval_transform(config))
+        loader = DataLoader(
+            ds,
+            batch_size=config.batch_size,
+            shuffle=False,
+            num_workers=config.num_workers,
+            pin_memory=False,
+        )
+        with torch.no_grad():
+            for batch_images, _, _ in loader:
+                batch_cpu = batch_images.to("cpu", dtype=torch.float32)
+                pt_batch = model_cpu(batch_cpu).float().cpu().numpy().tolist()
+                ox_batch = session.run(None, {input_name: batch_cpu.numpy().astype(np.float32)})[0].tolist()
+                pt_logits.extend(pt_batch)
+                ox_logits.extend(ox_batch)
+        input_source = "full_validation_split"
+    elif sample_tensors is not None:
         inputs_pt = sample_tensors.to("cpu", dtype=torch.float32)
-        input_source = "real_validation_images"
+        with torch.no_grad():
+            pt_logits = model_cpu(inputs_pt).float().cpu().numpy().tolist()
+        ox_logits = session.run(None, {input_name: inputs_pt.numpy().astype(np.float32)})[0].tolist()
+        input_source = "provided_validation_tensors"
     else:
         torch.manual_seed(config.seed)
         inputs_pt = torch.randn(
             num_random_samples, 3, config.image_size, config.image_size, dtype=torch.float32
         )
+        with torch.no_grad():
+            pt_logits = model_cpu(inputs_pt).float().cpu().numpy().tolist()
+        ox_logits = session.run(None, {input_name: inputs_pt.numpy().astype(np.float32)})[0].tolist()
         input_source = "deterministic_synthetic_batch"
 
-    with torch.no_grad():
-        pt_logits = model_cpu(inputs_pt).float().cpu().numpy().tolist()
-
-    session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
-    input_name = session.get_inputs()[0].name
-    ox_outputs = session.run(None, {input_name: inputs_pt.numpy().astype(np.float32)})
-    ox_logits = ox_outputs[0].tolist()
-
+    eff_threshold = (
+        config.default_confidence_threshold if confidence_threshold is None else float(confidence_threshold)
+    )
     report = verify_logit_parity(
         pt_logits,
         ox_logits,
         max_abs_diff_tol=config.onnx_max_abs_diff_tol,
         prob_abs_diff_tol=config.onnx_prob_abs_diff_tol,
         temperature=temperature,
+        confidence_threshold=eff_threshold,
+        classes=config.classes,
+        model_version=config.model_version,
     )
+
+    onnx_version: str | None = None
+    try:
+        import onnx  # type: ignore[import-not-found]
+
+        onnx_version = getattr(onnx, "__version__", None)
+    except ImportError:
+        onnx_version = None
+
     report["input_source"] = input_source
+    report["execution_provider"] = config.onnx_execution_provider
+    report["graph_optimization_level"] = config.onnx_graph_optimization_level
     report["onnxruntime_version"] = getattr(ort, "__version__", "unknown")
-    report["execution_provider"] = "CPUExecutionProvider"
+    report["runtime_versions"] = {
+        "python": platform.python_version(),
+        "torch": getattr(torch, "__version__", "unknown"),
+        "numpy": getattr(np, "__version__", "unknown"),
+        "onnxruntime": getattr(ort, "__version__", "unknown"),
+        "onnx": onnx_version,
+    }
     return report
 
 
@@ -279,14 +455,14 @@ def build_model_metadata_artifact(
     recommended_threshold = config.default_confidence_threshold
     if isinstance(evaluation_metrics, dict):
         cal_fit = evaluation_metrics.get("validation_calibration_fit") or {}
-        if "temperature" in cal_fit:
+        if "temperature" in cal_fit and cal_fit["temperature"] is not None:
             temperature = float(cal_fit["temperature"])
         thr_fit = evaluation_metrics.get("validation_threshold_tuning") or {}
-        if "recommended_confidence_threshold" in thr_fit:
+        if "recommended_confidence_threshold" in thr_fit and thr_fit["recommended_confidence_threshold"] is not None:
             recommended_threshold = float(thr_fit["recommended_confidence_threshold"])
 
     return {
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "model_version": config.model_version,
         "task": "urban_incident_image_classification",
         "architecture": config.architecture,
@@ -295,6 +471,17 @@ def build_model_metadata_artifact(
         "seed": config.seed,
         "created_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "git_commit": git_commit if git_commit is not None else _detect_git_commit(),
+        "inference_runtime_contract": {
+            "execution_provider": config.onnx_execution_provider,
+            "graph_optimization_level": config.onnx_graph_optimization_level,
+            "onnx_opset": config.onnx_opset,
+            "input_name": "pixel_values",
+            "output_name": "logits",
+            "tolerances": {
+                "max_abs_diff_tol": config.onnx_max_abs_diff_tol,
+                "prob_abs_diff_tol": config.onnx_prob_abs_diff_tol,
+            },
+        },
         "inference_contract": {
             "event_schema_reference": "docs/API-CONTRACTS.md (AIAnalysisCompleted)",
             "output_fields": {
@@ -339,13 +526,19 @@ def build_model_metadata_artifact(
     }
 
 
+def _fmt_float(val: Any) -> str:
+    return f"{float(val):.4f}" if isinstance(val, (int, float)) and math.isfinite(float(val)) else "N/A"
+
+
 def _format_metrics_table(split_metrics: dict[str, Any]) -> list[str]:
+    if not split_metrics:
+        return ["_Metrics not recorded for this split._"]
     lines = [
         f"- **Support:** {split_metrics.get('support')}",
-        f"- **Accuracy:** {split_metrics.get('accuracy'):.4f}",
-        f"- **Balanced accuracy:** {split_metrics.get('balanced_accuracy'):.4f}",
-        f"- **Macro precision / recall / F1:** {split_metrics.get('macro_precision'):.4f} / {split_metrics.get('macro_recall'):.4f} / {split_metrics.get('macro_f1'):.4f}",
-        f"- **Weighted precision / recall / F1:** {split_metrics.get('weighted_precision'):.4f} / {split_metrics.get('weighted_recall'):.4f} / {split_metrics.get('weighted_f1'):.4f}",
+        f"- **Accuracy:** {_fmt_float(split_metrics.get('accuracy'))}",
+        f"- **Balanced accuracy:** {_fmt_float(split_metrics.get('balanced_accuracy'))}",
+        f"- **Macro precision / recall / F1:** {_fmt_float(split_metrics.get('macro_precision'))} / {_fmt_float(split_metrics.get('macro_recall'))} / {_fmt_float(split_metrics.get('macro_f1'))}",
+        f"- **Weighted precision / recall / F1:** {_fmt_float(split_metrics.get('weighted_precision'))} / {_fmt_float(split_metrics.get('weighted_recall'))} / {_fmt_float(split_metrics.get('weighted_f1'))}",
         "",
         "| Category | Support | Precision | Recall | F1 |",
         "| --- | ---: | ---: | ---: | ---: |",
@@ -354,8 +547,8 @@ def _format_metrics_table(split_metrics: dict[str, Any]) -> list[str]:
     for cat in CANONICAL_CLASS_ORDER:
         row = per_class.get(cat, {})
         lines.append(
-            f"| `{cat}` | {row.get('support', 0)} | {row.get('precision', 0.0):.4f} | "
-            f"{row.get('recall', 0.0):.4f} | {row.get('f1', 0.0):.4f} |"
+            f"| `{cat}` | {row.get('support', 0)} | {_fmt_float(row.get('precision'))} | "
+            f"{_fmt_float(row.get('recall'))} | {_fmt_float(row.get('f1'))} |"
         )
     return lines
 
@@ -379,6 +572,7 @@ def render_model_card_md(
         f"- **Architecture:** `torchvision.models.{config.architecture}` (pretrained `{config.pretrained_weights}`)",
         f"- **Input resolution:** `{config.image_size}x{config.image_size}` RGB, aspect-ratio-preserving letterbox (`fill={list(config.pad_fill_rgb)}`), ImageNet normalization",
         f"- **Dataset version:** `{config.dataset_version}` (fixed `seed={config.seed}`, splits consumed read-only)",
+        f"- **ONNX Runtime contract:** `{config.onnx_execution_provider}` with `{config.onnx_graph_optimization_level}` (opset `{config.onnx_opset}`)",
         "- **Scope:** Classification baseline only (Issue #20). Severity estimation is deferred to Issue #21 and no unverified severity annotations are used.",
         "",
         "## 2. Intended Use & CivicSignal Contract Policy",
@@ -387,6 +581,7 @@ def render_model_card_md(
         "- `OTHER` is a **model-only** category (`is_report_category = false`), never a `Report` category in `report-service`.",
         "- Low-confidence predictions or `OTHER` predictions route to municipal staff manual validation (`AWAITING_VALIDATION`).",
         "- **Non-rejection invariant:** Uncertain or `OTHER` predictions **never** automatically reject a citizen report.",
+        "- **Domain validation gate:** This model has **not** yet been validated on real Moroccan citizen submissions; independent Moroccan urban image validation is required prior to production deployment.",
         "",
         "## 3. Dataset Composition, Provenance & Licenses",
         "",
@@ -507,10 +702,33 @@ def render_model_card_md(
     lines.extend(["", "## 7. ONNX Export & Numerical Parity", ""])
     if onnx_parity:
         lines.append(f"- **Parity passed:** `{onnx_parity.get('passed')}`")
-        lines.append(f"- **Sample count / source:** `{onnx_parity.get('sample_count')}` (`{onnx_parity.get('input_source', 'provided')}`)")
-        lines.append(f"- **Max abs logit diff:** `{onnx_parity.get('max_logit_abs_diff')}` (tol `{onnx_parity.get('tolerances', {}).get('max_abs_diff_tol')}`)")
-        lines.append(f"- **Max abs probability diff:** `{onnx_parity.get('max_prob_abs_diff')}` (tol `{onnx_parity.get('tolerances', {}).get('prob_abs_diff_tol')}`)")
+        lines.append(f"- **All outputs finite:** `{onnx_parity.get('all_finite')}`")
+        lines.append(
+            f"- **Execution provider / Graph optimization level:** "
+            f"`{onnx_parity.get('execution_provider', config.onnx_execution_provider)}` / "
+            f"`{onnx_parity.get('graph_optimization_level', config.onnx_graph_optimization_level)}`"
+        )
+        lines.append(
+            f"- **Sample count / source:** `{onnx_parity.get('sample_count')}` (`{onnx_parity.get('input_source', 'provided')}`)"
+        )
+        lines.append(
+            f"- **Max / Mean abs logit diff:** `{onnx_parity.get('max_logit_abs_diff')}` / "
+            f"`{onnx_parity.get('mean_logit_abs_diff')}` (tol `{onnx_parity.get('tolerances', {}).get('max_abs_diff_tol')}`)"
+        )
+        lines.append(
+            f"- **Max abs probability diff:** `{onnx_parity.get('max_prob_abs_diff')}` "
+            f"(tol `{onnx_parity.get('tolerances', {}).get('prob_abs_diff_tol')}`)"
+        )
         lines.append(f"- **Argmax agreement rate:** `{onnx_parity.get('argmax_agreement_rate')}`")
+        lines.append(
+            f"- **Manual-review routing agreement rate** (`T={onnx_parity.get('temperature')}`, "
+            f"`threshold={onnx_parity.get('confidence_threshold')}`): `{onnx_parity.get('manual_review_routing_agreement_rate')}`"
+        )
+        lines.append(f"- **OTHER class routing agreement rate:** `{onnx_parity.get('other_class_agreement_rate')}`")
+        rt_versions = onnx_parity.get("runtime_versions") or {}
+        if rt_versions:
+            parts = ", ".join(f"{k}={v}" for k, v in rt_versions.items() if v is not None)
+            lines.append(f"- **Runtime versions:** `{parts}`")
     else:
         lines.append("_Pending ONNX export and PyTorch vs ONNX Runtime verification in Google Colab._")
 
@@ -545,14 +763,20 @@ def export_artifact_bundle(
     training_summary: dict[str, Any] | None = None,
     evaluation_metrics: dict[str, Any] | None = None,
     sample_tensors: Any | None = None,
+    val_samples: Sequence[ManifestSample] | None = None,
+    image_root: Path | None = None,
     export_onnx: bool = True,
     git_commit: str | None = None,
 ) -> dict[str, Any]:
-    """Write the complete versioned CivicSignal classification artifact bundle."""
+    """Write the complete versioned CivicSignal classification artifact bundle.
+
+    Preserves existing ``best_model.pt`` and existing ``evaluation_metrics.json`` verbatim
+    when re-exporting without retraining or re-evaluating the held-out test set.
+    """
     artifact_dir.mkdir(parents=True, exist_ok=True)
     written_files: list[str] = []
 
-    # 1. PyTorch checkpoint
+    # 1. PyTorch checkpoint (never overwrite best_model.pt when exporting in-place)
     best_pt_target = artifact_dir / "best_model.pt"
     if checkpoint_path is not None and checkpoint_path.is_file():
         if checkpoint_path.resolve() != best_pt_target.resolve():
@@ -561,23 +785,32 @@ def export_artifact_bundle(
     elif best_pt_target.is_file():
         written_files.append("best_model.pt")
 
-    # 2. ONNX export + PyTorch vs ONNX numerical parity check
+    # Extract calibrated temperature and validation-selected threshold from existing evaluation_metrics
+    temperature = 1.0
+    confidence_threshold = config.default_confidence_threshold
+    if isinstance(evaluation_metrics, dict):
+        cal_fit = evaluation_metrics.get("validation_calibration_fit") or {}
+        if cal_fit.get("temperature") is not None:
+            temperature = float(cal_fit["temperature"])
+        thr_fit = evaluation_metrics.get("validation_threshold_tuning") or {}
+        if thr_fit.get("recommended_confidence_threshold") is not None:
+            confidence_threshold = float(thr_fit["recommended_confidence_threshold"])
+
+    # 2. ONNX export + PyTorch vs ONNX numerical & routing parity check (ORT_ENABLE_EXTENDED)
     onnx_export_info: dict[str, Any] | None = None
     onnx_parity: dict[str, Any] | None = None
     if export_onnx and model is not None:
         onnx_path = artifact_dir / "model.onnx"
         onnx_export_info = export_onnx_model(model, onnx_path, config)
-        temperature = 1.0
-        if isinstance(evaluation_metrics, dict):
-            temperature = float(
-                (evaluation_metrics.get("validation_calibration_fit") or {}).get("temperature", 1.0)
-            )
         onnx_parity = run_pytorch_onnx_parity_check(
             model,
             onnx_path,
             config,
             sample_tensors=sample_tensors,
+            val_samples=val_samples,
+            image_root=image_root,
             temperature=temperature,
+            confidence_threshold=confidence_threshold,
         )
         written_files.append("model.onnx")
 
@@ -612,19 +845,20 @@ def export_artifact_bundle(
     )
     written_files.append("dataset_manifest_checksums.json")
 
-    # 6. Evaluation metrics JSON (never fabricate numbers)
-    eval_payload = (
-        evaluation_metrics
-        if evaluation_metrics is not None
-        else {
-            "schema_version": "1.0.0",
-            "model_version": config.model_version,
-            "status": "pending_colab_execution",
-            "note": "No metrics invented. Run `python -m classification evaluate` after training.",
-        }
-    )
+    # 6. Evaluation metrics JSON (preserve existing file untouched when already present; never fabricate)
     eval_path = artifact_dir / "evaluation_metrics.json"
-    eval_path.write_text(json.dumps(eval_payload, indent=2) + "\n", encoding="utf-8")
+    if not eval_path.is_file():
+        eval_payload = (
+            evaluation_metrics
+            if evaluation_metrics is not None
+            else {
+                "schema_version": "1.0.0",
+                "model_version": config.model_version,
+                "status": "pending_colab_execution",
+                "note": "No metrics invented. Run `python -m classification evaluate` after training.",
+            }
+        )
+        eval_path.write_text(json.dumps(eval_payload, indent=2) + "\n", encoding="utf-8")
     written_files.append("evaluation_metrics.json")
 
     # 7. Model version metadata JSON

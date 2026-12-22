@@ -32,8 +32,9 @@ No dataset downloads or credentials are required. Verify these existing Drive fo
 
 ### Honest Limitations
 
-- **`STREETLIGHT` underrepresentation & single-source risk:** Only 163 training, 35 validation, and 35 test images originate from a single dataset source. Class-weighted cross-entropy (computed strictly from training counts) compensates during optimization, but test recall/F1 will have wider variance and may generalize poorly to new lighting hardware or night/day conditions.
+- **`STREETLIGHT` underrepresentation & single-source risk:** Only 163 training, 35 validation, and 35 test images originate from a single dataset source. Class-weighted cross-entropy (computed strictly from training counts) compensates during optimization, but the 35-image test sample carries wide confidence intervals and may generalize poorly to new lighting hardware or night/day conditions.
 - **`WASTE` source bias:** Monitor the per-source evaluation table in `evaluation_metrics.json` to ensure strong performance across both Illegal Dumping and TACO sources.
+- **Moroccan domain validation pending:** Public training and test datasets do not represent real Moroccan municipal citizen submissions. Independent Moroccan urban images have **not** been validated yet and must be evaluated before production rollout.
 - **`OTHER` policy:** `OTHER` is strictly model-only (never a `Report` category in `report-service`). Uncertain or `OTHER` predictions route to staff manual validation (`AWAITING_VALIDATION`) and **never** auto-reject a citizen report.
 - **Severity out of scope:** Unverified source severity hints are never used; severity estimation is deferred to Issue #21.
 
@@ -56,8 +57,26 @@ No dataset downloads or credentials are required. Verify these existing Drive fo
      - Renders training loss/accuracy/macro-F1 curves, validation/test confusion matrices, calibration reliability diagrams, and top misclassification grids into `models/classification/v1/plots/`.
    - **Cell 15–16 (ONNX Export & Artifact Bundle):** Runs `python -m classification export`:
      - Exports `model.onnx` (opset 17, dynamic batch axis, input `pixel_values`, output `logits`).
-     - Runs CPU PyTorch vs `onnxruntime` numerical parity verification on real validation images (`max_abs_diff_tol=1e-3`, `prob_abs_diff_tol=1e-3`, `argmax_agreement_rate=1.0`) — exits non-zero if parity fails.
-     - Writes all 8 required artifacts plus `artifact_checksums.sha256` to Google Drive.
+     - Runs CPU PyTorch vs `onnxruntime` numerical, finite-value, and routing parity verification across the **full validation split (all 664 images)** using **`CPUExecutionProvider`** and **`ORT_ENABLE_EXTENDED`** (`max_abs_diff_tol=0.001`, `prob_abs_diff_tol=0.001`, `argmax_agreement_rate=1.0`, `manual_review_routing_agreement_rate=1.0`, `other_class_agreement_rate=1.0`) — exits non-zero if parity fails.
+     - Preserves existing `best_model.pt` and `evaluation_metrics.json` verbatim and writes all 8 required artifacts plus `artifact_checksums.sha256` to Google Drive.
+
+## 2b. Re-Export Only Procedure (After ONNX `ORT_ENABLE_EXTENDED` Fix — No Retraining)
+
+If you have already completed training and held-out test evaluation in Google Drive (`/content/drive/MyDrive/CivicSignal/models/classification/v1`), regenerate the verified ONNX artifact bundle **without retraining, regenerating splits, or re-evaluating the held-out test set**:
+
+1. Open [civicsignal_issue20_classification.ipynb](../notebooks/civicsignal_issue20_classification.ipynb) in Google Colab (CPU or GPU runtime is fine for CPU ONNX export & parity).
+2. Run **Cell 1–2** (mount Drive and set `RAW_ROOT`, `MANIFESTS_DIR`, `ARTIFACT_DIR`).
+3. Run **Cell 3–4** (clone/pull `fix/ai-onnx-parity-verification` or `develop` once merged, and verify `onnx`/`onnxruntime` are installed).
+4. Optionally run **Cell 7–8** (`stage-data`) to copy the 4,429 images to `/content/scratch_images` for fast validation I/O (or skip and let Cell 16 read directly from `RAW_ROOT`).
+5. **Skip Cells 9–14** (do **not** re-run training or held-out evaluation).
+6. Run **Cell 15–16** (`python -m classification export`). Confirm:
+   - `onnx_parity.passed == true` and `onnx_parity.all_finite == true`
+   - `onnx_parity.graph_optimization_level == "ORT_ENABLE_EXTENDED"` and `onnx_parity.execution_provider == "CPUExecutionProvider"`
+   - `onnx_parity.sample_count == 664` (`input_source == "full_validation_split"`)
+   - `argmax_agreement_rate == 1.0` and `manual_review_routing_agreement_rate == 1.0`
+   - `best_model.pt` and `evaluation_metrics.json` timestamps/contents remain preserved, and `artifact_checksums.sha256` is regenerated with every artifact hash.
+
+> **Why `ORT_ENABLE_EXTENDED`?** Diagnostics on the trained EfficientNet-B0 checkpoint showed that ONNX Runtime's `ORT_ENABLE_ALL` graph optimization produced a max logit drift of `0.00124383` (exceeding the `0.001` tolerance), while `ORT_DISABLE_ALL`, `ORT_ENABLE_BASIC`, and `ORT_ENABLE_EXTENDED` all passed parity (`0.00021267` max logit diff across all 664 validation images on `ORT_ENABLE_EXTENDED`). Both export verification and FastAPI production CPU inference explicitly pin `ORT_ENABLE_EXTENDED`.
 
 ## 3. Exported Artifact Bundle (`/models/classification/v1`)
 

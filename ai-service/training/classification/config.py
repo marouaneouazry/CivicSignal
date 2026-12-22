@@ -15,6 +15,11 @@ DEFAULT_CONFIG_PATH = CONFIG_DIR / "efficientnet_b0_v1.json"
 IMAGENET_MEAN: tuple[float, float, float] = (0.485, 0.456, 0.406)
 IMAGENET_STD: tuple[float, float, float] = (0.229, 0.224, 0.225)
 IMAGENET_PAD_FILL_RGB: tuple[int, int, int] = (124, 116, 104)
+SAFE_ORT_OPTIMIZATION_LEVELS: tuple[str, ...] = (
+    "ORT_DISABLE_ALL",
+    "ORT_ENABLE_BASIC",
+    "ORT_ENABLE_EXTENDED",
+)
 
 
 @dataclass
@@ -77,8 +82,10 @@ class ClassificationConfig:
     default_confidence_threshold: float = 0.60
     fit_temperature_scaling: bool = True
 
-    # ONNX export & parity verification
+    # ONNX export & parity verification (shared with FastAPI CPU inference)
     onnx_opset: int = 17
+    onnx_execution_provider: str = "CPUExecutionProvider"
+    onnx_graph_optimization_level: str = "ORT_ENABLE_EXTENDED"
     onnx_max_abs_diff_tol: float = 1e-3
     onnx_prob_abs_diff_tol: float = 1e-3
 
@@ -118,6 +125,12 @@ def load_classification_config(path: Path | None = None) -> ClassificationConfig
         raise ValueError("Issue #20 baseline requires 224x224 input resolution for EfficientNet-B0")
     if float(payload.get("stage2_backbone_lr", 1e-4)) >= float(payload.get("stage1_lr", 1e-3)):
         raise ValueError("stage2_backbone_lr must be strictly lower than stage1_lr")
+    ort_opt_level = str(payload.get("onnx_graph_optimization_level", "ORT_ENABLE_EXTENDED"))
+    if ort_opt_level not in SAFE_ORT_OPTIMIZATION_LEVELS:
+        raise ValueError(
+            f"onnx_graph_optimization_level must be one of {SAFE_ORT_OPTIMIZATION_LEVELS} "
+            f"(got {ort_opt_level!r}; ORT_ENABLE_ALL is disallowed due to EfficientNet-B0 parity drift)"
+        )
 
     return ClassificationConfig(
         model_version=str(payload.get("model_version", "efficientnet_b0_cls_v1")),
@@ -162,6 +175,8 @@ def load_classification_config(path: Path | None = None) -> ClassificationConfig
         default_confidence_threshold=float(payload.get("default_confidence_threshold", 0.60)),
         fit_temperature_scaling=bool(payload.get("fit_temperature_scaling", True)),
         onnx_opset=int(payload.get("onnx_opset", 17)),
+        onnx_execution_provider=str(payload.get("onnx_execution_provider", "CPUExecutionProvider")),
+        onnx_graph_optimization_level=ort_opt_level,
         onnx_max_abs_diff_tol=float(payload.get("onnx_max_abs_diff_tol", 1e-3)),
         onnx_prob_abs_diff_tol=float(payload.get("onnx_prob_abs_diff_tol", 1e-3)),
         default_raw_root=str(
