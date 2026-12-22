@@ -1,0 +1,463 @@
+"""Opt-in asynchronous RabbitMQ AI worker for CivicSignal Issue #23.
+
+Design & reliability guarantees:
+- NEVER auto-started by FastAPI/Uvicorn and NEVER touches the persistent RabbitMQ backlog during tests.
+- Consumes strictly ``ReportCreated`` events from ``civicsignal.ai.events`` (or a configurable disposable test queue).
+- Loads private report photos from MinIO with strict key/reportId validation.
+- Runs local CPU EfficientNet-B0 ONNX classification (``CPUExecutionProvider``, ``ORT_ENABLE_EXTENDED``).
+- Compares prediction against ``citizenCategoryCode`` without overwriting or auto-rejecting.
+- Optionally invokes Gemini Flash severity assessment (disabled by default; fails safely to manual review).
+- Calculates local indicative MAD repair costs when supported by evidence.
+- Publishes validated v1 ``AIAnalysisCompleted`` (with nullable severity — never invented!) or ``AIAnalysisFailed``
+  using publisher confirms (``confirm_delivery``).
+- Enforces durable/SQLite idempotency by ``eventId``, bounded 3 total attempts (``civicsignal.retry`` ``ai.2``/``ai.3``),
+  explicit manual ``basic_ack`` / ``basic_reject(requeue=False)`` for DLQ routing, and wall-clock timeout handling.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from .cost_estimation import CostCatalog, LocalCostEstimator
+from .errors import AIProblemError
+from .events import (
+    InvalidEventError,
+    MAX_ATTEMPTS,
+    ParsedReportCreated,
+    build_analysis_completed_envelope,
+    build_analysis_failed_envelope,
+    parse_report_created_message,
+)
+from .model_runtime import ClassificationModelRuntime
+from .settings import AISettings, load_settings
+from .severity import GeminiSeverityProvider, SeverityProvider
+from .storage import MinioPhotoReader, PhotoObjectReader, validate_report_object_key
+
+LOG = logging.getLogger("civicsignal.ai.worker")
+
+
+@dataclass(frozen=True)
+class LedgerRecord:
+    event_id: str
+    body_hash: str
+    attempt: int
+    disposition: str
+    result_routing_key: str | None
+    result_body: str | None
+
+
+class EventLedger:
+    """SQLite-backed idempotent delivery attempt & cached-result ledger (supports ``:memory:``)."""
+
+    def __init__(self, db_path: Path | None = None) -> None:
+        target = str(db_path) if db_path is not None else ":memory:"
+        if db_path is not None:
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(target, check_same_thread=False)
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ai_delivery_attempts (
+                event_id TEXT PRIMARY KEY,
+                body_hash TEXT NOT NULL,
+                attempt INTEGER NOT NULL,
+                disposition TEXT NOT NULL,
+                result_routing_key TEXT,
+                result_body TEXT,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+        self._conn.commit()
+
+    def get(self, event_id: str) -> LedgerRecord | None:
+        row = self._conn.execute(
+            """
+            SELECT event_id, body_hash, attempt, disposition, result_routing_key, result_body
+            FROM ai_delivery_attempts WHERE event_id = ?
+            """,
+            (event_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return LedgerRecord(*row)
+
+    def claim(self, event_id: str, body_hash: str, attempt: int) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO ai_delivery_attempts(event_id, body_hash, attempt, disposition, updated_at)
+            VALUES (?, ?, ?, 'RUNNING', ?)
+            ON CONFLICT(event_id) DO UPDATE SET
+                attempt = excluded.attempt,
+                disposition = 'RUNNING',
+                updated_at = excluded.updated_at
+            """,
+            (event_id, body_hash, int(attempt), time.time()),
+        )
+        self._conn.commit()
+
+    def mark(
+        self,
+        event_id: str,
+        disposition: str,
+        *,
+        result_routing_key: str | None = None,
+        result_body: str | None = None,
+    ) -> None:
+        self._conn.execute(
+            """
+            UPDATE ai_delivery_attempts
+            SET disposition = ?,
+                result_routing_key = COALESCE(?, result_routing_key),
+                result_body = COALESCE(?, result_body),
+                updated_at = ?
+            WHERE event_id = ?
+            """,
+            (disposition, result_routing_key, result_body, time.time(), event_id),
+        )
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+class MessageBrokerChannel(Protocol):
+    """Minimal AMQP channel abstraction (satisfied by real pika adapter and unit-test fakes)."""
+
+    def get_one(self, queue: str) -> dict[str, Any] | None: ...
+
+    def publish(
+        self,
+        *,
+        exchange: str,
+        routing_key: str,
+        body: bytes,
+        message_id: str,
+        attempt: int,
+    ) -> None: ...
+
+    def ack(self, delivery_tag: int) -> None: ...
+
+    def reject(self, delivery_tag: int, *, requeue: bool = False) -> None: ...
+
+
+class PikaBrokerChannel:
+    """Real RabbitMQ channel using pika with publisher confirms enabled."""
+
+    def __init__(self, settings: AISettings) -> None:
+        import pika
+
+        creds = pika.PlainCredentials(settings.rabbitmq_user, settings.rabbitmq_password)
+        params = pika.ConnectionParameters(
+            host=settings.rabbitmq_host,
+            port=settings.rabbitmq_port,
+            virtual_host=settings.rabbitmq_vhost,
+            credentials=creds,
+            blocked_connection_timeout=10,
+            socket_timeout=10,
+        )
+        self._connection = pika.BlockingConnection(params)
+        self._channel = self._connection.channel()
+        self._channel.confirm_delivery()
+
+    def get_one(self, queue: str) -> dict[str, Any] | None:
+        method, props, body = self._channel.basic_get(queue=queue, auto_ack=False)
+        if method is None:
+            return None
+        return {
+            "delivery_tag": method.delivery_tag,
+            "exchange": method.exchange,
+            "routing_key": method.routing_key,
+            "content_type": props.content_type,
+            "delivery_mode": props.delivery_mode,
+            "message_id": props.message_id,
+            "headers": dict(props.headers or {}),
+            "body": body,
+        }
+
+    def publish(
+        self,
+        *,
+        exchange: str,
+        routing_key: str,
+        body: bytes,
+        message_id: str,
+        attempt: int,
+    ) -> None:
+        import pika
+
+        props = pika.BasicProperties(
+            content_type="application/json",
+            delivery_mode=2,
+            message_id=message_id,
+            headers={"civicsignal-attempt": int(attempt)},
+        )
+        self._channel.basic_publish(
+            exchange=exchange,
+            routing_key=routing_key,
+            body=body,
+            properties=props,
+            mandatory=True,
+        )
+
+    def ack(self, delivery_tag: int) -> None:
+        self._channel.basic_ack(delivery_tag=delivery_tag, multiple=False)
+
+    def reject(self, delivery_tag: int, *, requeue: bool = False) -> None:
+        self._channel.basic_reject(delivery_tag=delivery_tag, requeue=requeue)
+
+    def close(self) -> None:
+        try:
+            self._connection.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class AIAnalysisWorker:
+    """Processes ``ReportCreated`` messages with bounded retries, idempotency, and safe fallbacks."""
+
+    def __init__(
+        self,
+        *,
+        settings: AISettings,
+        runtime: ClassificationModelRuntime,
+        photo_reader: PhotoObjectReader,
+        severity_provider: SeverityProvider,
+        cost_estimator: LocalCostEstimator,
+        ledger: EventLedger,
+    ) -> None:
+        self._settings = settings
+        self._runtime = runtime
+        self._photo_reader = photo_reader
+        self._severity = severity_provider
+        self._cost = cost_estimator
+        self._ledger = ledger
+
+    def _run_analysis_pipeline(self, event: ParsedReportCreated) -> dict[str, Any]:
+        images: list[tuple[bytes, str | None, str]] = []
+        raw_bytes_list: list[bytes] = []
+        total_bytes = 0
+        for key in event.image_keys:
+            clean = validate_report_object_key(key, expected_report_id=event.report_id)
+            raw_bytes, content_type = self._photo_reader.fetch_photo(
+                clean, max_bytes=self._settings.max_image_bytes
+            )
+            total_bytes += len(raw_bytes)
+            if total_bytes > self._settings.max_total_upload_bytes:
+                raise AIProblemError(
+                    status=413,
+                    code="PAYLOAD_TOO_LARGE",
+                    title="Combined images exceed limit",
+                    detail="Combined report images exceed 26 MiB limit.",
+                )
+            images.append((raw_bytes, content_type, clean))
+            raw_bytes_list.append(raw_bytes)
+
+        classification = self._runtime.predict_images(
+            images,
+            report_id=event.report_id,
+            citizen_category_code=event.citizen_category_code,
+        )
+
+        # Optional Gemini severity assessment (NEVER fails the overall classification!)
+        severity_assessment = self._severity.assess(
+            images_bytes=raw_bytes_list,
+            predicted_category=classification["predictedCategory"]["code"],
+            classification_confidence=classification["predictedCategory"]["confidence"],
+            citizen_category_code=event.citizen_category_code,
+            description=event.description,
+        )
+
+        # Indicative MAD cost estimation (only when supported by evidence; safe unavailable fallback)
+        cost_estimate = self._cost.estimate(
+            intervention_type=severity_assessment.get("interventionType"),
+            proposed_materials=severity_assessment.get("proposedMaterials"),
+            missing_information=severity_assessment.get("missingInformation"),
+            category_code=classification["predictedCategory"]["code"],
+        )
+
+        return build_analysis_completed_envelope(
+            source_event=event,
+            classification_result=classification,
+            severity_assessment=severity_assessment,
+            cost_estimate=cost_estimate,
+        )
+
+    def _run_with_timeout(self, event: ParsedReportCreated) -> dict[str, Any]:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(self._run_analysis_pipeline, event)
+            try:
+                return fut.result(timeout=self._settings.worker_job_timeout_seconds)
+            except FutureTimeoutError as exc:
+                raise TimeoutError("AI analysis exceeded worker job timeout") from exc
+
+    def _retry_or_dead(
+        self,
+        channel: MessageBrokerChannel,
+        delivery_tag: int,
+        event: ParsedReportCreated,
+        reason: str,
+        *,
+        permanent: bool = False,
+    ) -> str:
+        if permanent or event.attempt >= MAX_ATTEMPTS:
+            failed_env = build_analysis_failed_envelope(
+                source_event=event,
+                reason=reason,
+                attempts=event.attempt,
+            )
+            failed_bytes = json.dumps(failed_env, separators=(",", ":")).encode("utf-8")
+            channel.publish(
+                exchange="civicsignal.events",
+                routing_key="ai.analysis.failed",
+                body=failed_bytes,
+                message_id=failed_env["eventId"],
+                attempt=1,
+            )
+            self._ledger.mark(
+                event.event_id,
+                "DEAD",
+                result_routing_key="ai.analysis.failed",
+                result_body=failed_bytes.decode("utf-8"),
+            )
+            channel.reject(delivery_tag, requeue=False)
+            return "DEAD"
+
+        next_attempt = event.attempt + 1
+        self._ledger.mark(event.event_id, "RETRY")
+        channel.publish(
+            exchange="civicsignal.retry",
+            routing_key=f"ai.{next_attempt}",
+            body=event.raw_body,
+            message_id=event.event_id,
+            attempt=next_attempt,
+        )
+        channel.ack(delivery_tag)
+        return "RETRY"
+
+    def poll_once(self, channel: MessageBrokerChannel, *, queue: str | None = None) -> str | None:
+        """Consume and process at most one message. Returns outcome or ``None`` if queue empty."""
+        msg = channel.get_one(queue or self._settings.worker_queue)
+        if msg is None:
+            return None
+
+        tag = int(msg["delivery_tag"])
+        try:
+            event = parse_report_created_message(
+                body=msg["body"],
+                content_type=msg["content_type"],
+                delivery_mode=msg["delivery_mode"],
+                message_id=msg["message_id"],
+                headers=msg["headers"],
+                exchange=msg["exchange"],
+                routing_key=msg["routing_key"],
+            )
+        except InvalidEventError:
+            channel.reject(tag, requeue=False)
+            return "REJECTED_MALFORMED"
+
+        body_hash = hashlib.sha256(event.raw_body).hexdigest()
+        prior = self._ledger.get(event.event_id)
+
+        if prior is not None:
+            if prior.body_hash != body_hash:
+                channel.reject(tag, requeue=False)
+                return "REJECTED_HASH_MISMATCH"
+            if prior.disposition == "DONE":
+                # Idempotent replay: ack duplicate delivery without re-running models or duplicating effects.
+                channel.ack(tag)
+                return "REPLAYED_DONE"
+            if prior.disposition == "DEAD":
+                channel.reject(tag, requeue=False)
+                return "REJECTED_ALREADY_DEAD"
+            if event.attempt < prior.attempt:
+                channel.ack(tag)
+                return "REPLAYED_STALE_ATTEMPT"
+            if event.attempt > prior.attempt + 1:
+                channel.reject(tag, requeue=False)
+                return "REJECTED_INVALID_ATTEMPT"
+            if event.attempt == prior.attempt and prior.disposition == "RUNNING":
+                # Ambiguous crashed attempt -> retry or dead-letter within 3-attempt ceiling.
+                return self._retry_or_dead(channel, tag, event, "Previous attempt crashed before completion")
+        elif event.attempt != 1:
+            channel.reject(tag, requeue=False)
+            return "REJECTED_INVALID_FIRST_ATTEMPT"
+
+        # Claim attempt BEFORE invoking inference or storage.
+        self._ledger.claim(event.event_id, body_hash, event.attempt)
+
+        try:
+            completed_env = self._run_with_timeout(event)
+            payload_bytes = json.dumps(completed_env, separators=(",", ":")).encode("utf-8")
+            channel.publish(
+                exchange="civicsignal.events",
+                routing_key="ai.analysis.completed",
+                body=payload_bytes,
+                message_id=completed_env["eventId"],
+                attempt=1,
+            )
+            self._ledger.mark(
+                event.event_id,
+                "DONE",
+                result_routing_key="ai.analysis.completed",
+                result_body=payload_bytes.decode("utf-8"),
+            )
+            channel.ack(tag)
+            return "DONE"
+        except AIProblemError as exc:
+            # 4xx image/key/format errors are permanent (retrying will not fix a corrupt upload).
+            is_permanent = 400 <= exc.status < 500
+            return self._retry_or_dead(channel, tag, event, exc.code, permanent=is_permanent)
+        except TimeoutError:
+            return self._retry_or_dead(channel, tag, event, "ANALYSIS_TIMEOUT", permanent=False)
+        except Exception:  # noqa: BLE001
+            return self._retry_or_dead(channel, tag, event, "TRANSIENT_AI_ERROR", permanent=False)
+
+
+def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
+    """Explicit CLI entry point (`python -m app.worker`). Never started automatically by FastAPI."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings = load_settings()
+    if not settings.rabbitmq_user or not settings.rabbitmq_password:
+        raise RuntimeError("Configure AI_RABBITMQ_USER and AI_RABBITMQ_PASSWORD before starting the AI worker.")
+    runtime = ClassificationModelRuntime(settings)
+    runtime.load_startup_bundle()
+    if not runtime.is_ready:
+        raise RuntimeError(f"Classification ONNX bundle is not ready: {runtime.load_error_detail}")
+
+    catalog = CostCatalog.load(settings.cost_catalog_path) if settings.cost_catalog_path.is_file() else None
+    worker = AIAnalysisWorker(
+        settings=settings,
+        runtime=runtime,
+        photo_reader=MinioPhotoReader(settings),
+        severity_provider=GeminiSeverityProvider(settings),
+        cost_estimator=LocalCostEstimator(catalog, allow_demo_fallback=settings.cost_allow_demo_fallback),
+        ledger=EventLedger(settings.worker_state_db),
+    )
+
+    LOG.info("Starting CivicSignal AI worker on queue '%s' (model=%s, gemini_enabled=%s)",
+             settings.worker_queue, runtime.metadata.model_version if runtime.metadata else "unknown",
+             settings.gemini_enabled)
+    channel = PikaBrokerChannel(settings)
+    try:
+        while True:
+            outcome = worker.poll_once(channel)
+            if outcome is None:
+                time.sleep(poll_interval_seconds)
+            else:
+                LOG.info("Processed message with outcome=%s", outcome)
+    except KeyboardInterrupt:
+        LOG.info("AI worker interrupted; shutting down cleanly.")
+    finally:
+        channel.close()
+
+
+if __name__ == "__main__":
+    run_worker_forever()

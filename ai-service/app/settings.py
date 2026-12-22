@@ -1,4 +1,4 @@
-"""Runtime configuration and invariants for CivicSignal FastAPI CPU classification inference."""
+"""Runtime configuration and invariants for CivicSignal FastAPI hybrid AI inference."""
 
 from __future__ import annotations
 
@@ -20,6 +20,11 @@ DEFAULT_MAX_IMAGES_PER_REQUEST = 5
 DEFAULT_MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MiB (API-CONTRACTS.md & PhotoValidator.java)
 DEFAULT_MAX_TOTAL_UPLOAD_BYTES = 26 * 1024 * 1024  # 26 MiB (API-CONTRACTS.md)
 DEFAULT_MAX_IMAGE_PIXELS = 25_000_000  # 25M pixels (PhotoValidator.java)
+
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_COST_CATALOG_PATH = (
+    Path(__file__).resolve().parent / "catalogs" / "morocco_indicative_unit_prices_demo.json"
+)
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -51,7 +56,7 @@ def _env_float(name: str, default: float, *, minimum: float = 0.1) -> float:
 
 @dataclass(frozen=True)
 class AISettings:
-    """Externalized runtime settings for local CPU ONNX inference and private MinIO access."""
+    """Externalized runtime settings for local ONNX classification, optional Gemini severity, cost, and worker."""
 
     model_dir: Path | None = None
     verify_checksums: bool = True
@@ -73,11 +78,39 @@ class AISettings:
     minio_region: str = "us-east-1"
     minio_timeout_seconds: float = 10.0
 
+    # Optional replaceable Gemini severity provider (DISABLED by default; API key never logged)
+    gemini_enabled: bool = False
+    gemini_api_key: str = ""
+    gemini_model: str = DEFAULT_GEMINI_MODEL
+    gemini_timeout_seconds: float = 20.0
+    gemini_max_retries: int = 2
+    gemini_max_image_edge: int = 1024
+
+    # Local indicative MAD repair cost catalog
+    cost_catalog_path: Path = DEFAULT_COST_CATALOG_PATH
+    cost_allow_demo_fallback: bool = True
+
+    # Opt-in RabbitMQ asynchronous worker settings (Issue #23; never auto-started by FastAPI)
+    rabbitmq_host: str = "127.0.0.1"
+    rabbitmq_port: int = 5672
+    rabbitmq_user: str = ""
+    rabbitmq_password: str = ""
+    rabbitmq_vhost: str = "/"
+    worker_queue: str = "civicsignal.ai.events"
+    worker_state_db: Path | None = None
+    worker_job_timeout_seconds: float = 45.0
+
 
 def load_settings() -> AISettings:
     """Load AISettings from environment variables without exposing secrets."""
     raw_model_dir = (os.environ.get("AI_MODEL_DIR") or "").strip()
     model_dir: Path | None = Path(raw_model_dir) if raw_model_dir else None
+
+    raw_catalog = (os.environ.get("AI_COST_CATALOG_PATH") or "").strip()
+    cost_catalog_path = Path(raw_catalog) if raw_catalog else DEFAULT_COST_CATALOG_PATH
+
+    raw_state_db = (os.environ.get("AI_WORKER_STATE_DB") or "").strip()
+    worker_state_db: Path | None = Path(raw_state_db) if raw_state_db else None
 
     max_imgs = min(
         DEFAULT_MAX_IMAGES_PER_REQUEST,
@@ -103,4 +136,20 @@ def load_settings() -> AISettings:
         minio_secret_key=(os.environ.get("AI_MINIO_SECRET_KEY") or "").strip(),
         minio_region=(os.environ.get("AI_MINIO_REGION") or "us-east-1").strip(),
         minio_timeout_seconds=_env_float("AI_MINIO_TIMEOUT_SECONDS", 10.0, minimum=0.5),
+        gemini_enabled=_env_bool("GEMINI_ENABLED", False),
+        gemini_api_key=(os.environ.get("GEMINI_API_KEY") or "").strip(),
+        gemini_model=(os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip(),
+        gemini_timeout_seconds=_env_float("GEMINI_TIMEOUT_SECONDS", 20.0, minimum=1.0),
+        gemini_max_retries=_env_int("GEMINI_MAX_RETRIES", 2, minimum=0),
+        gemini_max_image_edge=_env_int("GEMINI_MAX_IMAGE_EDGE", 1024, minimum=224),
+        cost_catalog_path=cost_catalog_path,
+        cost_allow_demo_fallback=_env_bool("AI_COST_ALLOW_DEMO_FALLBACK", True),
+        rabbitmq_host=(os.environ.get("AI_RABBITMQ_HOST") or "127.0.0.1").strip(),
+        rabbitmq_port=_env_int("AI_RABBITMQ_PORT", 5672, minimum=1),
+        rabbitmq_user=(os.environ.get("AI_RABBITMQ_USER") or os.environ.get("RABBITMQ_USER") or "").strip(),
+        rabbitmq_password=(os.environ.get("AI_RABBITMQ_PASSWORD") or os.environ.get("RABBITMQ_PASSWORD") or "").strip(),
+        rabbitmq_vhost=(os.environ.get("AI_RABBITMQ_VHOST") or "/").strip(),
+        worker_queue=(os.environ.get("AI_WORKER_QUEUE") or "civicsignal.ai.events").strip(),
+        worker_state_db=worker_state_db,
+        worker_job_timeout_seconds=_env_float("AI_WORKER_JOB_TIMEOUT_SECONDS", 45.0, minimum=5.0),
     )

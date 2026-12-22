@@ -105,6 +105,47 @@ def _load_json_object(path: Path, name: str) -> dict[str, Any]:
     return data
 
 
+def evaluate_category_disagreement(
+    *,
+    citizen_category_code: str | None,
+    predicted_category_code: str,
+    confidence: float,
+    confidence_threshold: float,
+) -> dict[str, Any]:
+    """Compare citizen-selected category against EfficientNet prediction without overwriting either."""
+    clean_citizen = (citizen_category_code or "").strip().upper() or None
+    if clean_citizen is None:
+        return {
+            "hasCitizenSelection": False,
+            "citizenCategoryCode": None,
+            "predictedCategoryCode": predicted_category_code,
+            "classificationConfidence": round(float(confidence), 6),
+            "disagreement": False,
+            "disagreementType": "NO_CITIZEN_SELECTION",
+            "meetsConfidenceThreshold": float(confidence) >= float(confidence_threshold),
+        }
+    if predicted_category_code == "OTHER":
+        return {
+            "hasCitizenSelection": True,
+            "citizenCategoryCode": clean_citizen,
+            "predictedCategoryCode": predicted_category_code,
+            "classificationConfidence": round(float(confidence), 6),
+            "disagreement": True,
+            "disagreementType": "MODEL_PREDICTED_OTHER",
+            "meetsConfidenceThreshold": float(confidence) >= float(confidence_threshold),
+        }
+    disagrees = clean_citizen != predicted_category_code
+    return {
+        "hasCitizenSelection": True,
+        "citizenCategoryCode": clean_citizen,
+        "predictedCategoryCode": predicted_category_code,
+        "classificationConfidence": round(float(confidence), 6),
+        "disagreement": disagrees,
+        "disagreementType": "CATEGORY_MISMATCH" if disagrees else "NONE",
+        "meetsConfidenceThreshold": float(confidence) >= float(confidence_threshold),
+    }
+
+
 def _softmax_temperature(logits: np.ndarray, temperature: float) -> np.ndarray:
     """Numerically stable row-wise softmax with scalar temperature T > 0."""
     scaled = logits.astype(np.float64) / float(temperature)
@@ -352,6 +393,7 @@ class ClassificationModelRuntime:
         images: Sequence[tuple[bytes, str | None, str]],
         *,
         report_id: str | None = None,
+        citizen_category_code: str | None = None,
     ) -> dict[str, Any]:
         """Validate, preprocess, and classify 1..5 images using CPU ONNX Runtime.
 
@@ -471,6 +513,12 @@ class ClassificationModelRuntime:
         is_report_cat = agg_code in REPORT_CATEGORIES
         meets_threshold = agg_conf >= meta.confidence_threshold
         photo_disagreement = len(confident_report_classes) > 1
+        disagreement_info = evaluate_category_disagreement(
+            citizen_category_code=citizen_category_code,
+            predicted_category_code=agg_code,
+            confidence=agg_conf,
+            confidence_threshold=meta.confidence_threshold,
+        )
 
         manual_review_reasons: list[str] = []
         if not is_report_cat:
@@ -479,6 +527,8 @@ class ClassificationModelRuntime:
             manual_review_reasons.append("LOW_CONFIDENCE")
         if photo_disagreement:
             manual_review_reasons.append("MULTI_PHOTO_DISAGREEMENT")
+        if disagreement_info["disagreement"]:
+            manual_review_reasons.append("CATEGORY_DISAGREEMENT")
 
         classification_requires_review = bool(manual_review_reasons)
         # Missing severity model (Issue #21 is separate) ALWAYS requires manual staff review
@@ -488,10 +538,12 @@ class ClassificationModelRuntime:
         return {
             "reportId": report_id,
             "modelVersion": meta.model_version,
+            "citizenCategoryCode": disagreement_info["citizenCategoryCode"],
             "predictedCategory": {
                 "code": agg_code,
                 "confidence": round(agg_conf, 6),
             },
+            "categoryDisagreement": disagreement_info,
             "predictedSeverity": None,
             "severityFallback": {
                 "available": False,

@@ -1,0 +1,85 @@
+# CivicSignal Hybrid AI — Windows Configuration & Safe Verification Guide
+
+This guide covers configuring the CivicSignal hybrid AI architecture on Windows:
+1. **Local CPU EfficientNet-B0 ONNX classifier** (`D:\CivicSignal\models\classification\v1`, `CPUExecutionProvider`, `ORT_ENABLE_EXTENDED`).
+2. **Optional, replaceable Gemini multimodal Flash severity provider** (disabled by default; Issue #21 stays open for a future dedicated trained severity model).
+3. **Local indicative repair cost estimation in MAD** (configurable synthetic demonstration catalog; never treated as approved budgets).
+4. **Opt-in asynchronous RabbitMQ worker** (`python -m app.worker` — never auto-started by FastAPI).
+
+> **Security & Privacy:** Never commit `GEMINI_API_KEY`, MinIO/RabbitMQ credentials, `.env`, model weights, or private citizen photos. Before any external Gemini call, `app/anonymizer.py` strips ALL EXIF/GPS/camera metadata by re-encoding raw RGB pixels and redacts emails, phone numbers, URLs, Moroccan CIN-like IDs, and GPS coordinates from citizen descriptions. Citizen IDs, credentials, exact locations, and private MinIO URLs are **never** sent to Gemini.
+
+## 1. Install Dependencies (`ai-service/`)
+
+```powershell
+cd ai-service
+python -m pip install -r requirements.txt
+```
+
+## 2. Configure Local Environment Variables (PowerShell / Ignored `.env`)
+
+```powershell
+# 1. Verified EfficientNet-B0 ONNX classifier (required for classification)
+$env:AI_MODEL_DIR = "D:\CivicSignal\models\classification\v1"
+$env:AI_VERIFY_CHECKSUMS = "true"
+$env:AI_FAIL_FAST_ON_MISSING_MODEL = "true"
+
+# 2. Optional Gemini severity provider (DISABLED by default)
+$env:GEMINI_ENABLED = "false"          # Set "true" only when GEMINI_API_KEY is configured
+$env:GEMINI_API_KEY = ""               # Store in ignored local .env or PowerShell session only
+$env:GEMINI_MODEL = "gemini-2.5-flash"
+$env:GEMINI_TIMEOUT_SECONDS = "20"
+$env:GEMINI_MAX_RETRIES = "2"
+
+# 3. Local MAD cost catalog (optional override; defaults to bundled demonstration synthetic catalog)
+$env:AI_COST_CATALOG_PATH = ""
+$env:AI_COST_ALLOW_DEMO_FALLBACK = "true"
+```
+
+## 3. Start FastAPI and Verify with Non-Sensitive Fixtures
+
+```powershell
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Verify liveness, readiness, and hybrid metadata:
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/ai/health
+Invoke-RestMethod http://127.0.0.1:8000/ai/ready
+Invoke-RestMethod http://127.0.0.1:8000/ai/models | ConvertTo-Json -Depth 6
+```
+
+Test hybrid classification + optional Gemini severity + indicative MAD cost using a **non-sensitive synthetic or anonymized** photo (never private citizen photos on free-tier keys):
+```powershell
+curl.exe -sS -X POST "http://127.0.0.1:8000/ai/classify/upload" `
+  -F "photos=@C:\path\to\non_sensitive_pothole.jpg;type=image/jpeg" `
+  -F "citizenCategoryCode=POTHOLE" `
+  -F "description=Nid-de-poule profond sur la chaussée" `
+  -F "includeSeverity=true" `
+  -F "includeCostEstimate=true"
+```
+
+## 4. Opt-In Issue #23 RabbitMQ Worker (Disposable Broker First!)
+
+> **WARNING:** Do **NOT** point the worker at any contaminated persistent RabbitMQ queue until that backlog has been inspected/cleared per operator policy. Always test first against a **disposable** RabbitMQ instance and MinIO bucket.
+
+```powershell
+$env:AI_MINIO_ENABLED = "true"
+$env:AI_MINIO_ENDPOINT = "http://127.0.0.1:9000"
+$env:AI_MINIO_BUCKET = "civicsignal-report-photos"
+$env:AI_MINIO_ACCESS_KEY = "<readonly-minio-key>"
+$env:AI_MINIO_SECRET_KEY = "<readonly-minio-secret>"
+$env:AI_RABBITMQ_HOST = "127.0.0.1"
+$env:AI_RABBITMQ_PORT = "5672"
+$env:AI_RABBITMQ_USER = "<rabbitmq-user>"
+$env:AI_RABBITMQ_PASSWORD = "<rabbitmq-password>"
+$env:AI_WORKER_QUEUE = "civicsignal.ai.events"
+$env:AI_WORKER_STATE_DB = "D:\CivicSignal\state\ai_worker_ledger.sqlite3"
+
+python -m app.worker
+```
+
+## 5. Automated Offline CI Tests (No Real Gemini Key Required)
+
+```powershell
+python -m unittest discover -s tests -p test_hybrid_ai.py -v
+```
