@@ -45,6 +45,9 @@ public class Report {
     @JoinColumn(name = "category_code")
     private Category category;
 
+    @Column(name = "citizen_category_code", length = 64, updatable = false)
+    private String citizenCategoryCode;
+
     @Column(nullable = false)
     private double latitude;
 
@@ -81,6 +84,7 @@ public class Report {
         this.ownerId = ownerId;
         this.description = description;
         this.category = category;
+        this.citizenCategoryCode = category == null ? null : category.getCode();
         this.latitude = latitude;
         this.longitude = longitude;
     }
@@ -107,6 +111,10 @@ public class Report {
 
     public Category getCategory() {
         return category;
+    }
+
+    public String getCitizenCategoryCode() {
+        return citizenCategoryCode;
     }
 
     public Severity getSeverity() {

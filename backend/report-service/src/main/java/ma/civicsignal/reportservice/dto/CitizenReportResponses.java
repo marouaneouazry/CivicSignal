@@ -14,14 +14,14 @@ public final class CitizenReportResponses {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Summary(UUID id, UUID userId, String description, String categoryCode, double latitude,
-                          double longitude, Severity severity, Priority priority, Status status,
+    public record Summary(UUID id, UUID userId, String description, String categoryCode, String citizenCategoryCode,
+                          double latitude, double longitude, Severity severity, Priority priority, Status status,
                           Instant createdAt, Instant updatedAt) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Detail(UUID id, UUID userId, String description, String categoryCode, double latitude,
-                         double longitude, Severity severity, Priority priority, Status status,
+    public record Detail(UUID id, UUID userId, String description, String categoryCode, String citizenCategoryCode,
+                         double latitude, double longitude, Severity severity, Priority priority, Status status,
                          Instant createdAt, Instant updatedAt, List<Photo> attachments, List<StatusChange> statusHistory) {
     }
 
