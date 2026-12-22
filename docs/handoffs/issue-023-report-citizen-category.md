@@ -1,7 +1,7 @@
 # Issue 023 / Hybrid AI (Part 2) — Immutable Citizen-Selected Category Preservation in Report Service
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/23 (citizen-selected category preservation for hybrid AI disagreement detection)
-- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/report-citizen-category-preservation
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/69
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`, Report & Portal owner) / Yazid (`@yazidixon`, reviewer)
 - Branch and base develop SHA: `feature/report-citizen-category-preservation` from `origin/develop` (`a62b928`)
 - Status and date (verify live): Ready for review — 2026-12-22
