@@ -20,7 +20,15 @@ public final class WorkflowDtos {
     public record DepartmentWrite(String name, String description, Boolean active) {}
     public record PriorityRule(String categoryCode, Severity severity, Priority basePriority) {}
     public record Analysis(JsonNode predictedCategory, JsonNode predictedSeverity, JsonNode similarReports,
-                           String modelVersion, String analysisDate) {}
+                           String modelVersion, String analysisDate, String citizenCategoryCode,
+                           JsonNode categoryDisagreement, JsonNode severityAssessment, JsonNode costEstimate,
+                           Boolean requiresManualReview, JsonNode manualReviewReasons) {
+        public Analysis(JsonNode predictedCategory, JsonNode predictedSeverity, JsonNode similarReports,
+                        String modelVersion, String analysisDate) {
+            this(predictedCategory, predictedSeverity, similarReports, modelVersion, analysisDate,
+                    null, null, null, null, null, null);
+        }
+    }
     public record Case(UUID id, UUID reportId, String categoryCode, Severity severity, Priority priority,
                        Status status, Analysis analysis, UUID validatedBy, OffsetDateTime validatedAt) {}
     public record Assignment(UUID id, UUID caseId, UUID reportId, UUID departmentId, UUID agentId,

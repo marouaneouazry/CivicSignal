@@ -84,6 +84,18 @@
           "pattern": "\\S",
           "maxLength": 1000
         },
+        "citizenCategoryCode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -129,32 +141,52 @@
           "additionalProperties": true
         },
         "predictedSeverity": {
-          "type": "object",
-          "properties": {
-            "level": {
-              "enum": [
-                "LOW",
-                "MEDIUM",
-                "HIGH",
-                "CRITICAL"
-              ]
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": [
+                    "LOW",
+                    "MEDIUM",
+                    "HIGH",
+                    "CRITICAL"
+                  ]
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "level"
+              ],
+              "additionalProperties": true
             },
-            "confidence": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 1
+            {
+              "type": "null"
             }
-          },
-          "required": [
-            "level",
-            "confidence"
-          ],
-          "additionalProperties": true
+          ]
         },
         "imageEmbeddingReference": {
-          "type": "string",
-          "minLength": 1,
-          "pattern": "\\S"
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "possibleDuplicate": {
           "type": "boolean"
