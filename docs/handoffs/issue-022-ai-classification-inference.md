@@ -4,7 +4,7 @@
 - PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/66
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`, AI classification owner) / Yazid (`@yazidixon`, reviewer)
 - Branch and base develop SHA: `feature/ai-fastapi-classification-inference` from `origin/develop` (`0ee6275`)
-- Status and date (verify live): Ready for review — 2026-12-22
+- Status and date (verify live): Merged via PR #66 (`3d96bc8`); real local ONNX bundle verified on Windows CPU — 2026-12-22
 
 ## Implementation and decisions
 
@@ -67,7 +67,54 @@ Implemented local CPU ONNX image classification inference inside `ai-service/app
 - `GitGuardian Security Checks`: **PASS** (1s)
 
 ### Deferred / pending
-- **Verification with the real re-exported EfficientNet-B0 ONNX bundle:** Pending Marouane running the updated `ORT_ENABLE_EXTENDED` export in Colab (PR #65), downloading `/content/drive/MyDrive/CivicSignal/models/classification/v1` to Windows, and executing the verification steps in `ai-service/docs/LOCAL_INFERENCE_DEPLOYMENT.md`.
+- **Live Moroccan citizen photo validation:** Not yet performed; see real-model verification section below.
+
+## Real ONNX Model Verification (Windows CPU, 2026-12-22)
+
+Verified on branch `test/ai-real-model-verification` (from `origin/develop` `3d96bc8`, which includes squash-merged PR #65 and PR #66) against the Colab-exported `ORT_ENABLE_EXTENDED` model bundle extracted externally at `D:\CivicSignal\models\classification\v1` (not committed to Git).
+
+### 1. Full Artifact Checksum Verification (`artifact_checksums.sha256` — 8/8 PASS)
+- `MODEL_CARD.md`: `3614755728a729a6b3395a291fb2e4e66fb169118f880bbea756efe01de76cf4` — **OK**
+- `best_model.pt`: `79a50ecad3f8a53f7020261eb57a65b1439cd0a6af9026a34f17ba03c06e393c` — **OK**
+- `class_mapping.json`: `328e4be75395db5dd09e44e60ee7f22d507e38e362ae1b33af85584e0b5f40c7` — **OK**
+- `dataset_manifest_checksums.json`: `5a126df7e00e0604e35375f34aaf1a7d08e716ecadb6a73ce6b09dfd3c7d9039` — **OK**
+- `evaluation_metrics.json`: `34759f4b9543eb438204a6ce724c6343ddc5e4fc5d5f00cc5519b02023c6ba52` — **OK**
+- `model.onnx`: `400800ad4c842a0efc8cf1bca634895873b9853c6ff677a933a3cd78500ab739` — **OK** (matches verified Colab export)
+- `model_metadata.json`: `70fe7a9a06e67aacf840632bdc95d7d8b9fc34c5f8ebe14f7731da58dde73489` — **OK**
+- `preprocessing.json`: `a5f256241c1e2357c215fba40ee46f74c8d760954b23e18f2f0c3e9d538633ab` — **OK**
+
+### 2. Local Runtime Startup & Health/Readiness Verification
+- Environment: Windows Python `3.12.10`, `onnxruntime==1.32.0`, `numpy==2.5.5`, `Pillow==11.3.0`, `AI_MODEL_DIR=D:\CivicSignal\models\classification\v1`, `AI_VERIFY_CHECKSUMS=true`, `AI_FAIL_FAST_ON_MISSING_MODEL=true`.
+- `GET /ai/health` -> HTTP `200` `{"status":"ok","service":"ai-service"}`
+- `GET /ai/ready` -> HTTP `200` (`ready=true`, `modelVersion="efficientnet_b0_cls_v1"`, `executionProvider="CPUExecutionProvider"`, `graphOptimizationLevel="ORT_ENABLE_EXTENDED"`, `checksumsVerified=true`, `severityAvailable=false`, `minioConfigured=false`)
+- `GET /ai/models` -> HTTP `200` confirming `temperatureScaling=1.90588`, `confidenceThreshold=0.4`, `autoRejectReport=false`, full 664-image Colab parity evidence (`max_logit_abs_diff=0.00021267`, `max_prob_abs_diff=0.00003283`, `argmax_agreement_rate=1.0`, `manual_review_routing_agreement_rate=1.0`), and documented limitations.
+
+### 3. Real EfficientNet-B0 Inference on 4 Unseen Representative Urban Photos
+Tested via live `POST /ai/classify/upload` using 4 freshly generated out-of-distribution photorealistic smartphone-style test images stored outside Git (not real Moroccan citizen photos):
+
+| Target Scene | Image Size | Predicted | Confidence | All Calibrated Probs (`P / W / S / O`) | Routing & Contract Checks |
+| --- | --- | --- | ---: | --- | --- |
+| `POTHOLE` (asphalt road pothole) | `1152×864` | `POTHOLE` | `0.9956` | `0.9956 / 0.0032 / 0.0001 / 0.0011` | `isReportCategory=true`, `autoRejectReport=false`, `predictedSeverity=null`, `SEVERITY_MODEL_UNAVAILABLE` |
+| `WASTE` (sidewalk illegal dumping pile) | `1152×864` | `POTHOLE` (OOD miss) | `0.5330` | `0.5330 / 0.2158 / 0.0015 / 0.2496` | `isReportCategory=true`, `autoRejectReport=false`, `predictedSeverity=null`, `SEVERITY_MODEL_UNAVAILABLE` |
+| `STREETLIGHT` (daytime bent lamp pole) | `864×1152` | `WASTE` (OOD miss) | `0.6616` | `0.0419 / 0.6616 / 0.1327 / 0.1638` | `isReportCategory=true`, `autoRejectReport=false`, `predictedSeverity=null`, `SEVERITY_MODEL_UNAVAILABLE` |
+| `OTHER` (clean intact street & sidewalk) | `1152×864` | `OTHER` | `0.8161` | `0.0318 / 0.1487 / 0.0034 / 0.8161` | `isReportCategory=false`, `OTHER_MODEL_ONLY_CATEGORY`, `autoRejectReport=false` |
+
+**Honest OOD domain-shift finding:** While the model scored `91.88%` macro F1 on the in-distribution held-out test split, out-of-distribution testing immediately surfaced the exact dataset biases previously warned about: `WASTE` (`85.4%` TACO close-up litter vs `14.6%` illegal dumping in `v2_1_clean`) misclassified a wide-shot sidewalk dumping pile, and `STREETLIGHT` (`163` train / `35` test images from one source) misclassified a daytime broken pole against an overcast sky. Furthermore, the `0.40` validation-selected threshold allowed both OOD errors to exceed `0.40`, underscoring why human staff review (`AWAITING_VALIDATION`), `autoRejectReport=false`, and real Moroccan urban dataset collection/re-calibration are required before production deployment.
+
+### 4. Calibration, Multi-Photo Aggregation, Invalid Input & Contract Checks
+- **Temperature calibration:** Direct CPU `onnxruntime` `softmax(logits / 1.90588)` matched FastAPI HTTP probabilities within `4.2e-7` (`raw_logits_finite=true`).
+- **Multi-photo aggregation:** Consistent 2-photo batch preserved `POTHOLE` (`0.9956`, `photoDisagreement=false`); mixed conflicting pair (`POTHOLE 0.9956` + `WASTE 0.6616`) produced order-invariant averaged probabilities (`POTHOLE 0.5187`, `WASTE 0.3324`), `photoDisagreement=true`, `MULTI_PHOTO_DISAGREEMENT` + `SEVERITY_MODEL_UNAVAILABLE`, and `autoRejectReport=false`.
+- **Invalid-image & security handling (all RFC 7807 `application/problem+json`):** corrupt JPEG (`400 CORRUPT_IMAGE`), unsupported GIF (`415 UNSUPPORTED_MEDIA_TYPE`), PNG-as-JPEG MIME mismatch (`415 UNSUPPORTED_MEDIA_TYPE`), >5 MiB upload (`413 IMAGE_TOO_LARGE`), 6 photos (`400 INVALID_IMAGE_COUNT`), and `../etc/passwd.jpg` MinIO key traversal (`400 INVALID_IMAGE_KEY`).
+- **API & RabbitMQ contract compatibility:** `predictedCategory {code, confidence}` and `modelVersion` passed `jsonschema` validation against `infrastructure/rabbitmq/schemas/v1/event.schema.json` (`AIAnalysisCompleted`). Confirmed `predictedSeverity` is required in the current v1 RabbitMQ schema (`WorkflowEvent.java`); HTTP `/ai/classify` returns `predictedSeverity=null` + `severityFallback` (`MANUAL_REVIEW_REQUIRED`) without fabricating severity, so Issue #23 RabbitMQ integration must wait for Issue #21 or a coordinated nullable severity schema update with Yazid.
+
+### 5. Measured Local CPU Latency (Windows CPU, `ORT_ENABLE_EXTENDED`, `1152×864` JPEGs)
+
+| Workload | Samples | Min (ms) | Median (ms) | Mean (ms) | P95 (ms) | Max (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single photo — ONNX Runtime inference only | 20 | 31.21 | 38.61 | 40.05 | 54.52 | 56.86 |
+| Single photo — end-to-end HTTP (`/ai/classify/upload`) | 20 | 87.11 | 116.25 | 117.97 | 142.02 | 145.47 |
+| 3-photo batch — ONNX Runtime inference only | 10 | 122.93 | 158.73 | 170.71 | 302.03 | 302.03 |
+| 3-photo batch — end-to-end HTTP (`/ai/classify/upload`) | 10 | 370.24 | 403.23 | 418.73 | 574.51 | 574.51 |
 
 ## Security and privacy
 
