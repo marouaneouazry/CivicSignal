@@ -2,7 +2,7 @@
 
 - Task requested directly. Issue #13 is the report submission foundation, and Issue #22 remains separate.
 - Branch `feature/citizen-map-improvements` from `origin/develop` at `904d6a5`. Reviewer Yazid (@yazidixon).
-- [Pull request and checks](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/citizen-map-improvements).
+- Draft [PR #72](https://github.com/marouaneouazry/CivicSignal/pull/72) targets `develop` with Yazid's review requested. [Hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/72/checks)
 
 ## Implementation and decisions
 
@@ -26,6 +26,6 @@ The report form follows architecture v2.1 CU-02 and EF04 and the [approved multi
 
 - `npm run build` passed for shared, portal and dashboard. Angular reported the existing Leaflet CommonJS warning and shared builder deprecation.
 - Angular standalone tests passed for portal (28), dashboard (19), and shared (1). Portal coverage includes provider cancellation, caching and throttling, permission errors, late geolocation, click and drag, foreign search results, provider errors, reverse failure, required confirmation and exact multipart metadata.
-- A single public Casablanca landmark query returned HTTP 200, two results and an open CORS response. Automated browser and unit checks mock geolocation/geocoding and do not call the persistent stack.
+- Separate lookup probes using public Casablanca locations returned HTTP 200 with CORS for both search and reverse. Automated browser and unit checks mock geolocation/geocoding and do not call the persistent stack.
 - The production portal passed Edge at 1280, 390 and 320 px. The browser exercised keyboard selection and actual marker dragging on desktop, touch selection and geolocation on mobile, provider outages and an out-of-country selection, confirmation before upload, and correct multipart coordinates with no draft address. The tile outage was simulated deliberately. The existing backend-coupled rehearsals were updated for confirmation and were not rerun against the persistent installation.
 - To reproduce the browser smoke, build the portal and run `node frontend/tests/citizen-map.smoke.cjs <playwright-package-directory> <chromium-executable>` from the repository root. The test intercepts its isolated origin, Gateway, tiles and geocoding. Hosted checks are recorded on the PR.
