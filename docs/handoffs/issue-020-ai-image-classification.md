@@ -1,7 +1,7 @@
 # Issue 020 — EfficientNet-B0 image classification training, evaluation, and ONNX export pipeline
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/20
-- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/ai-image-classification
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/64
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`, AI owner) / Yazid (`@yazidixon`, reviewer)
 - Branch and base develop SHA: `feature/ai-image-classification` from `origin/develop` (`a6d7caf14a5d3b52dcafebd3655c22645dd6924d`)
 - Status and date (verify live): Ready for review & Colab GPU execution — 2026-12-22
@@ -77,9 +77,15 @@ Implemented the offline PyTorch + torchvision **EfficientNet-B0** transfer-learn
 ### Local HTTP smoke test (starts Uvicorn)
 5. `python -m uvicorn app.main:app --host 127.0.0.1 --port 18087` + `AI_TEST_URL=http://127.0.0.1:18087 python -m unittest discover -s tests -p test_health.py -v` -> **PASS** (`Ran 1 test in 0.066s — OK`)
 
+### Hosted GitHub Actions CI (PR #64, commit `db28cea`, 10/10 PASS on 2026-12-22)
+- `FastAPI checks and HTTP smoke test` (includes `test_dataset_prep.py`, `test_classification.py`, and `test_health.py` Uvicorn smoke test): **PASS** (14s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50942620880/job/157262211512
+- `Angular build and unit tests`: **PASS** (32s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50942621177/job/157262212416
+- `contracts-and-broker`: **PASS** (1m0s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50942621072/job/157262212160
+- `Maven` (`api-gateway`, `auth-service`, `eureka-server`, `notification-service`, `report-service`, `workflow-service`): **PASS** (6/6) — https://github.com/marouaneouazry/CivicSignal/actions/runs/50942621544
+- `GitGuardian Security Checks`: **PASS** (1s)
+
 ### Skipped / deferred checks (disclosed)
 - **Live GPU training, evaluation plots, and ONNX export on real `v2_1_clean` images:** Not executed locally because `torch`, `torchvision`, `Pillow`, `matplotlib`, `onnx`, and a CUDA GPU are not installed in this local environment, and actual datasets reside on Google Drive. Deferred to Marouane's Google Colab T4 GPU execution of `civicsignal_issue20_classification.ipynb`.
-- **Hosted GitHub Actions CI:** Pending push and PR creation (will be recorded below once live checks complete).
 
 ## Security and privacy
 
