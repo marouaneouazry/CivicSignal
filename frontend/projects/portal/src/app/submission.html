@@ -33,13 +33,7 @@
         }</div>
       </div>
     </div>
-    <div class="card stack">
-      <h2>Localiser le problème</h2><p class="muted">Cliquez sur la carte ou déplacez-la, puis sélectionnez son centre.</p>
-      <div class="location-map" #mapHost aria-label="Carte de Casablanca"></div>
-      <button mat-stroked-button type="button" [disabled]="uploading()" (click)="selectCenter()">Sélectionner le centre de la carte</button>
-      @if (mapMessage()) { <p class="muted">{{ mapMessage() }}</p> }
-      @if (location(); as point) { <p role="status">Position sélectionnée · {{ point.lat.toFixed(5) }}, {{ point.lng.toFixed(5) }}</p> }
-    </div>
+    <portal-incident-location [(location)]="location" [(confirmed)]="locationConfirmed" [locked]="uploading()" />
     <div class="stack form-footer">
       <div class="actions"><button mat-flat-button type="submit" [disabled]="uploading() || preparing()">Envoyer le signalement</button></div>
       @if (uploading()) {

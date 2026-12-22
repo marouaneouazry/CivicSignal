@@ -1,0 +1,72 @@
+<section class="card stack" aria-labelledby="location-title">
+  <h2 id="location-title">Localiser le problème</h2>
+  @if (geocoder.available && !confirmed()) {
+    <div class="lookup">
+      <label for="location-query">Rechercher un lieu</label>
+      <div class="search-controls">
+        <input #searchInput id="location-query" type="search" maxlength="160" placeholder="Rue, adresse, lieu ou quartier"
+          [value]="query()" [disabled]="locked()" aria-describedby="location-privacy"
+          (input)="setQuery(searchInput.value)" (keydown.enter)="$event.preventDefault(); search()">
+        <button mat-stroked-button type="button" [disabled]="locked() || query().trim().length < 3" (click)="search()">Rechercher</button>
+      </div>
+      @switch (searchState()) {
+        @case ('loading') { <p class="muted" role="status">Recherche en cours…</p> }
+        @case ('empty') { <p class="muted" role="status">Aucun lieu trouvé. Précisez la ville ou choisissez un point sur la carte.</p> }
+        @case ('error') { <p class="muted" role="status">Recherche indisponible. Vous pouvez choisir un point sur la carte.</p> }
+        @case ('ready') {
+          <p class="muted result-count" role="status">Résultats : {{ results().length }}</p>
+          <ul class="place-results" aria-label="Lieux trouvés">
+            @for (place of results(); track $index) {
+              <li><button type="button" [disabled]="locked()" (click)="chooseResult(place)">{{ place.label }}</button></li>
+            }
+          </ul>
+        }
+      }
+    </div>
+  }
+  @if (geocoder.available) {
+    <p id="location-privacy" class="muted service-note">Une recherche envoie le lieu saisi ou le point choisi à
+      <a href="https://photon.komoot.io/" target="_blank" rel="noopener noreferrer">Photon</a>, à partir des données
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>.
+    </p>
+  }
+  <p id="location-map-help" class="muted">Touchez la carte ou faites glisser le repère. Au clavier, déplacez la carte avec les flèches et sélectionnez son centre.</p>
+  <div class="location-map" #mapHost role="region" aria-label="Carte de sélection de l’emplacement" aria-describedby="location-map-help"></div>
+  @if (mapStatus() === 'loading') { <p class="muted status-line" role="status">Chargement du fond de carte…</p> }
+  @if (mapStatus() === 'error') { <p class="muted status-line" role="status">Fond de carte indisponible. La sélection du point reste possible.</p> }
+  <div class="map-actions">
+    <button mat-stroked-button type="button" [disabled]="locked() || confirmed() || locating()" (click)="locate()">Ma position</button>
+    <button mat-button type="button" [disabled]="locked()" (click)="recenter()">Recentrer la carte</button>
+    <button mat-button type="button" [disabled]="locked() || confirmed()" (click)="selectCenter()">Sélectionner le centre de la carte</button>
+  </div>
+  @if (locating()) { <p class="muted" role="status">Recherche de votre position…</p> }
+  @if (locateMessage()) { <p class="muted" role="status">{{ locateMessage() }}</p> }
+  @if (devicePoint() && !confirmed()) {
+    <button mat-stroked-button type="button" [disabled]="locked()" (click)="useDevicePoint()">Déplacer le point vers ma position</button>
+  }
+  @if (location(); as point) {
+    <div class="location-details">
+      <p class="coordinates" role="status"><strong>{{ confirmed() ? 'Emplacement confirmé' : 'Point sélectionné' }}</strong>
+        <span>{{ point.lat.toFixed(5) }}, {{ point.lng.toFixed(5) }}</span>
+      </p>
+      <label for="location-address">Adresse indicative</label>
+      <div class="search-controls">
+        <input #addressInput id="location-address" type="text" maxlength="240" autocomplete="off"
+          [value]="address()" [disabled]="locked()" placeholder="Facultative" aria-describedby="address-help"
+          (input)="editAddress(addressInput.value)" (keydown.enter)="$event.preventDefault()">
+        @if (geocoder.available) {
+          <button mat-button type="button" [disabled]="locked() || reverseState() === 'loading'" (click)="findAddress()">Trouver l’adresse</button>
+        }
+      </div>
+      <p id="address-help" class="muted service-note">L’adresse sert de repère ici. Le signalement utilise les coordonnées du point.</p>
+      @switch (reverseState()) {
+        @case ('loading') { <p class="muted" role="status">Recherche de l’adresse…</p> }
+        @case ('empty') { <p class="muted" role="status">Aucune adresse trouvée pour ce point.</p> }
+        @case ('error') { <p class="muted" role="status">Adresse indisponible. Vous pouvez conserver ce point ou saisir un repère.</p> }
+      }
+      <button mat-stroked-button type="button" [disabled]="locked()" (click)="confirmed() ? changeLocation() : confirm()">
+        {{ confirmed() ? 'Modifier l’emplacement' : 'Confirmer l’emplacement' }}
+      </button>
+    </div>
+  }
+</section>

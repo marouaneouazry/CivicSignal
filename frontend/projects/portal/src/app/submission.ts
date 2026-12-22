@@ -1,5 +1,5 @@
 import { HttpEventType } from '@angular/common/http';
-import { AfterViewInit, Component, DestroyRef, ElementRef, inject, signal, viewChild } from '@angular/core';
+import { Component, DestroyRef, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -8,7 +8,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
-import * as L from 'leaflet';
+import { LatLng } from 'leaflet';
+import { IncidentLocation } from './incident-location';
 import { Category, PortalReportsApi, ReportDetail, reportError } from './portal-reports-api';
 import { PHOTO_COUNT, preparePhoto } from './report-photo';
 
@@ -20,23 +21,21 @@ interface Preview {
 }
 
 @Component({
-  imports: [FormsModule, RouterLink, MatButtonModule, MatFormFieldModule, MatInputModule, MatProgressBarModule, MatSelectModule],
+  imports: [FormsModule, RouterLink, MatButtonModule, MatFormFieldModule, MatInputModule, MatProgressBarModule, MatSelectModule, IncidentLocation],
   templateUrl: './submission.html',
 })
-export class SubmissionPage implements AfterViewInit {
-  private readonly mapHost = viewChild.required<ElementRef<HTMLDivElement>>('mapHost');
+export class SubmissionPage {
+  private readonly locationPicker = viewChild(IncidentLocation);
   private readonly destroy = inject(DestroyRef);
   private readonly api = inject(PortalReportsApi);
-  private map?: L.Map;
-  private marker?: L.CircleMarker;
   readonly categories = signal<Category[]>([]);
   readonly categoryUnavailable = signal(false);
   readonly category = signal('');
   readonly description = signal('');
-  readonly location = signal<L.LatLng | null>(null);
+  readonly location = signal<LatLng | null>(null);
+  readonly locationConfirmed = signal(false);
   readonly previews = signal<Preview[]>([]);
   readonly fileMessage = signal('');
-  readonly mapMessage = signal('');
   readonly error = signal('');
   readonly preparing = signal(false);
   readonly uploading = signal(false);
@@ -54,32 +53,7 @@ export class SubmissionPage implements AfterViewInit {
       },
       error: () => this.categoryUnavailable.set(true),
     });
-    this.destroy.onDestroy(() => {
-      this.map?.remove();
-      this.releasePreviews();
-    });
-  }
-
-  ngAfterViewInit(): void {
-    this.map = L.map(this.mapHost().nativeElement, { scrollWheelZoom: false }).setView([33.5731, -7.5898], 13);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxZoom: 19,
-    }).on('tileerror', () => this.mapMessage.set('Fond de carte indisponible. Vous pouvez choisir le centre affiché.')).addTo(this.map);
-    this.map.on('click', (event: L.LeafletMouseEvent) => this.selectLocation(event.latlng));
-  }
-
-  selectCenter(): void {
-    if (this.map) this.selectLocation(this.map.getCenter());
-  }
-
-  private selectLocation(point: L.LatLng): void {
-    if (!this.map || this.uploading()) return;
-    if (!Number.isFinite(point.lat) || !Number.isFinite(point.lng) || Math.abs(point.lat) > 90) return;
-    const bounded = Math.abs(point.lng) <= 180 ? point : point.wrap();
-    this.marker?.remove();
-    this.marker = L.circleMarker(bounded, { radius: 9, color: '#fff', weight: 3, fillColor: '#087d73', fillOpacity: 1 }).addTo(this.map);
-    this.location.set(bounded);
+    this.destroy.onDestroy(() => this.releasePreviews());
   }
 
   async selectImages(event: Event): Promise<void> {
@@ -131,6 +105,11 @@ export class SubmissionPage implements AfterViewInit {
       this.error.set('Saisissez une description de 1 à 1 000 caractères, sélectionnez un emplacement et ajoutez une à cinq photos.');
       return;
     }
+    if (!this.locationConfirmed() || !Number.isFinite(point.lat) || !Number.isFinite(point.lng)
+      || Math.abs(point.lat) > 90 || Math.abs(point.lng) > 180) {
+      this.error.set('Confirmez un emplacement valide sur la carte avant d’envoyer le signalement.');
+      return;
+    }
 
     const code = this.category();
     const categoryCode = this.categories().some(item => item.code === code) ? code : undefined;
@@ -147,7 +126,8 @@ export class SubmissionPage implements AfterViewInit {
             this.description.set('');
             this.category.set('');
             this.location.set(null);
-            this.marker?.remove();
+            this.locationConfirmed.set(false);
+            this.locationPicker()?.reset();
             this.releasePreviews();
             this.fileMessage.set('');
           }
