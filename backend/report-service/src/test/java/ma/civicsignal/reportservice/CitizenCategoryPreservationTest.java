@@ -30,6 +30,7 @@ class CitizenCategoryPreservationTest {
         setField(report, "createdAt", Instant.parse("2026-12-22T15:00:00Z"));
 
         assertEquals("POTHOLE", report.getCitizenCategoryCode());
+        assertEquals(Report.CitizenCategoryProvenance.CITIZEN_SUBMITTED, report.getCitizenCategoryProvenance());
 
         var db = mock(JdbcTemplate.class);
         var mapper = JsonMapper.builder().build();
@@ -53,6 +54,7 @@ class CitizenCategoryPreservationTest {
         setField(report, "createdAt", Instant.parse("2026-12-22T15:00:00Z"));
 
         assertNull(report.getCitizenCategoryCode());
+        assertEquals(Report.CitizenCategoryProvenance.CITIZEN_UNSELECTED, report.getCitizenCategoryProvenance());
 
         var db = mock(JdbcTemplate.class);
         var mapper = JsonMapper.builder().build();
