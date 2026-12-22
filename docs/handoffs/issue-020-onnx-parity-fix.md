@@ -1,7 +1,7 @@
 # Issue 020 (Follow-up) — Permanent ONNX `ORT_ENABLE_EXTENDED` Parity Verification Fix
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/20
-- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/compare/develop...fix/ai-onnx-parity-verification
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/65
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`, AI owner) / Yazid (`@yazidixon`, reviewer)
 - Branch and base develop SHA: `fix/ai-onnx-parity-verification` from `origin/develop` (`0ee6275`)
 - Status and date (verify live): Ready for review & Colab re-export execution — 2026-12-22
@@ -53,9 +53,15 @@
 - `python -m unittest discover -s tests -p test_classification.py -v` -> PASS (15/15, including new regression tests for `ORT_ENABLE_ALL` rejection, `0.00124383` failure vs `0.00021267` pass, `NaN`/`Inf` rejection, confidence-threshold routing disagreement failure, and `evaluation_metrics.json` preservation on re-export)
 - Local Uvicorn + `test_health.py` -> PASS (1/1)
 
+### Hosted GitHub Actions CI (PR #65, commit `c6f0e88`, 10/10 PASS on 2026-12-22)
+- `FastAPI checks and HTTP smoke test`: **PASS** (19s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51085251237/job/157740623835
+- `Angular build and unit tests`: **PASS** (41s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51085251239/job/157740624860
+- `contracts-and-broker`: **PASS** (1m6s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51085251187/job/157740624347
+- `Maven` (6/6 services): **PASS** — https://github.com/marouaneouazry/CivicSignal/actions/runs/51085251085
+- `GitGuardian Security Checks`: **PASS** (1s)
+
 ### Deferred / pending
 - Re-running `python -m classification export` in Google Colab against `/content/drive/MyDrive/CivicSignal/models/classification/v1` to produce the regenerated `ORT_ENABLE_EXTENDED` bundle and fresh `artifact_checksums.sha256` (executed by Marouane after reviewing/pulling this branch).
-- Hosted CI: pending PR creation (will be recorded once checks pass).
 
 ## Security and privacy
 
