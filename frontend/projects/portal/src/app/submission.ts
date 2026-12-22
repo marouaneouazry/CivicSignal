@@ -20,6 +20,8 @@ interface Preview {
   compressed: boolean;
 }
 
+const LOCATION_CONFIRMATION_ERROR = 'Confirmez un emplacement valide sur la carte avant d’envoyer le signalement.';
+
 @Component({
   imports: [FormsModule, RouterLink, MatButtonModule, MatFormFieldModule, MatInputModule, MatProgressBarModule, MatSelectModule, IncidentLocation],
   templateUrl: './submission.html',
@@ -94,6 +96,11 @@ export class SubmissionPage {
     URL.revokeObjectURL(url);
   }
 
+  confirmLocation(confirmed: boolean): void {
+    this.locationConfirmed.set(confirmed);
+    if (confirmed && this.error() === LOCATION_CONFIRMATION_ERROR) this.error.set('');
+  }
+
   submit(): void {
     if (this.uploading() || this.preparing()) return;
     this.error.set('');
@@ -107,7 +114,7 @@ export class SubmissionPage {
     }
     if (!this.locationConfirmed() || !Number.isFinite(point.lat) || !Number.isFinite(point.lng)
       || Math.abs(point.lat) > 90 || Math.abs(point.lng) > 180) {
-      this.error.set('Confirmez un emplacement valide sur la carte avant d’envoyer le signalement.');
+      this.error.set(LOCATION_CONFIRMATION_ERROR);
       return;
     }
 

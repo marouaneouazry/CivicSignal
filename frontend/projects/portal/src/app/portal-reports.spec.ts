@@ -68,7 +68,8 @@ describe('Citizen report pages', () => {
     page.submit();
     expect(page.error()).toContain('Confirmez');
     http.expectNone(api + '/reports');
-    page.locationConfirmed.set(true);
+    page.confirmLocation(true);
+    expect(page.error()).toBe('');
     page.submit();
     const request = http.expectOne({ method: 'POST', url: api + '/reports' });
     expect(request.request.reportUploadProgress).toBe(true);

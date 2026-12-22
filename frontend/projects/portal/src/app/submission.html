@@ -33,7 +33,8 @@
         }</div>
       </div>
     </div>
-    <portal-incident-location [(location)]="location" [(confirmed)]="locationConfirmed" [locked]="uploading()" />
+    <portal-incident-location [(location)]="location" [confirmed]="locationConfirmed()"
+      (confirmedChange)="confirmLocation($event)" [locked]="uploading()" />
     <div class="stack form-footer">
       <div class="actions"><button mat-flat-button type="submit" [disabled]="uploading() || preparing()">Envoyer le signalement</button></div>
       @if (uploading()) {

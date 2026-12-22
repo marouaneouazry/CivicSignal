@@ -96,6 +96,7 @@ async function mobile(browser, width) {
     await page.getByText('Confirmez un emplacement valide', { exact: false }).waitFor();
     assert.equal(submissions.length, 0);
     await page.getByRole('button', { name: 'Confirmer l’emplacement' }).tap();
+    await page.getByText('Confirmez un emplacement valide', { exact: false }).waitFor({ state: 'hidden' });
     if (process.env.CIVICSIGNAL_MAP_SCREENSHOTS) {
       await page.screenshot({ path: resolve(process.env.CIVICSIGNAL_MAP_SCREENSHOTS, `citizen-map-${width}.png`), fullPage: true });
     }
