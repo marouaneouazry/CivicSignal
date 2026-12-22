@@ -35,6 +35,8 @@ class ParsedReportCreated:
     citizen_category_code: str | None
     attempt: int
     raw_body: bytes
+    external_processing_approved: bool = False
+    external_approval_basis: str | None = None
 
 
 def _require(cond: bool, msg: str) -> None:
@@ -109,6 +111,15 @@ def parse_report_created_message(
         raw_cat = data.get("categoryCode")
     citizen_cat = str(raw_cat).strip().upper() if isinstance(raw_cat, str) and raw_cat.strip() else None
 
+    raw_ext_approved = data.get("externalProcessingApproved")
+    external_approved = raw_ext_approved is True
+    raw_ext_basis = data.get("externalProcessingApprovalBasis")
+    external_basis = (
+        str(raw_ext_basis).strip().upper()
+        if isinstance(raw_ext_basis, str) and raw_ext_basis.strip()
+        else None
+    )
+
     raw_attempt = (headers or {}).get("civicsignal-attempt")
     attempt = 1 if raw_attempt is None else int(raw_attempt)
     _require(1 <= attempt <= MAX_ATTEMPTS, f"Attempt out of range: {attempt}")
@@ -130,6 +141,8 @@ def parse_report_created_message(
         citizen_category_code=citizen_cat,
         attempt=attempt,
         raw_body=body,
+        external_processing_approved=external_approved,
+        external_approval_basis=external_basis,
     )
 
 
@@ -170,8 +183,15 @@ def build_analysis_completed_envelope(
     if predicted_severity is not None and "SEVERITY_MODEL_UNAVAILABLE" in reasons:
         reasons = [r for r in reasons if r != "SEVERITY_MODEL_UNAVAILABLE"]
         reasons.append("TEMPORARY_ASSISTED_SEVERITY_PROVIDER")
-    elif predicted_severity is None and "SEVERITY_MODEL_UNAVAILABLE" not in reasons:
-        reasons.append("SEVERITY_MODEL_UNAVAILABLE")
+    elif predicted_severity is None:
+        if (
+            isinstance(severity_assessment, dict)
+            and severity_assessment.get("status") == "EXTERNAL_PROCESSING_NOT_APPROVED"
+            and "EXTERNAL_SEVERITY_PRIVACY_GATE" not in reasons
+        ):
+            reasons.append("EXTERNAL_SEVERITY_PRIVACY_GATE")
+        if "SEVERITY_MODEL_UNAVAILABLE" not in reasons:
+            reasons.append("SEVERITY_MODEL_UNAVAILABLE")
 
     data: dict[str, Any] = {
         "reportId": source_event.report_id,

@@ -1,7 +1,7 @@
 # Issue 023 / Hybrid AI (Part 1) — Optional Gemini Severity, Local MAD Cost Estimator, and Async AI Worker
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/23 (also prepares optional cost estimation #24 while keeping dedicated severity training #21 and duplicate detection #22 separate)
-- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/ai-hybrid-severity-cost-worker
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/68
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`, AI owner) / Yazid (`@yazidixon`, reviewer & RabbitMQ/Workflow/Cost owner)
 - Branch and base develop SHA: `feature/ai-hybrid-severity-cost-worker` from `origin/develop` (`a62b928`, including merged PRs #65, #66, #67)
 - Status and date (verify live): Ready for review — 2026-12-22
@@ -15,10 +15,11 @@ Implements Part 1 of the CivicSignal hybrid AI architecture strictly inside Maro
    - Detects `CATEGORY_MISMATCH` and `MODEL_PREDICTED_OTHER` disagreements and appends `CATEGORY_DISAGREEMENT` to `manualReviewReasons`.
 2. **Optional, replaceable Gemini multimodal severity provider (`app/severity.py`, `app/anonymizer.py`):**
    - Uses official `google-genai` SDK and configurable Flash model (`GEMINI_MODEL=gemini-2.5-flash`), **disabled by default** (`GEMINI_ENABLED=false`).
-   - Strips ALL EXIF/GPS/camera metadata by re-encoding raw RGB pixels and redacts emails, phones, URLs, Moroccan CIN-like IDs, coordinates, and storage keys from text before external calls; treats citizen text and image-embedded text strictly as untrusted data (prompt-injection defense).
+   - **Fail-closed external processing gate:** Real external Gemini calls are blocked unless the input explicitly declares `externalProcessingApproved=true` AND `externalProcessingApprovalBasis` in `{SYNTHETIC_FIXTURE, MANUALLY_REVIEWED_NON_SENSITIVE}` (and for the async worker, `AI_WORKER_ALLOW_EXTERNAL_GEMINI=true` must also be enabled; defaults to `false`). Unapproved citizen inputs always preserve local EfficientNet classification and fall back to manual severity review (`EXTERNAL_PROCESSING_NOT_APPROVED`, zero Gemini calls).
+   - Applies best-effort pre-processing (EXIF/GPS/XMP/IPTC metadata stripping + regex redaction of emails/phones/URLs/CINs/coordinates) and treats citizen text and image-embedded text strictly as untrusted data. Explicitly documents that metadata stripping and regex redaction are **NOT** complete image/text anonymization (visible faces, license plates, personal names, and identifying visual/textual details remain present unless manually reviewed or synthetic).
    - Enforces structured JSON output and strict Pydantic v2 validation aligned with `ai-service/training/docs/LABEL_RUBRIC.md`.
    - Never overrides EfficientNet classification, never sets Workflow priority, never authorizes intervention, and explicitly marks `calibratedProbability=false` and `isTemporaryAssistedProvider=true` (Issue #21 stays open for a dedicated trained severity model).
-   - Safe manual-review fallback on disabled provider, missing key, timeout (bounded retries), quota/429, malformed JSON, or insufficient evidence — always preserving EfficientNet classification.
+   - Safe manual-review fallback on disabled provider, missing key, privacy gate, timeout (bounded retries), quota/429, malformed JSON, or insufficient evidence — always preserving EfficientNet classification.
 3. **Local indicative MAD repair cost estimation (`app/cost_estimation.py`, `app/catalogs/morocco_indicative_unit_prices_demo.json`):**
    - Deterministic local calculation over `materials`, `labor`, `equipment`, and `transport` in **MAD** using a configurable unit-price catalog (`AI_COST_CATALOG_PATH`).
    - Explicitly tagged `DEMONSTRATION_SYNTHETIC` / `authoritativeMarketPrices=false` / `approvedBudget=false` / `manualValidationStatus=REQUIRES_MANAGER_REVIEW`. Never invents authoritative Moroccan market prices or approved budgets.
@@ -44,7 +45,7 @@ Implements Part 1 of the CivicSignal hybrid AI architecture strictly inside Maro
 - `python -m unittest discover -s tests -p test_dataset_prep.py -v` -> PASS (24/24)
 - `python -m unittest discover -s tests -p test_classification.py -v` -> PASS (15/15)
 - `python -m unittest discover -s tests -p test_inference.py -v` -> PASS (10/10)
-- `python -m unittest discover -s tests -p test_hybrid_ai.py -v` -> PASS (9/9 mocked Gemini + MAD cost + category disagreement + disposable-broker worker tests; zero real Gemini API calls)
+- `python -m unittest discover -s tests -p test_hybrid_ai.py -v` -> PASS (11/11 mocked Gemini + fail-closed privacy-gating + MAD cost + category disagreement + disposable-broker worker tests; zero real Gemini API calls)
 - Local Uvicorn + `test_health.py` -> PASS (1/1)
 
 ### Deferred / pending
@@ -54,7 +55,8 @@ Implements Part 1 of the CivicSignal hybrid AI architecture strictly inside Maro
 ## Security and privacy
 
 - Zero API keys, credentials, weights, or private citizen photos committed.
-- Image metadata (EXIF/GPS/camera) stripped and PII/URLs/CINs/coordinates redacted prior to any external Gemini request.
+- **Fail-closed privacy gate:** External Gemini processing never executes unless explicitly approved per input with `externalProcessingApproved=true` and `externalProcessingApprovalBasis` (`SYNTHETIC_FIXTURE` or `MANUALLY_REVIEWED_NON_SENSITIVE`), plus `AI_WORKER_ALLOW_EXTERNAL_GEMINI=true` for async worker events.
+- Best-effort EXIF/GPS/XMP/IPTC stripping and regex redaction are explicitly documented as **not** complete image or text anonymization (visible faces, license plates, personal names, and identifying details are not automatically removed). Academic demo tests must use only non-sensitive synthetic or manually reviewed fixtures.
 - Citizen descriptions and image-embedded text are explicitly isolated as untrusted input.
 
 ## Blockers and integration

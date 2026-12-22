@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from .anonymizer import ALLOWED_EXTERNAL_APPROVAL_BASES
 from .cost_estimation import CostCatalog, LocalCostEstimator
 from .errors import AIProblemError
 from .events import (
@@ -266,13 +267,23 @@ class AIAnalysisWorker:
             citizen_category_code=event.citizen_category_code,
         )
 
-        # Optional Gemini severity assessment (NEVER fails the overall classification!)
+        # Optional Gemini severity assessment: strictly fail-closed unless BOTH the worker policy
+        # explicitly permits external Gemini AND the event carries explicit approval with a valid
+        # non-sensitive fixture basis. Real citizen reports fail closed while preserving local
+        # EfficientNet classification and manual severity fallback.
+        allow_external = (
+            self._settings.worker_allow_external_gemini
+            and event.external_processing_approved is True
+            and event.external_approval_basis in ALLOWED_EXTERNAL_APPROVAL_BASES
+        )
         severity_assessment = self._severity.assess(
             images_bytes=raw_bytes_list,
             predicted_category=classification["predictedCategory"]["code"],
             classification_confidence=classification["predictedCategory"]["confidence"],
             citizen_category_code=event.citizen_category_code,
             description=event.description,
+            external_processing_approved=allow_external,
+            external_approval_basis=event.external_approval_basis if allow_external else None,
         )
 
         # Indicative MAD cost estimation (only when supported by evidence; safe unavailable fallback)

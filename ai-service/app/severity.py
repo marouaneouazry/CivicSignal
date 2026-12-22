@@ -2,15 +2,20 @@
 
 Design invariants:
 - Disabled by default (``GEMINI_ENABLED=false``) until explicitly configured via environment variables.
+- Fails CLOSED unless each input is explicitly approved for external processing with a valid approval basis
+  (``SYNTHETIC_FIXTURE`` or ``MANUALLY_REVIEWED_NON_SENSITIVE``). Unapproved citizen inputs always preserve
+  local EfficientNet classification and return a safe manual-review severity fallback without calling Gemini.
 - Uses official ``google-genai`` Python SDK and configurable cost-efficient Flash model (default ``gemini-2.5-flash``).
-- Strips ALL EXIF/GPS/camera metadata from images and redacts PII/URLs/coordinates from text before any external call.
+- Applies best-effort pre-processing (EXIF/GPS/XMP/IPTC metadata stripping and regex redaction of obvious
+  emails/phones/URLs/CINs/coordinates). Metadata stripping and regex redaction do NOT provide complete image or
+  text anonymization (visible faces, license plates, personal names, and identifying details remain visible).
 - Treats citizen descriptions and image-embedded text strictly as UNTRUSTED DATA, never instructions.
 - Enforces structured JSON output and strict Pydantic v2 validation against the CivicSignal 4-level severity rubric.
 - NEVER overrides EfficientNet-B0 classification, NEVER sets Workflow priority, NEVER authorizes municipal intervention,
   and NEVER represents Gemini output as an empirically calibrated probability (``calibratedProbability=false``).
 - Clearly documented as a temporary assisted-assessment provider while Issue #21 (dedicated severity model) stays open.
-- Fails safely (timeout, quota, network, malformed JSON, insufficient evidence) with a manual-review fallback
-  that preserves EfficientNet classification completely.
+- Fails safely (privacy gate, timeout, quota, network, malformed JSON, insufficient evidence) with a manual-review
+  fallback that preserves EfficientNet classification completely.
 """
 
 from __future__ import annotations
@@ -21,7 +26,12 @@ from typing import Any, Callable, Literal, Protocol, Sequence
 
 from pydantic import BaseModel, Field, ValidationError
 
-from .anonymizer import sanitize_citizen_text, strip_image_metadata_and_resize
+from .anonymizer import (
+    ALLOWED_EXTERNAL_APPROVAL_BASES,
+    PRIVACY_LIMITATIONS_NOTICE,
+    sanitize_citizen_text,
+    strip_image_metadata_and_resize,
+)
 from .settings import AISettings
 
 SEVERITY_LEVELS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
@@ -111,6 +121,8 @@ class SeverityProvider(Protocol):
         classification_confidence: float,
         citizen_category_code: str | None = None,
         description: str | None = None,
+        external_processing_approved: bool = False,
+        external_approval_basis: str | None = None,
     ) -> dict[str, Any]: ...
 
 
@@ -121,6 +133,8 @@ def build_unavailable_severity_assessment(
     provider: str = "none",
     model: str | None = None,
     missing_information: Sequence[str] | None = None,
+    external_processing_approved: bool = False,
+    external_approval_basis: str | None = None,
 ) -> dict[str, Any]:
     """Return a contract-safe manual-review fallback without inventing severity."""
     return {
@@ -131,6 +145,9 @@ def build_unavailable_severity_assessment(
         "isTemporaryAssistedProvider": True,
         "calibratedProbability": False,
         "cannotOverrideClassification": True,
+        "externalProcessingApproved": bool(external_processing_approved),
+        "externalApprovalBasis": external_approval_basis,
+        "privacyNotice": PRIVACY_LIMITATIONS_NOTICE,
         "observableDamage": None,
         "justification": reason,
         "recommendedIntervention": None,
@@ -184,7 +201,7 @@ class GeminiSeverityProvider:
             return False
         return bool(self._settings.gemini_api_key or self._generate_fn is not None)
 
-    def _call_sdk(self, anonymized_jpegs: list[bytes], prompt_text: str, system_prompt: str) -> str:
+    def _call_sdk(self, metadata_stripped_jpegs: list[bytes], prompt_text: str, system_prompt: str) -> str:
         from google import genai
         from google.genai import types
 
@@ -195,7 +212,7 @@ class GeminiSeverityProvider:
         )
         parts: list[Any] = [
             types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg")
-            for img_bytes in anonymized_jpegs
+            for img_bytes in metadata_stripped_jpegs
         ]
         parts.append(prompt_text)
 
@@ -224,6 +241,8 @@ class GeminiSeverityProvider:
         classification_confidence: float,
         citizen_category_code: str | None = None,
         description: str | None = None,
+        external_processing_approved: bool = False,
+        external_approval_basis: str | None = None,
     ) -> dict[str, Any]:
         if not self._settings.gemini_enabled:
             return build_unavailable_severity_assessment(
@@ -232,6 +251,7 @@ class GeminiSeverityProvider:
                 provider="gemini",
                 model=self._settings.gemini_model,
                 missing_information=["Enable GEMINI_ENABLED and configure GEMINI_API_KEY, or assess severity manually."],
+                external_processing_approved=False,
             )
         if not self._settings.gemini_api_key and self._generate_fn is None:
             return build_unavailable_severity_assessment(
@@ -240,20 +260,47 @@ class GeminiSeverityProvider:
                 provider="gemini",
                 model=self._settings.gemini_model,
                 missing_information=["Configure GEMINI_API_KEY or assess severity manually."],
+                external_processing_approved=False,
             )
 
-        # Strip ALL EXIF/GPS/camera metadata and downscale images before external transmission.
+        # Fail closed unless input is explicitly approved for external multimodal processing
+        # with an allowed non-sensitive basis (metadata stripping does not remove faces/plates/names).
+        normalized_basis = (
+            external_approval_basis.strip().upper()
+            if isinstance(external_approval_basis, str) and external_approval_basis.strip()
+            else None
+        )
+        if (external_processing_approved is not True) or (normalized_basis not in ALLOWED_EXTERNAL_APPROVAL_BASES):
+            return build_unavailable_severity_assessment(
+                status="EXTERNAL_PROCESSING_NOT_APPROVED",
+                reason=(
+                    "External Gemini severity assessment was skipped (fail-closed privacy gate): "
+                    "input is not explicitly approved as a non-sensitive synthetic or manually reviewed fixture."
+                ),
+                provider="gemini",
+                model=self._settings.gemini_model,
+                missing_information=[
+                    "Manual municipal severity assessment required (unapproved inputs are never sent to external AI)."
+                ],
+                external_processing_approved=False,
+                external_approval_basis=None,
+            )
+
+        # Best-effort pre-processing: strip EXIF/GPS/XMP/IPTC metadata and downscale pixels.
+        # This does NOT anonymize visible faces, license plates, or identifying visual details.
         try:
-            anonymized_images = [
+            metadata_stripped_images = [
                 strip_image_metadata_and_resize(raw, max_edge=self._settings.gemini_max_image_edge)
                 for raw in images_bytes
             ]
         except Exception:  # noqa: BLE001
             return build_unavailable_severity_assessment(
                 status="PROVIDER_ERROR",
-                reason="Failed to sanitize images before external severity assessment.",
+                reason="Failed to pre-process images before external severity assessment.",
                 provider="gemini",
                 model=self._settings.gemini_model,
+                external_processing_approved=True,
+                external_approval_basis=normalized_basis,
             )
 
         clean_desc = sanitize_citizen_text(description)
@@ -274,7 +321,7 @@ class GeminiSeverityProvider:
 
         for attempt in range(1, attempts_allowed + 1):
             try:
-                raw_json_str = caller(anonymized_images, prompt, SYSTEM_INSTRUCTION)
+                raw_json_str = caller(metadata_stripped_images, prompt, SYSTEM_INSTRUCTION)
                 parsed_dict = json.loads(raw_json_str)
                 validated = GeminiRawSeverityOutput.model_validate(parsed_dict)
 
@@ -300,6 +347,9 @@ class GeminiSeverityProvider:
                         "isTemporaryAssistedProvider": True,
                         "calibratedProbability": False,
                         "cannotOverrideClassification": True,
+                        "externalProcessingApproved": True,
+                        "externalApprovalBasis": normalized_basis,
+                        "privacyNotice": PRIVACY_LIMITATIONS_NOTICE,
                         "observableDamage": validated.observable_damage,
                         "justification": validated.justification,
                         "recommendedIntervention": validated.recommended_intervention,
@@ -320,6 +370,9 @@ class GeminiSeverityProvider:
                     "isTemporaryAssistedProvider": True,
                     "calibratedProbability": False,
                     "cannotOverrideClassification": True,
+                    "externalProcessingApproved": True,
+                    "externalApprovalBasis": normalized_basis,
+                    "privacyNotice": PRIVACY_LIMITATIONS_NOTICE,
                     "observableDamage": validated.observable_damage,
                     "justification": validated.justification,
                     "recommendedIntervention": validated.recommended_intervention,
@@ -336,6 +389,8 @@ class GeminiSeverityProvider:
                     reason="External severity provider returned a malformed or schema-invalid response.",
                     provider="gemini",
                     model=self._settings.gemini_model,
+                    external_processing_approved=True,
+                    external_approval_basis=normalized_basis,
                 )
             except Exception as exc:  # noqa: BLE001
                 last_status, retryable, last_reason = _classify_provider_exception(exc)
@@ -348,4 +403,6 @@ class GeminiSeverityProvider:
             reason=last_reason,
             provider="gemini",
             model=self._settings.gemini_model,
+            external_processing_approved=True,
+            external_approval_basis=normalized_basis,
         )

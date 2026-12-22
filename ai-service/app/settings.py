@@ -99,6 +99,9 @@ class AISettings:
     worker_queue: str = "civicsignal.ai.events"
     worker_state_db: Path | None = None
     worker_job_timeout_seconds: float = 45.0
+    # Fail-closed gate: async worker never sends citizen reports to external Gemini unless explicitly enabled
+    # AND the event itself carries explicit external-processing approval for a non-sensitive/reviewed fixture.
+    worker_allow_external_gemini: bool = False
 
 
 def load_settings() -> AISettings:
@@ -152,4 +155,5 @@ def load_settings() -> AISettings:
         worker_queue=(os.environ.get("AI_WORKER_QUEUE") or "civicsignal.ai.events").strip(),
         worker_state_db=worker_state_db,
         worker_job_timeout_seconds=_env_float("AI_WORKER_JOB_TIMEOUT_SECONDS", 45.0, minimum=5.0),
+        worker_allow_external_gemini=_env_bool("AI_WORKER_ALLOW_EXTERNAL_GEMINI", False),
     )

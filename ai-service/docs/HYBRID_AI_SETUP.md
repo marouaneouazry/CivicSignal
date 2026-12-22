@@ -6,7 +6,11 @@ This guide covers configuring the CivicSignal hybrid AI architecture on Windows:
 3. **Local indicative repair cost estimation in MAD** (configurable synthetic demonstration catalog; never treated as approved budgets).
 4. **Opt-in asynchronous RabbitMQ worker** (`python -m app.worker` — never auto-started by FastAPI).
 
-> **Security & Privacy:** Never commit `GEMINI_API_KEY`, MinIO/RabbitMQ credentials, `.env`, model weights, or private citizen photos. Before any external Gemini call, `app/anonymizer.py` strips ALL EXIF/GPS/camera metadata by re-encoding raw RGB pixels and redacts emails, phone numbers, URLs, Moroccan CIN-like IDs, and GPS coordinates from citizen descriptions. Citizen IDs, credentials, exact locations, and private MinIO URLs are **never** sent to Gemini.
+> **Security & Privacy (Fail-Closed Gate):** Never commit `GEMINI_API_KEY`, MinIO/RabbitMQ credentials, `.env`, model weights, or private citizen photos.
+>
+> **Important limitation:** `app/anonymizer.py` strips container metadata (EXIF/GPS/XMP/IPTC) and applies best-effort regex redaction (emails, phones, URLs, CIN patterns, coordinates), which is **NOT** complete image or text anonymization — it does **not** remove visible faces, license plates, personal names, or other identifying visual/textual details.
+>
+> External Gemini calls therefore **fail closed** unless the request explicitly sets `externalProcessingApproved=true` with `externalProcessingApprovalBasis=SYNTHETIC_FIXTURE` or `MANUALLY_REVIEWED_NON_SENSITIVE` (and for the async worker, `AI_WORKER_ALLOW_EXTERNAL_GEMINI=true` must also be enabled). Unapproved citizen reports always retain local EfficientNet-B0 classification and return a safe manual-review severity fallback without contacting Gemini. For the academic demo, use **only** non-sensitive synthetic or manually reviewed test fixtures.
 
 ## 1. Install Dependencies (`ai-service/`)
 
@@ -48,14 +52,16 @@ Invoke-RestMethod http://127.0.0.1:8000/ai/ready
 Invoke-RestMethod http://127.0.0.1:8000/ai/models | ConvertTo-Json -Depth 6
 ```
 
-Test hybrid classification + optional Gemini severity + indicative MAD cost using a **non-sensitive synthetic or anonymized** photo (never private citizen photos on free-tier keys):
+Test hybrid classification + optional Gemini severity + indicative MAD cost using a **non-sensitive synthetic or manually reviewed** fixture (never private citizen photos):
 ```powershell
 curl.exe -sS -X POST "http://127.0.0.1:8000/ai/classify/upload" `
   -F "photos=@C:\path\to\non_sensitive_pothole.jpg;type=image/jpeg" `
   -F "citizenCategoryCode=POTHOLE" `
   -F "description=Nid-de-poule profond sur la chaussée" `
   -F "includeSeverity=true" `
-  -F "includeCostEstimate=true"
+  -F "includeCostEstimate=true" `
+  -F "externalProcessingApproved=true" `
+  -F "externalProcessingApprovalBasis=SYNTHETIC_FIXTURE"
 ```
 
 ## 4. Opt-In Issue #23 RabbitMQ Worker (Disposable Broker First!)

@@ -1,14 +1,15 @@
 """Mocked and disposable-fixture tests for CivicSignal hybrid AI architecture (PR A).
 
 Covers:
-- Privacy anonymization (EXIF/GPS stripping + PII/URL/CIN/coordinate redaction).
-- Optional replaceable Gemini severity provider (disabled by default, valid structured JSON,
-  timeout retry + fallback, quota/429 fallback, malformed JSON fallback, insufficient evidence,
-  uncalibrated probability invariant, prompt-injection isolation).
+- Best-effort pre-processing (EXIF/GPS stripping + regex redaction) and explicit fail-closed
+  privacy gating for external Gemini calls (metadata stripping is NOT complete anonymization).
+- Optional replaceable Gemini severity provider (disabled by default, fail-closed approval gate,
+  valid structured JSON, timeout retry + fallback, quota/429 fallback, malformed JSON fallback,
+  insufficient evidence, uncalibrated probability invariant, prompt-injection isolation).
 - Category disagreement detection (citizen vs EfficientNet, OTHER model-only, never auto-rejects).
 - Local indicative MAD repair cost estimation (materials/labor/equipment/transport, synthetic
   demo labeling, missing measurement unavailable state, non-approved-budget invariant).
-- Asynchronous RabbitMQ AI worker (ReportCreated -> EfficientNet -> Gemini -> MAD cost ->
+- Asynchronous RabbitMQ AI worker (ReportCreated -> EfficientNet -> privacy-gated Gemini -> MAD cost ->
   AIAnalysisCompleted / AIAnalysisFailed, nullable severity, idempotency, 3-attempt bounded retries,
   DLQ routing) using a disposable in-memory broker (NEVER touches persistent RabbitMQ).
 """
@@ -154,6 +155,8 @@ def _make_report_created_msg(
     attempt: int = 1,
     delivery_tag: int = 1,
     description: str = "Deep pothole near school entrance",
+    external_processing_approved: bool | None = None,
+    external_approval_basis: str | None = None,
 ) -> dict[str, Any]:
     eid = event_id or str(uuid.uuid4())
     rid = report_id or str(uuid.uuid4())
@@ -170,6 +173,10 @@ def _make_report_created_msg(
     }
     if citizen_category_code is not None:
         data["citizenCategoryCode"] = citizen_category_code
+    if external_processing_approved is not None:
+        data["externalProcessingApproved"] = external_processing_approved
+    if external_approval_basis is not None:
+        data["externalProcessingApprovalBasis"] = external_approval_basis
     envelope = {
         "eventId": eid,
         "eventType": "ReportCreated",
@@ -256,18 +263,29 @@ class GeminiSeverityAndCostTests(unittest.TestCase):
             classification_confidence=0.95,
             citizen_category_code="WASTE",
             description="Contact test@example.com near 33.5731, -7.5898",
+            external_processing_approved=True,
+            external_approval_basis="SYNTHETIC_FIXTURE",
         )
         self.assertEqual(res["severity"], "HIGH")
         self.assertEqual(res["status"], "ASSESSED")
         self.assertFalse(res["calibratedProbability"])
         self.assertTrue(res["isTemporaryAssistedProvider"])
         self.assertTrue(res["requiresManualReview"])
+        self.assertTrue(res["externalProcessingApproved"])
+        self.assertEqual(res["externalApprovalBasis"], "SYNTHETIC_FIXTURE")
+        self.assertIn("faces", res["privacyNotice"].lower())
         self.assertNotIn(b"SecretCameraMake", captured_imgs[0])
         self.assertNotIn("test@example.com", captured_prompts[0])
 
         # Malformed JSON -> MALFORMED_RESPONSE fallback
         bad_prov = GeminiSeverityProvider(cfg, generate_fn=lambda _i, _p, _s: "{not valid json")
-        r_bad = bad_prov.assess(images_bytes=[img], predicted_category="POTHOLE", classification_confidence=0.9)
+        r_bad = bad_prov.assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.9,
+            external_processing_approved=True,
+            external_approval_basis="SYNTHETIC_FIXTURE",
+        )
         self.assertIsNone(r_bad["severity"])
         self.assertEqual(r_bad["status"], "MALFORMED_RESPONSE")
         self.assertTrue(r_bad["requiresManualReview"])
@@ -278,7 +296,11 @@ class GeminiSeverityAndCostTests(unittest.TestCase):
             calls["n"] += 1
             raise RuntimeError("429 RESOURCE_EXHAUSTED quota exceeded")
         r_quota = GeminiSeverityProvider(cfg, generate_fn=fake_quota).assess(
-            images_bytes=[img], predicted_category="POTHOLE", classification_confidence=0.9
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.9,
+            external_processing_approved=True,
+            external_approval_basis="SYNTHETIC_FIXTURE",
         )
         self.assertIsNone(r_quota["severity"])
         self.assertEqual(r_quota["status"], "PROVIDER_QUOTA_EXCEEDED")
@@ -290,7 +312,11 @@ class GeminiSeverityAndCostTests(unittest.TestCase):
             t_calls["n"] += 1
             raise TimeoutError("request timed out")
         r_to = GeminiSeverityProvider(cfg, generate_fn=fake_timeout).assess(
-            images_bytes=[img], predicted_category="POTHOLE", classification_confidence=0.9
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.9,
+            external_processing_approved=True,
+            external_approval_basis="MANUALLY_REVIEWED_NON_SENSITIVE",
         )
         self.assertIsNone(r_to["severity"])
         self.assertEqual(r_to["status"], "PROVIDER_TIMEOUT")
@@ -299,9 +325,63 @@ class GeminiSeverityAndCostTests(unittest.TestCase):
         # Insufficient evidence -> UNAVAILABLE (severity=None)
         r_insuff = GeminiSeverityProvider(
             cfg, generate_fn=lambda _i, _p, _s: _valid_gemini_json(severity="UNAVAILABLE", sufficient_evidence=False)
-        ).assess(images_bytes=[img], predicted_category="POTHOLE", classification_confidence=0.9)
+        ).assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.9,
+            external_processing_approved=True,
+            external_approval_basis="SYNTHETIC_FIXTURE",
+        )
         self.assertIsNone(r_insuff["severity"])
         self.assertEqual(r_insuff["status"], "UNAVAILABLE")
+
+    def test_gemini_fails_closed_without_explicit_external_processing_approval(self) -> None:
+        img = _make_jpeg_with_exif((220, 20, 20), (400, 300))
+        invoked = {"n": 0}
+
+        def must_not_be_called(_i: list[bytes], _p: str, _s: str) -> str:
+            invoked["n"] += 1
+            return _valid_gemini_json(severity="HIGH")
+
+        cfg = AISettings(gemini_enabled=True, gemini_api_key="dummy-test-key", gemini_max_retries=1)
+        provider = GeminiSeverityProvider(cfg, generate_fn=must_not_be_called)
+
+        # 1. Default unapproved call fails closed with zero external calls
+        r_default = provider.assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.95,
+            description="Citizen photo potentially containing faces or license plates",
+        )
+        self.assertIsNone(r_default["severity"])
+        self.assertEqual(r_default["status"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+        self.assertFalse(r_default["externalProcessingApproved"])
+        self.assertTrue(r_default["requiresManualReview"])
+        self.assertEqual(invoked["n"], 0)
+
+        # 2. external_processing_approved=True WITHOUT allowed basis still fails closed
+        r_no_basis = provider.assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.95,
+            external_processing_approved=True,
+            external_approval_basis=None,
+        )
+        self.assertIsNone(r_no_basis["severity"])
+        self.assertEqual(r_no_basis["status"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+        self.assertEqual(invoked["n"], 0)
+
+        # 3. Invalid approval basis (e.g. raw citizen upload) fails closed
+        r_bad_basis = provider.assess(
+            images_bytes=[img],
+            predicted_category="POTHOLE",
+            classification_confidence=0.95,
+            external_processing_approved=True,
+            external_approval_basis="RAW_CITIZEN_PHOTO",
+        )
+        self.assertIsNone(r_bad_basis["severity"])
+        self.assertEqual(r_bad_basis["status"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+        self.assertEqual(invoked["n"], 0)
 
     def test_cost_estimation_mad_catalog_and_unavailable_cases(self) -> None:
         catalog = CostCatalog.load(DEFAULT_COST_CATALOG_PATH)
@@ -388,6 +468,28 @@ class CategoryDisagreementAndHttpTests(unittest.TestCase):
             red_jpg = _make_jpeg_with_exif((240, 20, 20), (320, 320))
 
             with TestClient(app) as client:
+                # 1. Unapproved upload fails closed for Gemini while preserving local EfficientNet classification!
+                unapproved = client.post(
+                    "/ai/classify/upload",
+                    files=[("photos", ("pothole.jpg", red_jpg, "image/jpeg"))],
+                    data={
+                        "citizenCategoryCode": "WASTE",
+                        "description": "Large hole on street",
+                        "includeSeverity": "true",
+                        "includeCostEstimate": "true",
+                    },
+                )
+                self.assertEqual(unapproved.status_code, 200)
+                ubody = unapproved.json()
+                self.assertEqual(ubody["predictedCategory"]["code"], "POTHOLE")
+                self.assertEqual(ubody["citizenCategoryCode"], "WASTE")
+                self.assertIsNone(ubody["predictedSeverity"])
+                self.assertEqual(ubody["severityFallback"]["reason"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+                self.assertEqual(ubody["severityAssessment"]["status"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+                self.assertIn("EXTERNAL_SEVERITY_PRIVACY_GATE", ubody["routing"]["manualReviewReasons"])
+                self.assertFalse(ubody["costEstimate"]["available"])
+
+                # 2. Explicitly approved synthetic fixture allows mocked Gemini severity + MAD cost
                 resp = client.post(
                     "/ai/classify/upload",
                     files=[("photos", ("pothole.jpg", red_jpg, "image/jpeg"))],
@@ -396,6 +498,8 @@ class CategoryDisagreementAndHttpTests(unittest.TestCase):
                         "description": "Large hole on street",
                         "includeSeverity": "true",
                         "includeCostEstimate": "true",
+                        "externalProcessingApproved": "true",
+                        "externalProcessingApprovalBasis": "SYNTHETIC_FIXTURE",
                     },
                 )
                 self.assertEqual(resp.status_code, 200)
@@ -411,10 +515,17 @@ class CategoryDisagreementAndHttpTests(unittest.TestCase):
                 self.assertIsNone(body["predictedSeverity"]["confidence"])
                 self.assertFalse(body["predictedSeverity"]["calibrated"])
                 self.assertEqual(body["severityAssessment"]["status"], "ASSESSED")
+                self.assertTrue(body["severityAssessment"]["externalProcessingApproved"])
                 # Indicative MAD cost attached
                 self.assertTrue(body["costEstimate"]["available"])
                 self.assertEqual(body["costEstimate"]["currency"], "MAD")
                 self.assertFalse(body["costEstimate"]["approvedBudget"])
+
+                # /ai/models exposes explicit external approval requirement & privacy limitations
+                models_r = client.get("/ai/models")
+                self.assertEqual(models_r.status_code, 200)
+                self.assertTrue(models_r.json()["severity"]["externalApprovalRequired"])
+                self.assertIn("SYNTHETIC_FIXTURE", models_r.json()["severity"]["allowedApprovalBases"])
 
                 # Direct POST /ai/cost-estimate endpoint
                 cost_r = client.post(
@@ -529,6 +640,101 @@ class AsyncWorkerTests(unittest.TestCase):
 
             self.assertEqual(worker.poll_once(ch), "REJECTED_MALFORMED")
             self.assertIn((4, False), ch.rejected)
+
+    def test_worker_privacy_gate_blocks_unapproved_citizen_reports_and_preserves_local_classification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bdir = create_disposable_bundle(Path(tmp))
+            red_jpg = _make_jpeg_with_exif((240, 20, 20), (300, 300))
+            catalog = CostCatalog.load(DEFAULT_COST_CATALOG_PATH)
+
+            # Even with GEMINI_ENABLED=True, worker defaults to worker_allow_external_gemini=False (fail closed).
+            gemini_calls = {"n": 0}
+
+            def counting_gemini(_i: list[bytes], _p: str, _s: str) -> str:
+                gemini_calls["n"] += 1
+                return _valid_gemini_json(severity="HIGH")
+
+            cfg_closed = AISettings(
+                model_dir=bdir,
+                verify_checksums=True,
+                fail_fast_on_missing_model=True,
+                gemini_enabled=True,
+                gemini_api_key="dummy-key",
+                worker_allow_external_gemini=False,
+            )
+            runtime = ClassificationModelRuntime(cfg_closed)
+            runtime.load_startup_bundle()
+
+            rid1 = str(uuid.uuid4())
+            key1 = f"reports/{rid1}/{uuid.uuid4()}.jpg"
+            rid2 = str(uuid.uuid4())
+            key2 = f"reports/{rid2}/{uuid.uuid4()}.jpg"
+            reader = FakePhotoReader({key1: (red_jpg, "image/jpeg"), key2: (red_jpg, "image/jpeg")})
+            worker_closed = AIAnalysisWorker(
+                settings=cfg_closed,
+                runtime=runtime,
+                photo_reader=reader,
+                severity_provider=GeminiSeverityProvider(cfg_closed, generate_fn=counting_gemini),
+                cost_estimator=LocalCostEstimator(catalog),
+                ledger=EventLedger(None),
+            )
+
+            # Standard citizen report (no approval) + event claiming approval when worker policy is closed
+            m_citizen = _make_report_created_msg(report_id=rid1, image_keys=[key1], citizen_category_code="POTHOLE", delivery_tag=1)
+            m_claimed = _make_report_created_msg(
+                report_id=rid2,
+                image_keys=[key2],
+                citizen_category_code="POTHOLE",
+                delivery_tag=2,
+                external_processing_approved=True,
+                external_approval_basis="SYNTHETIC_FIXTURE",
+            )
+            ch = FakeBrokerChannel([m_citizen, m_claimed])
+
+            self.assertEqual(worker_closed.poll_once(ch), "DONE")
+            self.assertEqual(worker_closed.poll_once(ch), "DONE")
+            self.assertEqual(gemini_calls["n"], 0)
+            for pub in ch.published:
+                env = json.loads(pub["body"].decode("utf-8"))
+                self.assertEqual(env["data"]["predictedCategory"]["code"], "POTHOLE")
+                self.assertIsNone(env["data"]["predictedSeverity"])
+                self.assertEqual(env["data"]["severityAssessment"]["status"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+                self.assertIn("EXTERNAL_SEVERITY_PRIVACY_GATE", env["data"]["manualReviewReasons"])
+
+            # When worker policy explicitly allows approved synthetic fixtures, ONLY approved fixture invokes Gemini.
+            cfg_open = AISettings(
+                model_dir=bdir,
+                verify_checksums=True,
+                fail_fast_on_missing_model=True,
+                gemini_enabled=True,
+                gemini_api_key="dummy-key",
+                worker_allow_external_gemini=True,
+            )
+            worker_open = AIAnalysisWorker(
+                settings=cfg_open,
+                runtime=runtime,
+                photo_reader=reader,
+                severity_provider=GeminiSeverityProvider(cfg_open, generate_fn=counting_gemini),
+                cost_estimator=LocalCostEstimator(catalog),
+                ledger=EventLedger(None),
+            )
+            ch2 = FakeBrokerChannel([
+                _make_report_created_msg(report_id=rid1, image_keys=[key1], delivery_tag=3),
+                _make_report_created_msg(
+                    report_id=rid2,
+                    image_keys=[key2],
+                    delivery_tag=4,
+                    external_processing_approved=True,
+                    external_approval_basis="SYNTHETIC_FIXTURE",
+                ),
+            ])
+            self.assertEqual(worker_open.poll_once(ch2), "DONE")
+            self.assertEqual(gemini_calls["n"], 0)  # citizen report STILL blocked!
+            self.assertEqual(worker_open.poll_once(ch2), "DONE")
+            self.assertEqual(gemini_calls["n"], 1)  # approved synthetic fixture allowed!
+            env_approved = json.loads(ch2.published[1]["body"].decode("utf-8"))
+            self.assertEqual(env_approved["data"]["predictedSeverity"]["level"], "HIGH")
+            self.assertTrue(env_approved["data"]["costEstimate"]["available"])
 
 
 if __name__ == "__main__":

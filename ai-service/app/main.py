@@ -23,6 +23,7 @@ from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from .anonymizer import ALLOWED_EXTERNAL_APPROVAL_BASES, PRIVACY_LIMITATIONS_NOTICE
 from .cost_estimation import CostCatalog, LocalCostEstimator
 from .errors import AIProblemError, problem_response
 from .model_runtime import ClassificationModelRuntime
@@ -60,6 +61,8 @@ def _attach_hybrid_assessments(
     description: str | None,
     include_severity: bool,
     include_cost: bool,
+    external_processing_approved: bool,
+    external_approval_basis: str | None,
     severity_provider: SeverityProvider,
     cost_estimator: LocalCostEstimator,
 ) -> dict[str, Any]:
@@ -73,6 +76,8 @@ def _attach_hybrid_assessments(
         classification_confidence=result["predictedCategory"]["confidence"],
         citizen_category_code=result.get("citizenCategoryCode"),
         description=description,
+        external_processing_approved=external_processing_approved,
+        external_approval_basis=external_approval_basis,
     )
     result["severityAssessment"] = severity_assessment
 
@@ -90,12 +95,18 @@ def _attach_hybrid_assessments(
         result["routing"]["manualReviewReasons"] = reasons
     else:
         result["predictedSeverity"] = None
+        fallback_reason = str(severity_assessment.get("status") or "SEVERITY_UNAVAILABLE")
         result["severityFallback"] = {
             "available": False,
             "status": "MANUAL_REVIEW_REQUIRED",
-            "reason": str(severity_assessment.get("status") or "SEVERITY_UNAVAILABLE"),
+            "reason": fallback_reason,
             "requiresManualReview": True,
         }
+        if (
+            fallback_reason == "EXTERNAL_PROCESSING_NOT_APPROVED"
+            and "EXTERNAL_SEVERITY_PRIVACY_GATE" not in result["routing"]["manualReviewReasons"]
+        ):
+            result["routing"]["manualReviewReasons"].append("EXTERNAL_SEVERITY_PRIVACY_GATE")
 
     if include_cost:
         result["costEstimate"] = cost_estimator.estimate(
@@ -232,6 +243,9 @@ def create_app(
             "isTemporaryAssistedProvider": True,
             "calibratedProbability": False,
             "issue21DedicatedModelPending": True,
+            "externalApprovalRequired": True,
+            "allowedApprovalBases": sorted(ALLOWED_EXTERNAL_APPROVAL_BASES),
+            "privacyLimitations": PRIVACY_LIMITATIONS_NOTICE,
             "status": "ASSISTED_PROVIDER_ENABLED" if sev_provider.is_enabled else "MANUAL_REVIEW_REQUIRED",
             "reason": (
                 "Optional temporary Gemini severity provider enabled; manual review still required."
@@ -368,6 +382,8 @@ def create_app(
             description=payload.description,
             include_severity=payload.includeSeverity,
             include_cost=payload.includeCostEstimate,
+            external_processing_approved=payload.externalProcessingApproved,
+            external_approval_basis=payload.externalProcessingApprovalBasis,
             severity_provider=sev_provider,
             cost_estimator=estimator,
         )
@@ -380,6 +396,8 @@ def create_app(
         description: str | None = Form(default=None),
         includeSeverity: bool = Form(default=False),
         includeCostEstimate: bool = Form(default=False),
+        externalProcessingApproved: bool = Form(default=False),
+        externalProcessingApprovalBasis: str | None = Form(default=None),
     ) -> dict[str, Any]:
         if not runtime.is_ready:
             raise AIProblemError(
@@ -447,6 +465,8 @@ def create_app(
             description=description,
             include_severity=includeSeverity,
             include_cost=includeCostEstimate,
+            external_processing_approved=externalProcessingApproved,
+            external_approval_basis=externalProcessingApprovalBasis,
             severity_provider=sev_provider,
             cost_estimator=estimator,
         )
@@ -461,6 +481,8 @@ def create_app(
             classification_confidence=payload.classificationConfidence,
             citizen_category_code=payload.citizenCategoryCode,
             description=payload.description,
+            external_processing_approved=payload.externalProcessingApproved,
+            external_approval_basis=payload.externalProcessingApprovalBasis,
         )
         cost = (
             estimator.estimate(

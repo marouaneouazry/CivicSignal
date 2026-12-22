@@ -1,12 +1,16 @@
-"""Privacy and untrusted-input sanitization before optional external multimodal AI calls.
+"""Best-effort metadata stripping and text redaction prior to explicitly approved external AI calls.
 
-Ensures:
-- ALL image metadata (EXIF, GPS coordinates, camera serials, XMP, IPTC, comments) is stripped
-  by re-encoding raw RGB pixels into a fresh JPEG buffer.
-- Citizen descriptions are scrubbed of emails, phone numbers, URLs, Moroccan CIN-like identifiers,
-  GPS coordinate pairs, and private storage keys/paths before being wrapped as untrusted data.
-- Citizen identities (userId), credentials, precise personal locations, and MinIO URLs/keys
-  are NEVER sent to external providers.
+IMPORTANT PRIVACY LIMITATIONS:
+- Stripping EXIF/GPS/XMP/IPTC/ICC metadata and applying pattern-based text redaction is NOT
+  complete image or text anonymization.
+- Visible faces, vehicle license plates, personal names, street signs, house numbers, or other
+  identifying details embedded in photographs or free-text descriptions are NOT automatically
+  detected or removed.
+- Real external Gemini processing is therefore strictly opt-in and fails closed unless the input
+  is explicitly approved for external processing (for the academic demo, only non-sensitive
+  synthetic fixtures or manually reviewed non-sensitive test inputs).
+- Citizen identities (userId), credentials, precise coordinates, and private MinIO object keys/URLs
+  are never transmitted to external providers.
 """
 
 from __future__ import annotations
@@ -15,6 +19,20 @@ import io
 import re
 
 from PIL import Image, ImageOps
+
+ALLOWED_EXTERNAL_APPROVAL_BASES: frozenset[str] = frozenset(
+    {
+        "SYNTHETIC_FIXTURE",
+        "MANUALLY_REVIEWED_NON_SENSITIVE",
+    }
+)
+
+PRIVACY_LIMITATIONS_NOTICE = (
+    "Metadata stripping (EXIF/GPS/XMP/IPTC) and regex text redaction do NOT provide complete "
+    "anonymization: visible faces, license plates, personal names, and other identifying details "
+    "inside photos or descriptions are not automatically removed. External Gemini calls fail closed "
+    "unless inputs are explicitly approved as non-sensitive synthetic or manually reviewed fixtures."
+)
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _URL_RE = re.compile(r"(?:https?|ftp|s3)://\S+|www\.\S+", re.IGNORECASE)
@@ -29,7 +47,11 @@ _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 def strip_image_metadata_and_resize(raw_bytes: bytes, *, max_edge: int = 1024) -> bytes:
-    """Re-encode image pixels into a fresh metadata-free RGB JPEG bounded by ``max_edge``."""
+    """Re-encode image pixels into a fresh RGB JPEG without EXIF/GPS/XMP/IPTC metadata.
+
+    NOTE: This removes container/header metadata only. It does NOT blur or redact visible
+    faces, license plates, signs, or other identifying visual details inside the image pixels.
+    """
     with Image.open(io.BytesIO(raw_bytes)) as raw_im:
         oriented = ImageOps.exif_transpose(raw_im).convert("RGB")
         w, h = oriented.size
@@ -49,7 +71,11 @@ def strip_image_metadata_and_resize(raw_bytes: bytes, *, max_edge: int = 1024) -
 
 
 def sanitize_citizen_text(text: str | None, *, max_length: int = 600) -> str:
-    """Redact PII, URLs, coordinates, and storage keys from citizen text before external analysis."""
+    """Apply best-effort regex redaction of emails, phones, URLs, CINs, coordinates, and keys.
+
+    NOTE: Regex redaction does NOT guarantee removal of personal names, free-form addresses,
+    or other contextually identifying details.
+    """
     if not text:
         return ""
     cleaned = _CONTROL_RE.sub(" ", text)

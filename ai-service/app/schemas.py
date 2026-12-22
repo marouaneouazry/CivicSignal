@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 CategoryCode = Literal["POTHOLE", "WASTE", "STREETLIGHT", "OTHER"]
 SeverityCode = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+ExternalApprovalBasis = Literal["SYNTHETIC_FIXTURE", "MANUALLY_REVIEWED_NON_SENSITIVE"]
 
 
 class ClassifyByKeysRequest(BaseModel):
@@ -28,6 +29,17 @@ class ClassifyByKeysRequest(BaseModel):
     description: str | None = Field(default=None, max_length=1000)
     includeSeverity: bool = False
     includeCostEstimate: bool = False
+    externalProcessingApproved: bool = Field(
+        default=False,
+        description=(
+            "Explicit opt-in approval required before external Gemini processing (fail-closed default: false). "
+            "Approve only non-sensitive synthetic or manually reviewed fixtures."
+        ),
+    )
+    externalProcessingApprovalBasis: ExternalApprovalBasis | None = Field(
+        default=None,
+        description="Required when externalProcessingApproved=true: SYNTHETIC_FIXTURE or MANUALLY_REVIEWED_NON_SENSITIVE.",
+    )
 
 
 class SeverityAssessmentRequest(BaseModel):
@@ -40,6 +52,14 @@ class SeverityAssessmentRequest(BaseModel):
     citizenCategoryCode: str | None = Field(default=None, max_length=64)
     description: str | None = Field(default=None, max_length=1000)
     includeCostEstimate: bool = True
+    externalProcessingApproved: bool = Field(
+        default=False,
+        description="Explicit opt-in approval required before external Gemini processing (fail-closed default: false).",
+    )
+    externalProcessingApprovalBasis: ExternalApprovalBasis | None = Field(
+        default=None,
+        description="Required when externalProcessingApproved=true: SYNTHETIC_FIXTURE or MANUALLY_REVIEWED_NON_SENSITIVE.",
+    )
 
 
 class CostEstimateRequest(BaseModel):
