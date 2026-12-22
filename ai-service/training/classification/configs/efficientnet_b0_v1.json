@@ -42,6 +42,8 @@
   "default_confidence_threshold": 0.6,
   "fit_temperature_scaling": true,
   "onnx_opset": 17,
+  "onnx_execution_provider": "CPUExecutionProvider",
+  "onnx_graph_optimization_level": "ORT_ENABLE_EXTENDED",
   "onnx_max_abs_diff_tol": 0.001,
   "onnx_prob_abs_diff_tol": 0.001,
   "default_raw_root": "/content/drive/MyDrive/CivicSignal/datasets/raw",
@@ -56,6 +58,7 @@
   "dataset_limitations": [
     "STREETLIGHT is underrepresented (163 train / 35 validation / 35 test) and originates from a single dataset source, creating domain/background overfitting risk and wide confidence intervals on test recall/F1.",
     "WASTE carries dataset-source bias warnings from Issue #19 diagnostics; monitor per-source evaluation metrics closely.",
+    "Public benchmark datasets do not represent real Moroccan municipal photography; independent Moroccan urban citizen images have NOT been validated yet and are required before production deployment.",
     "OTHER is a model-only catch-all/hard-negative class, NOT a Report category, and uncertain or OTHER predictions must NEVER automatically reject a citizen report.",
     "Severity labels are excluded from this classification baseline (deferred to Issue #21 with human-verified ground truth only)."
   ],

@@ -11,7 +11,6 @@ from typing import Any, Sequence
 from . import CANONICAL_CLASS_ORDER
 from .config import ClassificationConfig, DEFAULT_CONFIG_PATH, load_classification_config
 from .dataset import (
-    build_torch_dataset,
     compute_train_class_weights,
     stage_selected_images_to_scratch,
     validate_splits_and_images,
@@ -34,7 +33,6 @@ from .plots import (
     plot_training_curves,
 )
 from .trainer import predict_split, train_efficientnet_b0
-from .transforms import build_eval_transform
 
 
 def _load_json_if_exists(path: Path) -> dict[str, Any] | None:
@@ -339,26 +337,28 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _collect_real_validation_batch(
-    bundle: Any,
-    image_root: Path,
+def _extract_eval_calibration_and_threshold(
+    eval_metrics: dict[str, Any] | None,
     config: ClassificationConfig,
-    max_samples: int = 8,
-) -> Any | None:
-    try:
-        import torch  # type: ignore[import-not-found]
-    except ImportError:
-        return None
-    subset = bundle.val[:max_samples]
-    if not subset:
-        return None
-    ds = build_torch_dataset(subset, image_root, build_eval_transform(config))
-    tensors = [ds[i][0] for i in range(len(ds))]
-    return torch.stack(tensors, dim=0)
+) -> tuple[float, float]:
+    temperature = 1.0
+    threshold = config.default_confidence_threshold
+    if isinstance(eval_metrics, dict):
+        cal_fit = eval_metrics.get("validation_calibration_fit") or {}
+        if cal_fit.get("temperature") is not None:
+            temperature = float(cal_fit["temperature"])
+        thr_fit = eval_metrics.get("validation_threshold_tuning") or {}
+        if thr_fit.get("recommended_confidence_threshold") is not None:
+            threshold = float(thr_fit["recommended_confidence_threshold"])
+    return temperature, threshold
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
     config = load_classification_config(Path(args.config) if args.config else None)
+    if args.batch_size is not None:
+        config.batch_size = int(args.batch_size)
+    if args.num_workers is not None:
+        config.num_workers = int(args.num_workers)
     manifests_dir = Path(args.manifests_dir or config.default_manifests_dir)
     image_root = Path(args.image_root or config.default_raw_root)
     artifact_dir = Path(args.artifact_dir or config.default_artifact_dir)
@@ -374,9 +374,9 @@ def _cmd_export(args: argparse.Namespace) -> int:
     training_summary = _load_json_if_exists(artifact_dir / "training_summary.json")
     evaluation_metrics = _load_json_if_exists(artifact_dir / "evaluation_metrics.json")
 
-    sample_tensors = None
-    if not args.skip_file_check:
-        sample_tensors = _collect_real_validation_batch(bundle, image_root, config, max_samples=8)
+    # Verify ONNX parity across the FULL validation split (e.g., all 664 images) unless file checks skipped.
+    val_samples = None if args.skip_file_check else bundle.val
+    val_image_root = None if args.skip_file_check else image_root
 
     result = export_artifact_bundle(
         artifact_dir,
@@ -386,34 +386,52 @@ def _cmd_export(args: argparse.Namespace) -> int:
         model=model,
         training_summary=training_summary,
         evaluation_metrics=evaluation_metrics,
-        sample_tensors=sample_tensors,
+        val_samples=val_samples,
+        image_root=val_image_root,
         export_onnx=True,
     )
     print(json.dumps(result, indent=2))
     parity = result.get("onnx_parity")
     if isinstance(parity, dict) and not parity.get("passed", False):
-        print("ERROR: PyTorch vs ONNX numerical parity check failed!", file=sys.stderr)
+        print("ERROR: PyTorch vs ONNX numerical/routing parity check failed!", file=sys.stderr)
         return 1
     return 0
 
 
 def _cmd_verify_onnx(args: argparse.Namespace) -> int:
     config = load_classification_config(Path(args.config) if args.config else None)
+    if args.batch_size is not None:
+        config.batch_size = int(args.batch_size)
+    if args.num_workers is not None:
+        config.num_workers = int(args.num_workers)
     artifact_dir = Path(args.artifact_dir or config.default_artifact_dir)
     checkpoint_path = Path(args.checkpoint) if args.checkpoint else (artifact_dir / "best_model.pt")
     onnx_path = Path(args.onnx_path) if args.onnx_path else (artifact_dir / "model.onnx")
 
     model = _load_trained_model(checkpoint_path, config)
     eval_metrics = _load_json_if_exists(artifact_dir / "evaluation_metrics.json")
-    temperature = 1.0
-    if isinstance(eval_metrics, dict):
-        temperature = float((eval_metrics.get("validation_calibration_fit") or {}).get("temperature", 1.0))
+    temperature, confidence_threshold = _extract_eval_calibration_and_threshold(eval_metrics, config)
+
+    val_samples = None
+    image_root = None
+    if args.manifests_dir and args.image_root:
+        bundle = validate_splits_and_images(
+            Path(args.manifests_dir),
+            Path(args.image_root),
+            check_files=True,
+            verify_decode=False,
+        )
+        val_samples = bundle.val
+        image_root = Path(args.image_root)
 
     parity = run_pytorch_onnx_parity_check(
         model,
         onnx_path,
         config,
+        val_samples=val_samples,
+        image_root=image_root,
         temperature=temperature,
+        confidence_threshold=confidence_threshold,
         num_random_samples=args.num_samples,
     )
     print(json.dumps(parity, indent=2))
@@ -500,20 +518,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--no-plots", action="store_true")
     p_eval.set_defaults(func=_cmd_evaluate)
 
-    p_exp = sub.add_parser("export", help="Export ONNX model, verify PyTorch/ONNX parity, and write all 8 artifacts.")
+    p_exp = sub.add_parser("export", help="Export ONNX model, verify full-validation PyTorch/ONNX parity (ORT_ENABLE_EXTENDED), and write all 8 artifacts.")
     p_exp.add_argument("--config", default=str(DEFAULT_CONFIG_PATH))
     p_exp.add_argument("--manifests-dir", default=None)
     p_exp.add_argument("--image-root", default=None)
     p_exp.add_argument("--artifact-dir", default=None)
     p_exp.add_argument("--checkpoint", default=None)
+    p_exp.add_argument("--batch-size", type=int, default=None)
+    p_exp.add_argument("--num-workers", type=int, default=None)
     p_exp.add_argument("--skip-file-check", action="store_true")
     p_exp.set_defaults(func=_cmd_export)
 
-    p_ver = sub.add_parser("verify-onnx", help="Verify numerical parity between best_model.pt and model.onnx.")
+    p_ver = sub.add_parser("verify-onnx", help="Verify numerical & routing parity between best_model.pt and model.onnx.")
     p_ver.add_argument("--config", default=str(DEFAULT_CONFIG_PATH))
+    p_ver.add_argument("--manifests-dir", default=None)
+    p_ver.add_argument("--image-root", default=None)
     p_ver.add_argument("--artifact-dir", default=None)
     p_ver.add_argument("--checkpoint", default=None)
     p_ver.add_argument("--onnx-path", default=None)
+    p_ver.add_argument("--batch-size", type=int, default=None)
+    p_ver.add_argument("--num-workers", type=int, default=None)
     p_ver.add_argument("--num-samples", type=int, default=8)
     p_ver.set_defaults(func=_cmd_verify_onnx)
 

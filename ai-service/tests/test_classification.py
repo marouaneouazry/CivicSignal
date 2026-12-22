@@ -118,6 +118,10 @@ class ClassificationConfigAndNotebookTests(unittest.TestCase):
         self.assertEqual(cfg.seed, 42)
         self.assertLess(cfg.stage2_backbone_lr, cfg.stage1_lr)
         self.assertTrue(cfg.preserve_aspect_ratio)
+        self.assertEqual(cfg.onnx_execution_provider, "CPUExecutionProvider")
+        self.assertEqual(cfg.onnx_graph_optimization_level, "ORT_ENABLE_EXTENDED")
+        self.assertEqual(cfg.onnx_max_abs_diff_tol, 0.001)
+        self.assertEqual(cfg.onnx_prob_abs_diff_tol, 0.001)
         self.assertTrue(cfg.default_manifests_dir.endswith("v2_1_clean"))
         self.assertTrue(cfg.default_artifact_dir.endswith("models/classification/v1"))
         self.assertIn("OTHER", MODEL_ONLY_CATEGORIES)
@@ -131,6 +135,7 @@ class ClassificationConfigAndNotebookTests(unittest.TestCase):
         self.assertIn("streetlight", joined_lim)
         self.assertIn("single dataset source", joined_lim)
         self.assertIn("waste", joined_lim)
+        self.assertIn("moroccan", joined_lim)
 
     def test_invalid_configs_rejected(self) -> None:
         base = json.loads(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
@@ -149,6 +154,11 @@ class ClassificationConfigAndNotebookTests(unittest.TestCase):
 
             bad_lr = dict(base, stage1_lr=1e-4, stage2_backbone_lr=1e-3)
             p.write_text(json.dumps(bad_lr), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_classification_config(p)
+
+            bad_ort = dict(base, onnx_graph_optimization_level="ORT_ENABLE_ALL")
+            p.write_text(json.dumps(bad_ort), encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_classification_config(p)
 
@@ -384,17 +394,78 @@ class MetricsCalibrationAndContractTests(unittest.TestCase):
 
 
 class ExportParityAndCLITests(unittest.TestCase):
-    def test_verify_logit_parity_pass_and_fail(self) -> None:
-        pt = [[2.0, 0.1, -0.5, 0.3], [-0.2, 1.8, 0.4, -0.1]]
-        ox_ok = [[2.0002, 0.0999, -0.5001, 0.3001], [-0.2001, 1.8002, 0.3999, -0.1002]]
-        res_ok = verify_logit_parity(pt, ox_ok, max_abs_diff_tol=1e-3, prob_abs_diff_tol=1e-3)
+    def test_verify_logit_parity_pass_fail_finite_and_routing_agreement(self) -> None:
+        # 1. Passing parity matching observed ORT_ENABLE_EXTENDED drift (~0.00021267 < 0.001)
+        pt = [[2.0, 0.1, -0.5, 0.3], [-0.2, 1.8, 0.4, -0.1], [-0.4, -0.2, 0.0, 2.2]]
+        ox_ok = [
+            [2.00021267, 0.0999, -0.5001, 0.3001],
+            [-0.2001, 1.8002, 0.3999, -0.1002],
+            [-0.4001, -0.2001, 0.0001, 2.1999],
+        ]
+        res_ok = verify_logit_parity(
+            pt,
+            ox_ok,
+            max_abs_diff_tol=1e-3,
+            prob_abs_diff_tol=1e-3,
+            temperature=1.90588,
+            confidence_threshold=0.40,
+        )
         self.assertTrue(res_ok["passed"])
+        self.assertTrue(res_ok["all_finite"])
         self.assertEqual(res_ok["argmax_agreement_rate"], 1.0)
+        self.assertEqual(res_ok["manual_review_routing_agreement_rate"], 1.0)
+        self.assertEqual(res_ok["other_class_agreement_rate"], 1.0)
+        self.assertEqual(res_ok["routing_mismatch_count"], 0)
 
-        ox_bad = [[0.1, 2.0, -0.5, 0.3], [-0.2, 1.8, 0.4, -0.1]]
+        # 2. Reproduces ORT_ENABLE_ALL failure (0.00124383 > 0.001 tolerance)
+        ox_all_drift = [
+            [2.00124383, 0.1, -0.5, 0.3],
+            [-0.2, 1.8, 0.4, -0.1],
+            [-0.4, -0.2, 0.0, 2.2],
+        ]
+        res_drift = verify_logit_parity(
+            pt,
+            ox_all_drift,
+            max_abs_diff_tol=1e-3,
+            prob_abs_diff_tol=1e-3,
+            temperature=1.90588,
+            confidence_threshold=0.40,
+        )
+        self.assertFalse(res_drift["passed"])
+        self.assertTrue(res_drift["all_finite"])
+        self.assertGreater(res_drift["max_logit_abs_diff"], 0.001)
+
+        # 3. Argmax flip fails parity
+        ox_bad = [[0.1, 2.0, -0.5, 0.3], [-0.2, 1.8, 0.4, -0.1], [-0.4, -0.2, 0.0, 2.2]]
         res_bad = verify_logit_parity(pt, ox_bad, max_abs_diff_tol=1e-3, prob_abs_diff_tol=1e-3)
         self.assertFalse(res_bad["passed"])
         self.assertLess(res_bad["argmax_agreement_rate"], 1.0)
+
+        # 4. Non-finite values (NaN / Inf) fail parity cleanly
+        for bad_val in (float("nan"), float("inf"), float("-inf")):
+            ox_nf = [[bad_val, 0.1, -0.5, 0.3], [-0.2, 1.8, 0.4, -0.1], [-0.4, -0.2, 0.0, 2.2]]
+            res_nf = verify_logit_parity(pt, ox_nf, max_abs_diff_tol=1e-3, prob_abs_diff_tol=1e-3)
+            self.assertFalse(res_nf["passed"])
+            self.assertFalse(res_nf["all_finite"])
+            self.assertEqual(res_nf["non_finite_onnx_count"], 1)
+
+        # 5. Confidence-threshold routing disagreement fails even when logit diff <= 0.001
+        # Construct logits right on the 0.40 calibrated confidence boundary for POTHOLE.
+        # softmax([0.693147, 0, 0, 0]) = [2/5, 1/5, 1/5, 1/5] = [0.4, 0.2, 0.2, 0.2]
+        pt_boundary = [[0.6935, 0.0, 0.0, 0.0]]  # conf > 0.40 -> requiresManualReview=False
+        ox_boundary = [[0.6928, 0.0, 0.0, 0.0]]  # diff=0.0007 <= 0.001, but conf < 0.40 -> requiresManualReview=True
+        res_route = verify_logit_parity(
+            pt_boundary,
+            ox_boundary,
+            max_abs_diff_tol=1e-3,
+            prob_abs_diff_tol=1e-3,
+            temperature=1.0,
+            confidence_threshold=0.40,
+        )
+        self.assertFalse(res_route["passed"])
+        self.assertEqual(res_route["argmax_agreement_rate"], 1.0)
+        self.assertEqual(res_route["routing_mismatch_count"], 1)
+        self.assertEqual(res_route["manual_review_routing_agreement_rate"], 0.0)
 
     def test_export_bundle_without_fabricated_metrics_and_with_completed_metrics(self) -> None:
         cfg = load_classification_config(DEFAULT_CONFIG_PATH)
@@ -455,11 +526,49 @@ class ExportParityAndCLITests(unittest.TestCase):
                 cfg,
                 bundle.summary,
                 evaluation_metrics=completed_eval,
-                onnx_parity={"passed": True, "sample_count": 8, "max_logit_abs_diff": 1e-5, "max_prob_abs_diff": 1e-5, "argmax_agreement_rate": 1.0, "tolerances": {"max_abs_diff_tol": 1e-3, "prob_abs_diff_tol": 1e-3}},
+                onnx_parity={
+                    "passed": True,
+                    "all_finite": True,
+                    "execution_provider": "CPUExecutionProvider",
+                    "graph_optimization_level": "ORT_ENABLE_EXTENDED",
+                    "input_source": "full_validation_split",
+                    "sample_count": 664,
+                    "temperature": 1.90588,
+                    "confidence_threshold": 0.4,
+                    "max_logit_abs_diff": 0.00021267,
+                    "mean_logit_abs_diff": 0.00001714,
+                    "max_prob_abs_diff": 0.00003283,
+                    "argmax_agreement_rate": 1.0,
+                    "manual_review_routing_agreement_rate": 1.0,
+                    "other_class_agreement_rate": 1.0,
+                    "tolerances": {"max_abs_diff_tol": 1e-3, "prob_abs_diff_tol": 1e-3},
+                    "runtime_versions": {"onnxruntime": "1.32.0", "torch": "2.6.0", "numpy": "2.1.0"},
+                },
                 manifest_checksums=bundle.manifest_checksums,
             )
             self.assertIn("Held-Out Test Split", card_done)
             self.assertIn("Parity passed", card_done)
+            self.assertIn("ORT_ENABLE_EXTENDED", card_done)
+            self.assertIn("Manual-review routing agreement rate", card_done)
+            self.assertIn("onnxruntime=1.32.0", card_done)
+            self.assertIn("Moroccan", card_done)
+
+            # Verify existing evaluation_metrics.json is preserved verbatim on re-export
+            sentinel_eval = dict(completed_eval, sentinel="do_not_overwrite")
+            (art_dir / "evaluation_metrics.json").write_text(json.dumps(sentinel_eval), encoding="utf-8")
+            export_artifact_bundle(
+                art_dir,
+                cfg,
+                bundle,
+                evaluation_metrics=sentinel_eval,
+                export_onnx=False,
+                git_commit="testcommit",
+            )
+            preserved = json.loads((art_dir / "evaluation_metrics.json").read_text(encoding="utf-8"))
+            self.assertEqual(preserved, sentinel_eval)
+            meta = json.loads((art_dir / "model_metadata.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["inference_runtime_contract"]["graph_optimization_level"], "ORT_ENABLE_EXTENDED")
+            self.assertEqual(meta["inference_runtime_contract"]["execution_provider"], "CPUExecutionProvider")
 
     def test_cli_non_torch_subcommands(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
