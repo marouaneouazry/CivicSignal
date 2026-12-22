@@ -1,7 +1,7 @@
 # Issue 022 — FastAPI CPU ONNX Classification Inference Service
 
 - Issue URL (or reason none): FastAPI classification inference integration (tracks Issue #22 classification serving scope; note: in the original `docs/TEAM.md` backlog table, GitHub Issue #22 is titled `Detect and review possible duplicate reports` owned by Yazid — this PR implements strictly FastAPI classification inference without duplicating Yazid's duplicate-detection work or starting the Issue #23 RabbitMQ worker).
-- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/ai-fastapi-classification-inference
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/66
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`, AI classification owner) / Yazid (`@yazidixon`, reviewer)
 - Branch and base develop SHA: `feature/ai-fastapi-classification-inference` from `origin/develop` (`0ee6275`)
 - Status and date (verify live): Ready for review — 2026-12-22
@@ -59,9 +59,15 @@ Implemented local CPU ONNX image classification inference inside `ai-service/app
 5. `python -m unittest discover -s tests -p test_inference.py -v` -> PASS (10/10, covering EXIF + letterbox padding parity, missing model `/ai/health` 200 vs `/ai/ready` 503, SHA-256 checksum tampering rejection, non-finite startup rejection, `ORT_ENABLE_ALL` rejection, real `onnxruntime` CPU inference across `POTHOLE`/`OTHER`/`STREETLIGHT`, dynamic metadata threshold, multi-photo disagreement, missing severity fallback, corrupt/unsupported/MIME-mismatch/oversized/too-many-photos RFC 7807 errors, and private MinIO SigV4 end-to-end reads against a local disposable HTTP server)
 6. Local Uvicorn + `test_health.py` -> PASS (1/1)
 
+### Hosted GitHub Actions CI (PR #66, commit `b49416f`, 10/10 PASS on 2026-12-22)
+- `FastAPI checks and HTTP smoke test` (includes `test_dataset_prep.py`, `test_classification.py`, `test_inference.py`, and `test_health.py` Uvicorn smoke test): **PASS** (20s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51087164055/job/157747303851
+- `Angular build and unit tests`: **PASS** (43s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51087164048/job/157747301637
+- `contracts-and-broker`: **PASS** (1m1s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51087164183/job/157747302839
+- `Maven` (6/6 services): **PASS** — https://github.com/marouaneouazry/CivicSignal/actions/runs/51087164366
+- `GitGuardian Security Checks`: **PASS** (1s)
+
 ### Deferred / pending
 - **Verification with the real re-exported EfficientNet-B0 ONNX bundle:** Pending Marouane running the updated `ORT_ENABLE_EXTENDED` export in Colab (PR #65), downloading `/content/drive/MyDrive/CivicSignal/models/classification/v1` to Windows, and executing the verification steps in `ai-service/docs/LOCAL_INFERENCE_DEPLOYMENT.md`.
-- **Hosted GitHub Actions CI:** Pending push and PR creation (will be recorded once checks pass).
 
 ## Security and privacy
 
