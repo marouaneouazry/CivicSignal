@@ -32,7 +32,12 @@ AI_SERVICE_ROOT = Path(__file__).resolve().parents[1]
 if str(AI_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(AI_SERVICE_ROOT))
 
-from app.anonymizer import sanitize_citizen_text, strip_image_metadata_and_resize  # noqa: E402
+from app.anonymizer import (  # noqa: E402
+    ApprovedSyntheticFixtureRegistry,
+    compute_description_sha256,
+    sanitize_citizen_text,
+    strip_image_metadata_and_resize,
+)
 from app.cost_estimation import CostCatalog, LocalCostEstimator  # noqa: E402
 from app.errors import AIProblemError  # noqa: E402
 from app.main import create_app  # noqa: E402
@@ -851,6 +856,138 @@ class AsyncWorkerTests(unittest.TestCase):
             env_approved = json.loads(ch2.published[1]["body"].decode("utf-8"))
             self.assertEqual(env_approved["data"]["predictedSeverity"]["level"], "HIGH")
             self.assertTrue(env_approved["data"]["costEstimate"]["available"])
+
+    def test_french_fallbacks_never_expose_env_vars_and_approved_manifest_blocks_citizen_reports(self) -> None:
+        import hashlib
+
+        img_demo = _make_jpeg_with_exif((220, 20, 20), (300, 300))
+        img_citizen = _make_jpeg_with_exif((40, 180, 40), (300, 300))
+        demo_desc = "Démo synthétique — Nid-de-poule profond."
+
+        # 1. Verify fallback copy is professional French with zero env var names or HTTP codes
+        forbidden_tokens = ("GEMINI_ENABLED", "GEMINI_API_KEY", "HTTP 400", "HTTP 404", "Pydantic", "Traceback")
+        for cfg_case, gen_fn in [
+            (AISettings(gemini_enabled=False), None),
+            (AISettings(gemini_enabled=True, gemini_api_key=""), None),
+            (AISettings(gemini_enabled=True, gemini_api_key="k", gemini_max_retries=0), lambda *_: (_ for _ in ()).throw(RuntimeError("401 invalid api_key"))),
+            (AISettings(gemini_enabled=True, gemini_api_key="k", gemini_max_retries=0), lambda *_: (_ for _ in ()).throw(RuntimeError("404 NOT_FOUND"))),
+            (AISettings(gemini_enabled=True, gemini_api_key="k", gemini_max_retries=0), lambda *_: "{bad json"),
+        ]:
+            with self.assertLogs("civicsignal.ai.severity", level="INFO") as log_ctx:
+                res = GeminiSeverityProvider(cfg_case, generate_fn=gen_fn).assess(
+                    images_bytes=[img_demo],
+                    predicted_category="POTHOLE",
+                    classification_confidence=0.95,
+                    description=demo_desc,
+                    external_processing_approved=gen_fn is not None,
+                    external_approval_basis="SYNTHETIC_FIXTURE" if gen_fn is not None else None,
+                )
+            self.assertTrue(log_ctx.output)
+            combined_user_text = " ".join(
+                [str(res.get("justification") or ""), str(res.get("uncertaintyNotes") or "")]
+                + [str(m) for m in (res.get("missingInformation") or [])]
+            )
+            for token in forbidden_tokens:
+                self.assertNotIn(token, combined_user_text)
+            self.assertIn("manuelle", combined_user_text.lower())
+
+        # 2. Verify ApprovedSyntheticFixtureRegistry requires exact photo SHA-256 AND exact description SHA-256
+        with tempfile.TemporaryDirectory() as tmp:
+            bdir = create_disposable_bundle(Path(tmp))
+            manifest_path = Path(tmp) / "approved_fixtures.json"
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 1,
+                        "entries": [
+                            {
+                                "label": "approved-pothole-demo",
+                                "approvalBasis": "SYNTHETIC_FIXTURE",
+                                "photoSha256s": [hashlib.sha256(img_demo).hexdigest()],
+                                "descriptionSha256": compute_description_sha256(demo_desc),
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            registry = ApprovedSyntheticFixtureRegistry.from_file(manifest_path)
+            self.assertEqual(len(registry), 1)
+
+            cfg_open = AISettings(
+                model_dir=bdir,
+                verify_checksums=True,
+                fail_fast_on_missing_model=True,
+                gemini_enabled=True,
+                gemini_api_key="dummy-key",
+                worker_allow_external_gemini=True,
+                approved_synthetic_manifest_file=manifest_path,
+            )
+            runtime = ClassificationModelRuntime(cfg_open)
+            runtime.load_startup_bundle()
+            catalog = CostCatalog.load(DEFAULT_COST_CATALOG_PATH)
+
+            calls = {"n": 0}
+
+            def counting_gemini(_imgs: list[bytes], _p: str, _s: str) -> str:
+                calls["n"] += 1
+                return _valid_gemini_json(severity="HIGH")
+
+            rid_ok = str(uuid.uuid4())
+            rid_cit_photo = str(uuid.uuid4())
+            rid_cit_desc = str(uuid.uuid4())
+            key_ok = f"reports/{rid_ok}/{uuid.uuid4()}.jpg"
+            key_cit_photo = f"reports/{rid_cit_photo}/{uuid.uuid4()}.jpg"
+            key_cit_desc = f"reports/{rid_cit_desc}/{uuid.uuid4()}.jpg"
+            reader = FakePhotoReader(
+                {
+                    key_ok: (img_demo, "image/jpeg"),
+                    key_cit_photo: (img_citizen, "image/jpeg"),
+                    key_cit_desc: (img_demo, "image/jpeg"),
+                }
+            )
+            worker = AIAnalysisWorker(
+                settings=cfg_open,
+                runtime=runtime,
+                photo_reader=reader,
+                severity_provider=GeminiSeverityProvider(cfg_open, generate_fn=counting_gemini),
+                cost_estimator=LocalCostEstimator(catalog),
+                ledger=EventLedger(None),
+                approved_registry=registry,
+            )
+
+            ch = FakeBrokerChannel(
+                [
+                    # Ordinary citizen photo -> BLOCKED
+                    _make_report_created_msg(
+                        report_id=rid_cit_photo, image_keys=[key_cit_photo], description=demo_desc, delivery_tag=1
+                    ),
+                    # Same synthetic photo but private/custom citizen description -> BLOCKED
+                    _make_report_created_msg(
+                        report_id=rid_cit_desc,
+                        image_keys=[key_cit_desc],
+                        description="Mon nom privé devant ma maison",
+                        delivery_tag=2,
+                    ),
+                    # Exact approved synthetic photo + exact approved description -> ALLOWED
+                    _make_report_created_msg(
+                        report_id=rid_ok, image_keys=[key_ok], description=demo_desc, delivery_tag=3
+                    ),
+                ]
+            )
+            self.assertEqual(worker.poll_once(ch), "DONE")
+            self.assertEqual(worker.poll_once(ch), "DONE")
+            self.assertEqual(calls["n"], 0)
+            self.assertEqual(worker.poll_once(ch), "DONE")
+            self.assertEqual(calls["n"], 1)
+
+            env_cit = json.loads(ch.published[0]["body"].decode("utf-8"))
+            self.assertEqual(env_cit["data"]["severityAssessment"]["status"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+            self.assertIn("confidentialité", env_cit["data"]["severityAssessment"]["justification"].lower())
+
+            env_ok = json.loads(ch.published[2]["body"].decode("utf-8"))
+            self.assertEqual(env_ok["data"]["predictedSeverity"]["level"], "HIGH")
+            self.assertTrue(env_ok["data"]["costEstimate"]["available"])
 
 
 if __name__ == "__main__":

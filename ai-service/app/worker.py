@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from .anonymizer import ALLOWED_EXTERNAL_APPROVAL_BASES
+from .anonymizer import ALLOWED_EXTERNAL_APPROVAL_BASES, ApprovedSyntheticFixtureRegistry
 from .cost_estimation import CostCatalog, LocalCostEstimator
 from .duplicates import DuplicateDetectionService, GeminiDuplicateComparator, ReportNearbyClient
 from .errors import AIProblemError
@@ -235,6 +235,7 @@ class AIAnalysisWorker:
         cost_estimator: LocalCostEstimator,
         ledger: EventLedger,
         duplicate_service: DuplicateDetectionService | None = None,
+        approved_registry: ApprovedSyntheticFixtureRegistry | None = None,
     ) -> None:
         self._settings = settings
         self._runtime = runtime
@@ -243,6 +244,7 @@ class AIAnalysisWorker:
         self._cost = cost_estimator
         self._ledger = ledger
         self._duplicates = duplicate_service
+        self._approved_registry = approved_registry
 
     def _run_analysis_pipeline(self, event: ParsedReportCreated) -> dict[str, Any]:
         images: list[tuple[bytes, str | None, str]] = []
@@ -271,14 +273,23 @@ class AIAnalysisWorker:
         )
 
         # Optional Gemini severity assessment: strictly fail-closed unless BOTH the worker policy
-        # explicitly permits external Gemini AND the event carries explicit approval with a valid
-        # non-sensitive fixture basis. Real citizen reports fail closed while preserving local
-        # EfficientNet classification and manual severity fallback.
-        allow_external = (
-            self._settings.worker_allow_external_gemini
-            and event.external_processing_approved is True
-            and event.external_approval_basis in ALLOWED_EXTERNAL_APPROVAL_BASES
-        )
+        # explicitly permits external Gemini AND either:
+        # (a) the event itself carries explicit approval with a valid non-sensitive fixture basis, OR
+        # (b) EVERY uploaded photo SHA-256 AND the exact normalized description match an operator-supplied
+        #     approved synthetic fixture manifest. Ordinary citizen reports fail closed while preserving
+        #     local EfficientNet classification and manual severity fallback.
+        allow_external = False
+        approval_basis: str | None = None
+        if self._settings.worker_allow_external_gemini:
+            if (
+                event.external_processing_approved is True
+                and event.external_approval_basis in ALLOWED_EXTERNAL_APPROVAL_BASES
+            ):
+                allow_external = True
+                approval_basis = event.external_approval_basis
+            elif self._approved_registry is not None:
+                source_hashes = [hashlib.sha256(raw).hexdigest() for raw in raw_bytes_list if raw]
+                allow_external, approval_basis = self._approved_registry.match(source_hashes, event.description)
         severity_assessment = self._severity.assess(
             images_bytes=raw_bytes_list,
             predicted_category=classification["predictedCategory"]["code"],
@@ -286,7 +297,7 @@ class AIAnalysisWorker:
             citizen_category_code=event.citizen_category_code,
             description=event.description,
             external_processing_approved=allow_external,
-            external_approval_basis=event.external_approval_basis if allow_external else None,
+            external_approval_basis=approval_basis if allow_external else None,
         )
 
         # Indicative MAD cost estimation (only when supported by evidence; safe unavailable fallback)
@@ -317,7 +328,7 @@ class AIAnalysisWorker:
                     source_citizen_category=event.citizen_category_code,
                     source_predicted_category=classification["predictedCategory"]["code"],
                     source_external_approved=allow_external,
-                    source_approval_basis=event.external_approval_basis if allow_external else None,
+                    source_approval_basis=approval_basis if allow_external else None,
                 )
             except Exception as exc:  # noqa: BLE001
                 LOG.warning(
@@ -484,6 +495,7 @@ def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
         raise RuntimeError(f"Classification ONNX bundle is not ready: {runtime.load_error_detail}")
 
     catalog = CostCatalog.load(settings.cost_catalog_path) if settings.cost_catalog_path.is_file() else None
+    approved_registry = ApprovedSyntheticFixtureRegistry.from_file(settings.approved_synthetic_manifest_file)
     photo_reader = MinioPhotoReader(settings)
     nearby_client = ReportNearbyClient(settings)
     dup_service = (
@@ -492,6 +504,7 @@ def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
             nearby_reader=nearby_client,
             photo_reader=photo_reader,
             comparator=GeminiDuplicateComparator(settings),
+            approved_registry=approved_registry,
         )
         if settings.duplicate_detection_enabled and nearby_client.is_configured
         else None
@@ -504,11 +517,17 @@ def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
         cost_estimator=LocalCostEstimator(catalog, allow_demo_fallback=settings.cost_allow_demo_fallback),
         ledger=EventLedger(settings.worker_state_db),
         duplicate_service=dup_service,
+        approved_registry=approved_registry,
     )
 
-    LOG.info("Starting CivicSignal AI worker on queue '%s' (model=%s, gemini_enabled=%s)",
-             settings.worker_queue, runtime.metadata.model_version if runtime.metadata else "unknown",
-             settings.gemini_enabled)
+    LOG.info(
+        "Starting CivicSignal AI worker on queue '%s' (model=%s, gemini_enabled=%s, duplicate_gemini_enabled=%s, approved_fixtures=%d)",
+        settings.worker_queue,
+        runtime.metadata.model_version if runtime.metadata else "unknown",
+        settings.gemini_enabled,
+        settings.duplicate_gemini_enabled,
+        len(approved_registry),
+    )
     channel = PikaBrokerChannel(settings)
     try:
         while True:

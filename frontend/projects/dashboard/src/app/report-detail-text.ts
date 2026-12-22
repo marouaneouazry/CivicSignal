@@ -45,6 +45,14 @@ export const reportDetailText = {
     costUnavailable: 'Estimation indisponible — mesures ou catalogue vérifié requis.',
     costDemoNotice: 'Estimation indicative de démonstration (catalogue synthétique) — ne constitue pas un budget approuvé.',
     costAssumptions: 'Hypothèses et points à confirmer',
+    fallbacks: {
+      providerDisabled: 'L’évaluation assistée de la gravité n’est pas activée pour ce signalement. Une appréciation manuelle est requise.',
+      privacyGate: 'Par mesure de confidentialité, ce signalement n’est pas transmis à un service d’analyse externe. Une appréciation manuelle de la gravité est requise.',
+      quotaExceeded: 'Le service d’évaluation assistée a atteint temporairement sa capacité maximale. Veuillez évaluer la gravité manuellement.',
+      timeout: 'Le service d’évaluation assistée n’a pas répondu dans le délai imparti. Veuillez évaluer la gravité manuellement.',
+      unavailable: 'L’évaluation assistée de la gravité est momentanément indisponible. Une appréciation manuelle est requise.',
+      uncertainty: 'La gravité n’a pas pu être évaluée automatiquement ; une validation manuelle par les services municipaux est requise.',
+    },
   },
   duplicates: {
     heading: 'Doublons potentiels',
@@ -82,5 +90,17 @@ export const reportDetailText = {
       CONFIRMED_DUPLICATE: 'Doublon confirmé',
       DISMISSED: 'Écarté',
     } as Record<string, string>,
+    fallbacks: {
+      providerDisabled: 'L’analyse visuelle comparative externe n’est pas activée. Vérifiez les indices locaux (distance, date et photo) manuellement.',
+      privacyGate: 'Par mesure de confidentialité, la comparaison visuelle externe n’a pas été effectuée pour cette paire. Vérifiez les indices locaux manuellement.',
+      unavailable: 'L’analyse visuelle comparative est momentanément indisponible. Vérifiez les indices locaux manuellement.',
+      uncertainty: 'Comparaison visuelle externe indisponible ; veuillez examiner manuellement la proximité géographique, l’écart temporel et les photos.',
+    },
   },
 } as const;
+
+const TECHNICAL_FALLBACK_PATTERN = /\b(GEMINI_ENABLED|GEMINI_API_KEY|DUPLICATE_GEMINI_ENABLED|AI_WORKER_|HTTP\s*[45]\d\d|Pydantic|Traceback)\b|Gemini severity provider is disabled|External Gemini|External severity provider|External duplicate comparator|fail-closed privacy gate|Severity could not be assessed automatically|Insufficient visual or measurement evidence|Enable GEMINI_ENABLED|Configure GEMINI_API_KEY|Unit-price catalog/i;
+
+export function isTechnicalFallbackText(text: string | null | undefined): boolean {
+  return !!text && TECHNICAL_FALLBACK_PATTERN.test(text);
+}

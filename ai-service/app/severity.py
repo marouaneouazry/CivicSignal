@@ -22,11 +22,14 @@ Design invariants:
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from typing import Any, Callable, Literal, Protocol, Sequence
 
 from pydantic import BaseModel, Field, ValidationError
+
+LOG = logging.getLogger("civicsignal.ai.severity")
 
 from .anonymizer import (
     ALLOWED_EXTERNAL_APPROVAL_BASES,
@@ -84,7 +87,11 @@ STRICT SECURITY & POLICY RULES:
    heavy_duty_waste_bags, hazardous_containment_kit, led_streetlight_luminaire,
    streetlight_pole_galvanized, electrical_cable_m.
 5. Always list missing measurements/information that a municipal inspector must verify on site.
-6. Return ONLY valid JSON conforming strictly to the provided schema.
+6. Write all human-readable narrative fields (observable_damage, justification, recommended_intervention,
+   missing_information, uncertainty_notes, and proposed_materials descriptions/evidence_basis) in clear,
+   professional French for municipal staff, while keeping enum codes (severity, intervention_type, item_code)
+   in their exact required schema values.
+7. Return ONLY valid JSON conforming strictly to the provided schema.
 """
 
 
@@ -282,11 +289,29 @@ def build_unavailable_severity_assessment(
     failure_stage: str | None = None,
     diagnostic_detail: str | None = None,
 ) -> dict[str, Any]:
-    """Return a contract-safe manual-review fallback without inventing severity or leaking secrets."""
+    """Return a contract-safe manual-review fallback in professional French without exposing env vars or raw diagnostics."""
+    diag_code = diagnostic_code or status
+    if status in {"PROVIDER_DISABLED", "EXTERNAL_PROCESSING_NOT_APPROVED"}:
+        LOG.info(
+            "Severity fallback applied (status=%s, diagnosticCode=%s, failureStage=%s, model=%s)",
+            status,
+            diag_code,
+            failure_stage,
+            model,
+        )
+    else:
+        LOG.warning(
+            "Severity assessment unavailable (status=%s, diagnosticCode=%s, failureStage=%s, model=%s, detail=%s)",
+            status,
+            diag_code,
+            failure_stage,
+            model,
+            diagnostic_detail or "none",
+        )
     return {
         "severity": None,
         "status": status,
-        "diagnosticCode": diagnostic_code or status,
+        "diagnosticCode": diag_code,
         "failureStage": failure_stage,
         "diagnosticDetail": diagnostic_detail,
         "provider": provider,
@@ -302,15 +327,17 @@ def build_unavailable_severity_assessment(
         "recommendedIntervention": None,
         "interventionType": "INSPECTION_ONLY",
         "proposedMaterials": [],
-        "missingInformation": list(missing_information or [reason]),
-        "uncertaintyNotes": "Severity could not be assessed automatically; manual municipal staff review is required.",
+        "missingInformation": list(
+            missing_information or ["Évaluer manuellement la gravité lors de la validation municipale."]
+        ),
+        "uncertaintyNotes": "La gravité n’a pas pu être évaluée automatiquement ; une validation manuelle par les services municipaux est requise.",
         "sufficientEvidence": False,
         "requiresManualReview": True,
     }
 
 
 def _classify_provider_exception(exc: Exception) -> tuple[str, str, bool, str]:
-    """Map SDK/HTTP exception to ``(status, diagnostic_code, retryable, safe_message)`` without leaking secrets."""
+    """Map SDK/HTTP exception to ``(status, diagnostic_code, retryable, user_safe_french_message)``."""
     msg = str(exc).lower()
     name = type(exc).__name__.lower()
     if "429" in msg or "resource_exhausted" in msg or "quota" in msg or "rate" in msg:
@@ -318,48 +345,48 @@ def _classify_provider_exception(exc: Exception) -> tuple[str, str, bool, str]:
             "PROVIDER_QUOTA_EXCEEDED",
             "PROVIDER_QUOTA_EXCEEDED",
             False,
-            "External severity provider quota or rate limit exceeded.",
+            "Le service d’évaluation assistée a atteint temporairement sa capacité maximale. Veuillez évaluer la gravité manuellement.",
         )
     if "timeout" in msg or "timed out" in msg or "deadline" in msg or "timeout" in name:
         return (
             "PROVIDER_TIMEOUT",
             "PROVIDER_TIMEOUT",
             True,
-            "External severity provider timed out.",
+            "Le service d’évaluation assistée n’a pas répondu dans le délai imparti. Veuillez évaluer la gravité manuellement.",
         )
     if "404" in msg or "not_found" in msg or "is not found" in msg:
         return (
             "PROVIDER_ERROR",
             "PROVIDER_MODEL_NOT_FOUND",
             False,
-            "Configured external Gemini model was not found or is unavailable for this account (HTTP 404).",
+            "L’évaluation assistée de la gravité est momentanément indisponible. Une appréciation manuelle est requise.",
         )
     if "401" in msg or "403" in msg or "api_key" in msg or "api key" in msg or "permission" in msg or "unauthenticated" in msg:
         return (
             "PROVIDER_ERROR",
             "PROVIDER_AUTH_ERROR",
             False,
-            "External severity provider authentication failed (check GEMINI_API_KEY configuration).",
+            "L’évaluation assistée de la gravité est momentanément indisponible. Une appréciation manuelle est requise.",
         )
     if "400" in msg or "invalid_argument" in msg:
         return (
             "PROVIDER_ERROR",
             "PROVIDER_INVALID_ARGUMENT",
             False,
-            "External severity provider rejected the request payload or schema (HTTP 400).",
+            "L’évaluation assistée de la gravité est momentanément indisponible. Une appréciation manuelle est requise.",
         )
     if "500" in msg or "502" in msg or "503" in msg or "504" in msg or "unavailable" in msg or "connection" in msg:
         return (
             "PROVIDER_ERROR",
             "PROVIDER_UNAVAILABLE",
             True,
-            "External severity provider is temporarily unavailable.",
+            "Le service d’évaluation assistée est temporairement indisponible. Une appréciation manuelle est requise.",
         )
     return (
         "PROVIDER_ERROR",
         "PROVIDER_API_ERROR",
         False,
-        "External severity provider failed to complete assessment.",
+        "L’évaluation assistée de la gravité est momentanément indisponible. Une appréciation manuelle est requise.",
     )
 
 
@@ -457,10 +484,10 @@ class GeminiSeverityProvider:
                 status="PROVIDER_DISABLED",
                 diagnostic_code="PROVIDER_DISABLED",
                 failure_stage="configuration",
-                reason="Gemini severity provider is disabled (GEMINI_ENABLED=false).",
+                reason="L’évaluation assistée de la gravité n’est pas activée sur cet environnement. Une appréciation manuelle est requise.",
                 provider="gemini",
                 model=self._settings.gemini_model,
-                missing_information=["Enable GEMINI_ENABLED and configure GEMINI_API_KEY, or assess severity manually."],
+                missing_information=["Sélectionner manuellement la gravité lors de la validation municipale."],
                 external_processing_approved=False,
             )
         if not self._settings.gemini_api_key and self._generate_fn is None:
@@ -468,10 +495,10 @@ class GeminiSeverityProvider:
                 status="PROVIDER_DISABLED",
                 diagnostic_code="PROVIDER_DISABLED",
                 failure_stage="configuration",
-                reason="Gemini API key is not configured (GEMINI_API_KEY is empty).",
+                reason="L’évaluation assistée de la gravité n’est pas configurée sur cet environnement. Une appréciation manuelle est requise.",
                 provider="gemini",
                 model=self._settings.gemini_model,
-                missing_information=["Configure GEMINI_API_KEY or assess severity manually."],
+                missing_information=["Sélectionner manuellement la gravité lors de la validation municipale."],
                 external_processing_approved=False,
             )
 
@@ -488,13 +515,13 @@ class GeminiSeverityProvider:
                 diagnostic_code="EXTERNAL_PROCESSING_NOT_APPROVED",
                 failure_stage="privacy_gate",
                 reason=(
-                    "External Gemini severity assessment was skipped (fail-closed privacy gate): "
-                    "input is not explicitly approved as a non-sensitive synthetic or manually reviewed fixture."
+                    "Par mesure de confidentialité, ce signalement n’est pas transmis à un service d’analyse externe. "
+                    "Une appréciation manuelle de la gravité est requise."
                 ),
                 provider="gemini",
                 model=self._settings.gemini_model,
                 missing_information=[
-                    "Manual municipal severity assessment required (unapproved inputs are never sent to external AI)."
+                    "Évaluer manuellement la gravité à partir des photos et de la description locales."
                 ],
                 external_processing_approved=False,
                 external_approval_basis=None,
@@ -512,7 +539,7 @@ class GeminiSeverityProvider:
                 status="PROVIDER_ERROR",
                 diagnostic_code="IMAGE_PREPROCESS_ERROR",
                 failure_stage="image_preprocessing",
-                reason="Failed to pre-process images before external severity assessment.",
+                reason="Impossible de préparer les photographies pour l’évaluation assistée. Une appréciation manuelle est requise.",
                 provider="gemini",
                 model=self._settings.gemini_model,
                 external_processing_approved=True,
@@ -546,7 +573,7 @@ class GeminiSeverityProvider:
                     status="INVALID_SCHEMA",
                     diagnostic_code="SDK_SCHEMA_CONVERSION_ERROR",
                     failure_stage="request_schema",
-                    reason="Internal structured-output schema conversion failed before calling Gemini.",
+                    reason="L’évaluation assistée de la gravité est momentanément indisponible. Une appréciation manuelle est requise.",
                     provider="gemini",
                     model=self._settings.gemini_model,
                     external_processing_approved=True,
@@ -557,7 +584,7 @@ class GeminiSeverityProvider:
                     status="EMPTY_RESPONSE",
                     diagnostic_code="EMPTY_RESPONSE",
                     failure_stage="response_extraction",
-                    reason="External severity provider returned an empty response.",
+                    reason="L’évaluation assistée de la gravité n’a renvoyé aucun résultat exploitable. Une appréciation manuelle est requise.",
                     provider="gemini",
                     model=self._settings.gemini_model,
                     external_processing_approved=True,
@@ -584,7 +611,7 @@ class GeminiSeverityProvider:
                 status="EMPTY_RESPONSE",
                 diagnostic_code="EMPTY_RESPONSE",
                 failure_stage="response_extraction",
-                reason="External severity provider returned an empty response.",
+                reason="L’évaluation assistée de la gravité n’a renvoyé aucun résultat exploitable. Une appréciation manuelle est requise.",
                 provider="gemini",
                 model=self._settings.gemini_model,
                 external_processing_approved=True,
@@ -600,7 +627,7 @@ class GeminiSeverityProvider:
                 status="MALFORMED_JSON",
                 diagnostic_code="MALFORMED_JSON",
                 failure_stage="json_parsing",
-                reason="External severity provider returned invalid JSON.",
+                reason="L’évaluation assistée de la gravité n’a pas produit une réponse exploitable. Une appréciation manuelle est requise.",
                 provider="gemini",
                 model=self._settings.gemini_model,
                 external_processing_approved=True,
@@ -612,7 +639,7 @@ class GeminiSeverityProvider:
                 status="MALFORMED_JSON",
                 diagnostic_code="MALFORMED_JSON",
                 failure_stage="json_parsing",
-                reason="External severity provider returned non-object JSON.",
+                reason="L’évaluation assistée de la gravité n’a pas produit une réponse exploitable. Une appréciation manuelle est requise.",
                 provider="gemini",
                 model=self._settings.gemini_model,
                 external_processing_approved=True,
@@ -628,7 +655,7 @@ class GeminiSeverityProvider:
                 diagnostic_code="PYDANTIC_VALIDATION_FAILED",
                 failure_stage="local_validation",
                 diagnostic_detail=_summarize_validation_error(exc),
-                reason="External severity provider JSON failed strict local schema validation.",
+                reason="L’évaluation assistée de la gravité n’a pas pu être validée. Une appréciation manuelle est requise.",
                 provider="gemini",
                 model=self._settings.gemini_model,
                 external_processing_approved=True,
@@ -643,7 +670,7 @@ class GeminiSeverityProvider:
                 continue
             if item.item_code not in CATALOG_MATERIAL_CODES:
                 extra_missing.append(
-                    f"Unrecognized material code '{item.item_code}' requires manual specification."
+                    "Un matériau proposé ne correspond pas au barème local et requiert une vérification manuelle."
                 )
                 continue
             safe_materials.append(item.model_dump())
@@ -670,7 +697,7 @@ class GeminiSeverityProvider:
                 "proposedMaterials": safe_materials,
                 "missingInformation": list(dict.fromkeys(extra_missing)),
                 "uncertaintyNotes": validated.uncertainty_notes
-                or "Insufficient evidence to propose a severity level; manual review required.",
+                or "Les éléments visuels sont insuffisants pour proposer un niveau de gravité ; une vérification manuelle est requise.",
                 "sufficientEvidence": False,
                 "requiresManualReview": True,
             }

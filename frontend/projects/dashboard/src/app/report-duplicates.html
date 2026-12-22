@@ -48,8 +48,8 @@
           </dl>
 
           @if (cand.geminiEvidence; as ev) {
-            @if (ev.explanation) {
-              <p><strong>{{ copy.justification }} :</strong> {{ ev.explanation }}</p>
+            @if (duplicateExplanation(cand); as expl) {
+              <p><strong>{{ copy.justification }} :</strong> {{ expl }}</p>
             }
             @if (ev.visibleSimilarities?.length) {
               <div>
@@ -75,13 +75,13 @@
                 </ul>
               </div>
             }
-            @if (ev.uncertaintyNotes || ev.missingInformation?.length) {
+            @if (duplicateUncertainty(cand) || duplicateMissingInfo(cand).length) {
               <div>
                 <p class="muted"><strong>{{ copy.uncertainty }}</strong></p>
-                @if (ev.uncertaintyNotes) { <p class="muted">{{ ev.uncertaintyNotes }}</p> }
-                @if (ev.missingInformation?.length) {
+                @if (duplicateUncertainty(cand); as unc) { <p class="muted">{{ unc }}</p> }
+                @if (duplicateMissingInfo(cand).length) {
                   <ul>
-                    @for (info of ev.missingInformation; track info) { <li>{{ info }}</li> }
+                    @for (info of duplicateMissingInfo(cand); track info) { <li>{{ info }}</li> }
                   </ul>
                 }
               </div>

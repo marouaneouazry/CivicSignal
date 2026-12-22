@@ -28,11 +28,11 @@
     </dd>
     @if(a.severityAssessment;as sa){
       @if(sa.observableDamage){<dt i18n>{{copy.analysis.observableDamage}}</dt><dd>{{sa.observableDamage}}</dd>}
-      @if(sa.justification){<dt i18n>{{copy.analysis.justification}}</dt><dd>{{sa.justification}}</dd>}
+      @if(severityJustification(sa);as justif){<dt i18n>{{copy.analysis.justification}}</dt><dd>{{justif}}</dd>}
       @if(sa.recommendedIntervention){<dt i18n>{{copy.analysis.intervention}}</dt><dd>{{sa.recommendedIntervention}}</dd>}
-      @if(sa.uncertaintyNotes || sa.missingInformation?.length){
+      @if(severityUncertainty(sa) || severityMissingInfo(sa).length){
         <dt i18n>{{copy.analysis.uncertainty}}</dt>
-        <dd>@if(sa.uncertaintyNotes){<p>{{sa.uncertaintyNotes}}</p>}@if(sa.missingInformation?.length){<ul>@for(m of sa.missingInformation;track m){<li>{{m}}</li>}</ul>}</dd>
+        <dd>@if(severityUncertainty(sa);as unc){<p>{{unc}}</p>}@if(severityMissingInfo(sa).length){<ul>@for(m of severityMissingInfo(sa);track m){<li>{{m}}</li>}</ul>}</dd>
       }
     }
     <dt>Modèle</dt><dd>{{a.modelVersion}}</dd>
@@ -50,9 +50,9 @@
       }@else{
         <p class="muted" i18n>{{copy.analysis.costUnavailable}}</p>
       }
-      @if(cost.informationRequiringConfirmation?.length){
+      @if(costConfirmationItems(cost).length){
         <p class="muted" i18n>{{copy.analysis.costAssumptions}}</p>
-        <ul>@for(info of cost.informationRequiringConfirmation;track info){<li>{{info}}</li>}</ul>
+        <ul>@for(info of costConfirmationItems(cost);track info){<li>{{info}}</li>}</ul>
       }
     </div>
   }

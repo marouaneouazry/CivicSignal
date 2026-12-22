@@ -98,13 +98,13 @@ class LocalCostEstimator:
         """Compute an indicative MAD repair cost range and itemized breakdown."""
         if self._catalog is None:
             return self._unavailable(
-                reasons=["Unit-price catalog is not configured."],
+                reasons=["Le barème local de coûts unitaires n’est pas configuré."],
                 intervention_type=intervention_type,
             )
         if self._catalog.is_demonstration and not self._allow_demo_fallback:
             return self._unavailable(
                 reasons=[
-                    "Verified municipal Moroccan unit-price catalog is unavailable and demonstration estimates are disabled."
+                    "Aucun barème municipal vérifié n’est disponible pour estimer ce coût."
                 ],
                 intervention_type=intervention_type,
             )
@@ -113,20 +113,20 @@ class LocalCostEstimator:
         if not clean_type or clean_type in {"UNKNOWN", "INSPECTION_ONLY"}:
             reasons = list(missing_information or [])
             reasons.append(
-                "Insufficient visual or measurement evidence to determine a concrete repair intervention; on-site inspection required."
+                "Les éléments disponibles ne permettent pas de déterminer une intervention chiffrable ; une inspection sur place est requise."
             )
             return self._unavailable(reasons=reasons, intervention_type=clean_type or "UNKNOWN")
 
         if category_code == "OTHER":
             return self._unavailable(
-                reasons=["Predicted category is OTHER (model-only); municipal staff must classify the incident first."],
+                reasons=["La catégorie détectée nécessite une qualification municipale préalable avant toute estimation de coût."],
                 intervention_type=clean_type,
             )
 
         template = self._catalog.templates.get(clean_type)
         if template is None:
             return self._unavailable(
-                reasons=[f"No configured unit-price template exists for intervention type '{clean_type}'."],
+                reasons=["Aucun modèle d’intervention chiffrable n’est disponible pour ce type de travaux."],
                 intervention_type=clean_type,
             )
 
@@ -173,13 +173,13 @@ class LocalCostEstimator:
             code = str(mat.get("item_code") or "").strip()
             q_min = float(mat.get("estimated_quantity_min") or 0.0)
             q_max = float(mat.get("estimated_quantity_max") or 0.0)
-            basis = str(mat.get("evidence_basis") or "Estimated from photo; confirm on site").strip()
+            basis = str(mat.get("evidence_basis") or "Estimé à partir de la photo ; à confirmer sur place").strip()
             if code and q_min > 0 and q_max >= q_min:
                 if _add_line(code, q_min, q_max, basis):
                     matched_material = True
                 else:
                     confirm_items.append(
-                        f"Proposed material '{code}' is not in catalog '{self._catalog.catalog_version}' and was excluded."
+                        "Un matériau proposé ne figure pas dans le barème local et n’a pas été inclus dans l’estimation."
                     )
 
         # If no valid catalog material quantity was supported by evidence, apply template default material
@@ -194,7 +194,7 @@ class LocalCostEstimator:
                     str(default_mat["assumption"]),
                 )
                 confirm_items.append(
-                    "Physical dimensions/quantities were not directly measurable from the photo; synthetic default quantities used."
+                    "Les dimensions exactes n’étant pas mesurables sur la photo, des quantités indicatives par défaut ont été utilisées."
                 )
 
         # 2. Add labor, equipment, and transport lines from template
@@ -208,7 +208,7 @@ class LocalCostEstimator:
 
         if not breakdown:
             return self._unavailable(
-                reasons=["Could not compute any valid catalog cost lines for this intervention."],
+                reasons=["Impossible de calculer une estimation indicative à partir des éléments disponibles."],
                 intervention_type=clean_type,
             )
 
@@ -217,9 +217,9 @@ class LocalCostEstimator:
 
         if self._catalog.is_demonstration:
             confirm_items.append(
-                "Indicative demonstration estimate using synthetic unit prices — NOT authoritative Moroccan market rates and NOT an approved budget."
+                "Estimation indicative de démonstration basée sur des prix unitaires synthétiques — ne reflète pas des tarifs officiels et ne constitue pas un budget approuvé."
             )
-        confirm_items.append("Municipal manager review and on-site measurement confirmation are required before budgeting.")
+        confirm_items.append("Une vérification par le gestionnaire municipal et un relevé sur place sont requis avant toute budgétisation.")
 
         source_label = (
             f"local_catalog:{self._catalog.catalog_version} ({self._catalog.catalog_type.lower()})"
