@@ -1,0 +1,137 @@
+<article class="card stack">
+  <h2 i18n>{{ copy.heading }}</h2>
+  @if (loading()) {
+    <p role="status">{{ copy.loading }}</p>
+  } @else if (loadError()) {
+    <p role="alert">{{ loadError() }}</p>
+    <button type="button" (click)="reload()">{{ copy.retry }}</button>
+  } @else if (data(); as res) {
+    @if (res.canonicalLink; as link) {
+      <p role="status">
+        {{ copy.canonicalNotice }}
+        <a [routerLink]="['/signalements', link.canonicalReportId]">{{ link.canonicalReportId }}</a>
+        @if (link.reason) { · {{ link.reason }} }
+      </p>
+    }
+    @if (feedback()) { <p role="status">{{ feedback() }}</p> }
+    @if (actionError()) { <p role="alert">{{ actionError() }}</p> }
+
+    @if (!res.candidates.length) {
+      <p class="muted">{{ copy.empty }}</p>
+    } @else {
+      @for (cand of res.candidates; track cand.id) {
+        <section class="stack">
+          <h3>
+            {{ copy.similarReport }} :
+            <a [routerLink]="['/signalements', cand.otherReportId]">{{ cand.otherReportId }}</a>
+          </h3>
+          <dl>
+            <dt>{{ copy.distance }}</dt>
+            <dd>{{ cand.distanceMeters | number:'1.0-1' }} m</dd>
+            <dt>{{ copy.timeDifference }}</dt>
+            <dd>{{ formatDuration(cand.timeDifferenceSeconds) }}</dd>
+            <dt>{{ copy.exactImageMatch }}</dt>
+            <dd>
+              @if (cand.exactImageMatch) {
+                <strong>{{ copy.exactImageYes }}</strong> ({{ cand.matchedHashCount }})
+              } @else {
+                {{ copy.exactImageNo }}
+              }
+            </dd>
+            <dt>{{ copy.comparativeAnalysis }}</dt>
+            <dd>
+              <strong>{{ assessmentLabel(cand.geminiAssessment) }}</strong>
+              @if (cand.modelVersion) { · <span class="muted">{{ cand.modelVersion }}</span> }
+            </dd>
+            <dt>Statut de revue</dt>
+            <dd>{{ reviewStatusLabel(cand.reviewStatus) }}</dd>
+          </dl>
+
+          @if (cand.geminiEvidence; as ev) {
+            @if (ev.explanation) {
+              <p><strong>{{ copy.justification }} :</strong> {{ ev.explanation }}</p>
+            }
+            @if (ev.visibleSimilarities?.length) {
+              <div>
+                <p><strong>{{ copy.similarities }}</strong></p>
+                <ul>
+                  @for (item of ev.visibleSimilarities; track item) { <li>{{ item }}</li> }
+                </ul>
+              </div>
+            }
+            @if (ev.visibleDifferences?.length) {
+              <div>
+                <p><strong>{{ copy.differences }}</strong></p>
+                <ul>
+                  @for (item of ev.visibleDifferences; track item) { <li>{{ item }}</li> }
+                </ul>
+              </div>
+            }
+            @if (ev.environmentalContext?.length) {
+              <div>
+                <p><strong>{{ copy.context }}</strong></p>
+                <ul>
+                  @for (item of ev.environmentalContext; track item) { <li>{{ item }}</li> }
+                </ul>
+              </div>
+            }
+            @if (ev.uncertaintyNotes || ev.missingInformation?.length) {
+              <div>
+                <p class="muted"><strong>{{ copy.uncertainty }}</strong></p>
+                @if (ev.uncertaintyNotes) { <p class="muted">{{ ev.uncertaintyNotes }}</p> }
+                @if (ev.missingInformation?.length) {
+                  <ul>
+                    @for (info of ev.missingInformation; track info) { <li>{{ info }}</li> }
+                  </ul>
+                }
+              </div>
+            }
+          }
+
+          <div>
+            <button type="button" [disabled]="candidateLoading()[cand.otherReportId]" (click)="inspectCandidate(cand.otherReportId)">
+              {{ copy.inspectCandidate }}
+            </button>
+            @if (candidateErrors()[cand.otherReportId]) {
+              <p role="alert">{{ candidateErrors()[cand.otherReportId] }}</p>
+            }
+            @if (candidateDetails()[cand.otherReportId]; as detail) {
+              <div class="stack">
+                <p>{{ detail.description }}</p>
+                <dashboard-report-photos
+                  [photos]="detail.attachments"
+                  [renewing]="!!candidateLoading()[cand.otherReportId]"
+                  (renew)="inspectCandidate(cand.otherReportId)" />
+              </div>
+            }
+          </div>
+
+          @if (cand.reviewStatus === 'PENDING_REVIEW') {
+            <label>
+              {{ copy.reasonLabel }}
+              <textarea [(ngModel)]="reasons[cand.id]" maxlength="1000"></textarea>
+            </label>
+            <div class="row actions">
+              <button type="button" [disabled]="busyId() !== null" (click)="confirm(cand)">{{ copy.confirm }}</button>
+              <button type="button" [disabled]="busyId() !== null" (click)="dismiss(cand)">{{ copy.dismiss }}</button>
+            </div>
+          }
+
+          @if (cand.auditHistory?.length) {
+            <div>
+              <p><strong>{{ copy.auditHeading }}</strong></p>
+              <ul>
+                @for (entry of cand.auditHistory; track entry.id) {
+                  <li>
+                    {{ reviewStatusLabel(entry.decision) }} · {{ entry.reviewedAt | date:'dd/MM/yyyy HH:mm' }}
+                    @if (entry.reason) { — {{ entry.reason }} }
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+        </section>
+      }
+    }
+  }
+</article>

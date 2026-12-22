@@ -25,12 +25,20 @@ from fastapi.responses import JSONResponse
 
 from .anonymizer import ALLOWED_EXTERNAL_APPROVAL_BASES, PRIVACY_LIMITATIONS_NOTICE
 from .cost_estimation import CostCatalog, LocalCostEstimator
+from .duplicates import (
+    GeminiDuplicateComparator,
+    build_category_comparison,
+    compare_exact_image_hashes,
+    compute_image_sha256_hashes,
+    compute_text_jaccard_similarity,
+)
 from .errors import AIProblemError, problem_response
 from .model_runtime import ClassificationModelRuntime
 from .schemas import (
     ClassifyByKeysRequest,
     ClassifyResponse,
     CostEstimateRequest,
+    DuplicateComparisonRequest,
     ReadinessResponse,
     SeverityAssessmentRequest,
 )
@@ -128,6 +136,7 @@ def create_app(
     photo_reader: PhotoObjectReader | None = None,
     severity_provider: SeverityProvider | None = None,
     cost_estimator: LocalCostEstimator | None = None,
+    duplicate_comparator: GeminiDuplicateComparator | None = None,
 ) -> FastAPI:
     """Create a configured CivicSignal AI FastAPI instance with startup ONNX loading."""
     cfg = settings or load_settings()
@@ -135,6 +144,9 @@ def create_app(
     reader: PhotoObjectReader = photo_reader if photo_reader is not None else MinioPhotoReader(cfg)
     sev_provider: SeverityProvider = (
         severity_provider if severity_provider is not None else GeminiSeverityProvider(cfg)
+    )
+    dup_comparator: GeminiDuplicateComparator = (
+        duplicate_comparator if duplicate_comparator is not None else GeminiDuplicateComparator(cfg)
     )
     if cost_estimator is not None:
         estimator = cost_estimator
@@ -162,6 +174,7 @@ def create_app(
     application.state.photo_reader = reader
     application.state.severity_provider = sev_provider
     application.state.cost_estimator = estimator
+    application.state.duplicate_comparator = dup_comparator
 
     @application.exception_handler(AIProblemError)
     async def handle_problem_error(request: Request, exc: AIProblemError) -> JSONResponse:
@@ -262,6 +275,20 @@ def create_app(
             "authoritativeMarketPrices": estimator.catalog.authoritative_market_prices if estimator.catalog else False,
             "approvedBudget": False,
         }
+        dup_block = {
+            "enabled": cfg.duplicate_detection_enabled,
+            "radiusMeters": cfg.duplicate_radius_meters,
+            "timeWindowDays": cfg.duplicate_time_window_days,
+            "maxCandidates": cfg.duplicate_max_candidates,
+            "exactImageHashing": "SHA-256",
+            "geminiComparisonEnabled": dup_comparator.is_enabled,
+            "geminiModel": dup_comparator.model_name if dup_comparator.is_enabled else None,
+            "dualReportApprovalRequired": True,
+            "allowedApprovalBases": sorted(ALLOWED_EXTERNAL_APPROVAL_BASES),
+            "calibratedProbability": False,
+            "requiresManualReview": True,
+            "autoMergeOrReject": False,
+        }
 
         if not runtime.is_ready or runtime.metadata is None:
             return {
@@ -279,6 +306,7 @@ def create_app(
                 },
                 "severity": sev_block,
                 "costEstimation": cost_block,
+                "duplicateDetection": dup_block,
                 "storage": {"privateMinioConfigured": minio_ready},
             }
 
@@ -314,6 +342,7 @@ def create_app(
             },
             "severity": sev_block,
             "costEstimation": cost_block,
+            "duplicateDetection": dup_block,
             "storage": {"privateMinioConfigured": minio_ready},
         }
 
@@ -515,6 +544,65 @@ def create_app(
         if payload.reportId is not None:
             est["reportId"] = str(payload.reportId)
         return est
+
+    @application.post("/ai/similarity", tags=["duplicates"])
+    def compare_similarity(payload: DuplicateComparisonRequest) -> dict[str, Any]:
+        if payload.sourceReportId == payload.candidateReportId:
+            raise AIProblemError(
+                status=400,
+                code="INVALID_REQUEST",
+                title="Self-comparison is not allowed",
+                detail="sourceReportId and candidateReportId must reference distinct reports.",
+            )
+        src_raw: list[bytes] = []
+        cand_raw: list[bytes] = []
+        if payload.sourceImageKeys:
+            _, src_raw = _load_validated_minio_images(payload.sourceImageKeys, str(payload.sourceReportId))
+        if payload.candidateImageKeys:
+            _, cand_raw = _load_validated_minio_images(payload.candidateImageKeys, str(payload.candidateReportId))
+
+        hash_evidence = compare_exact_image_hashes(
+            compute_image_sha256_hashes(src_raw),
+            compute_image_sha256_hashes(cand_raw),
+        )
+        cat_cmp = build_category_comparison(
+            source_citizen_category=payload.sourceCategoryCode,
+            source_predicted_category=None,
+            candidate_category=payload.candidateCategoryCode,
+            candidate_citizen_category=payload.candidateCategoryCode,
+        )
+        text_sim = compute_text_jaccard_similarity(payload.sourceDescription, payload.candidateDescription)
+        gemini_cmp = dup_comparator.compare(
+            source_images=src_raw,
+            candidate_images=cand_raw,
+            source_description=payload.sourceDescription,
+            candidate_description=payload.candidateDescription,
+            source_category=payload.sourceCategoryCode,
+            candidate_category=payload.candidateCategoryCode,
+            distance_meters=payload.distanceMeters,
+            time_difference_seconds=payload.timeDifferenceSeconds,
+            exact_image_match=hash_evidence["exactImageMatch"],
+            source_external_approved=payload.sourceExternalProcessingApproved,
+            source_approval_basis=payload.sourceExternalProcessingApprovalBasis,
+            candidate_external_approved=payload.candidateExternalProcessingApproved,
+            candidate_approval_basis=payload.candidateExternalProcessingApprovalBasis,
+        )
+        return {
+            "sourceReportId": str(payload.sourceReportId),
+            "candidateReportId": str(payload.candidateReportId),
+            "distanceMeters": round(payload.distanceMeters, 2),
+            "timeDifferenceSeconds": payload.timeDifferenceSeconds,
+            "categoryComparison": cat_cmp,
+            "exactImageMatch": hash_evidence["exactImageMatch"],
+            "matchedHashCount": hash_evidence["matchedHashCount"],
+            "exactImageEvidence": hash_evidence,
+            "textSimilarity": text_sim,
+            "geminiAssessment": gemini_cmp.get("assessment"),
+            "geminiStatus": gemini_cmp.get("status"),
+            "geminiComparison": gemini_cmp,
+            "modelVersion": cfg.gemini_model if gemini_cmp.get("status") == "ASSESSED" else "local_postgis_sha256_v1",
+            "requiresManualReview": True,
+        }
 
     return application
 

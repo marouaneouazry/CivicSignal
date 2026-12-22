@@ -182,7 +182,12 @@ class GatewayAuthorizationTest {
             assertThat(send(http, request(gateway, "/api/categories/import", admin)
                     .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
 
-            assertThat(forwarded).hasValue(19);
+            String caseDuplicates = "/api/workflow/cases/00000000-0000-4000-8000-000000000001/duplicates";
+            assertDenied(send(http, request(gateway, caseDuplicates, citizen)), 403);
+            assertDenied(send(http, request(gateway, caseDuplicates, agent)), 403);
+            assertThat(send(http, request(gateway, caseDuplicates, manager)).statusCode()).isEqualTo(204);
+
+            assertThat(forwarded).hasValue(20);
         } finally {
             upstream.stop(0);
         }

@@ -86,11 +86,91 @@ export interface EligibleAgent { id: string; firstName: string; lastName: string
 export interface ReportPhoto { id:string; fileName:string; downloadUrl:string; expiresAt:string }
 export interface ReportDetail { description:string; categoryCode?:string; citizenCategoryCode?:string; latitude:number; longitude:number; attachments:ReportPhoto[] }
 export interface CaseComment { id:string; message:string; authorId:string; createdAt:string }
+export interface DuplicateAuditEntry {
+  id: string;
+  decision: string;
+  canonicalReportId?: string | null;
+  mergedReportId?: string | null;
+  reviewerId: string;
+  reason?: string | null;
+  reviewedAt: string;
+}
+export interface DuplicateLinkView {
+  mergedReportId: string;
+  canonicalReportId: string;
+  duplicateCandidateId: string;
+  linkedBy: string;
+  linkedAt: string;
+  reason?: string | null;
+}
+export interface DuplicateGeminiEvidence {
+  assessment?: string | null;
+  status?: string;
+  model?: string | null;
+  calibratedProbability?: boolean;
+  visibleSimilarities?: string[];
+  visibleDifferences?: string[];
+  environmentalContext?: string[];
+  explanation?: string | null;
+  uncertaintyNotes?: string | null;
+  missingInformation?: string[];
+  requiresManualReview?: boolean;
+}
+export interface DuplicateCandidate {
+  id: string;
+  sourceReportId: string;
+  candidateReportId: string;
+  otherReportId: string;
+  distanceMeters: number;
+  timeDifferenceSeconds: number;
+  categoryComparison?: {
+    sourceCitizenCategory?: string | null;
+    sourcePredictedCategory?: string | null;
+    candidateCategory?: string | null;
+    candidateCitizenCategory?: string | null;
+    categoryMatch?: boolean;
+  } | null;
+  exactImageMatch: boolean;
+  matchedHashCount: number;
+  geminiAssessment?: string | null;
+  geminiStatus?: string | null;
+  geminiEvidence?: DuplicateGeminiEvidence | null;
+  modelVersion?: string | null;
+  detectedAt: string;
+  reviewStatus: 'PENDING_REVIEW' | 'CONFIRMED_DUPLICATE' | 'DISMISSED';
+  canonicalReportId?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  reviewReason?: string | null;
+  auditHistory: DuplicateAuditEntry[];
+}
+export interface CaseDuplicatesResponse {
+  caseId: string;
+  reportId: string;
+  canonicalLink?: DuplicateLinkView | null;
+  candidates: DuplicateCandidate[];
+}
+export interface DuplicateDecisionResult {
+  id: string;
+  decision: string;
+  canonicalReportId?: string | null;
+  mergedReportId?: string | null;
+  reviewStatus: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  reason?: string | null;
+}
 interface Session { accessToken:string }
 export function errorText(error:unknown):string {
   if (error instanceof HttpErrorResponse) {
     if (error.status === 409 && error.error?.code === 'ANALYSIS_TIMEOUT_NOT_ELAPSED') {
       return 'Le délai d’analyse n’est pas encore écoulé. Réessayez dans un instant.';
+    }
+    if (error.status === 409 && error.error?.code === 'DUPLICATE_ALREADY_REVIEWED') {
+      return 'Ce doublon potentiel a déjà été examiné. Rechargez le dossier.';
+    }
+    if (error.status === 409 && (error.error?.code === 'DUPLICATE_CYCLE_CONFLICT' || error.error?.code === 'DUPLICATE_CHAIN_CONFLICT' || error.error?.code === 'DUPLICATE_LINK_CONFLICT')) {
+      return 'Relation de doublon impossible (conflit ou cycle avec un lien canonique existant).';
     }
     if (error.status === 409) return 'Le dossier a changé ou cette transition est interdite. Rechargez le dossier avant de réessayer.';
     if (error.status === 403) return 'Accès refusé pour votre rôle ou périmètre.';
@@ -167,6 +247,15 @@ export class DashboardApi {
   }
   addComment(caseId: string, message: string) {
     return this.request<CaseComment>('POST', this.commentPath(caseId), { message });
+  }
+  caseDuplicates(caseId: string) {
+    return this.request<CaseDuplicatesResponse>('GET', '/workflow/cases/' + encodeURIComponent(caseId) + '/duplicates');
+  }
+  mergeDuplicate(duplicateId: string, body: { reason?: string; canonicalReportId?: string }) {
+    return this.request<DuplicateDecisionResult>('POST', '/workflow/duplicates/' + encodeURIComponent(duplicateId) + '/merge', body);
+  }
+  dismissDuplicate(duplicateId: string, body: { reason?: string }) {
+    return this.request<DuplicateDecisionResult>('POST', '/workflow/duplicates/' + encodeURIComponent(duplicateId) + '/dismiss', body);
   }
   private commentPath(caseId: string) { return '/workflow/cases/' + encodeURIComponent(caseId) + '/comments'; }
   async notificationStream(cursor: string | undefined, signal: AbortSignal): Promise<Response> {

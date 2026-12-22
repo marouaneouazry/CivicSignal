@@ -1,6 +1,7 @@
 package ma.civicsignal.workflowservice.controller;
 
 import static ma.civicsignal.workflowservice.dto.WorkflowDtos.*;
+import ma.civicsignal.workflowservice.service.WorkflowDuplicateService;
 import ma.civicsignal.workflowservice.service.WorkflowReviewService;
 import ma.civicsignal.workflowservice.service.WorkflowStateMachine.Status;
 import java.util.List;
@@ -15,7 +16,11 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 public class WorkflowReviewController {
     private final WorkflowReviewService review;
-    public WorkflowReviewController(WorkflowReviewService review) { this.review = review; }
+    private final WorkflowDuplicateService duplicates;
+    public WorkflowReviewController(WorkflowReviewService review, WorkflowDuplicateService duplicates) {
+        this.review = review;
+        this.duplicates = duplicates;
+    }
 
     @GetMapping("/workflow/pending-validation")
     public ResponseEntity<Page<Case>> pending(@AuthenticationPrincipal Jwt jwt,
@@ -72,6 +77,20 @@ public class WorkflowReviewController {
     @PostMapping("/workflow/cases/{id}/comments")
     public ResponseEntity<Comment> comment(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id,@RequestBody CommentInput input) {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(review.comment(jwt,id,input));
+    }
+    @GetMapping("/workflow/cases/{id}/duplicates")
+    public ResponseEntity<CaseDuplicatesResponse> duplicates(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return noStore(duplicates.listForCase(jwt, id));
+    }
+    @PostMapping("/workflow/duplicates/{id}/merge")
+    public ResponseEntity<DuplicateResult> mergeDuplicate(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                                          @RequestBody(required = false) DuplicateDecision input) {
+        return noStore(duplicates.merge(jwt, id, input));
+    }
+    @PostMapping("/workflow/duplicates/{id}/dismiss")
+    public ResponseEntity<DuplicateResult> dismissDuplicate(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                                            @RequestBody(required = false) DuplicateDecision input) {
+        return noStore(duplicates.dismiss(jwt, id, input));
     }
     @GetMapping("/departments")
     public ResponseEntity<Page<Department>> departments(@AuthenticationPrincipal Jwt jwt,

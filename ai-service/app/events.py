@@ -35,6 +35,9 @@ class ParsedReportCreated:
     citizen_category_code: str | None
     attempt: int
     raw_body: bytes
+    latitude: float = 0.0
+    longitude: float = 0.0
+    created_at: str = ""
     external_processing_approved: bool = False
     external_approval_basis: str | None = None
 
@@ -95,7 +98,13 @@ def parse_report_created_message(
     user_id = _require_uuid(data, "userId")
     description = _require_nonblank_str(data, "description")
     _require(len(description) <= 1000, "Description exceeds 1000 characters")
-    _require_nonblank_str(data, "createdAt")
+    created_at = _require_nonblank_str(data, "createdAt")
+    raw_lat = data.get("latitude")
+    raw_lon = data.get("longitude")
+    _require(isinstance(raw_lat, (int, float)) and not isinstance(raw_lat, bool) and -90.0 <= float(raw_lat) <= 90.0, "Invalid latitude")
+    _require(isinstance(raw_lon, (int, float)) and not isinstance(raw_lon, bool) and -180.0 <= float(raw_lon) <= 180.0, "Invalid longitude")
+    latitude = float(raw_lat)
+    longitude = float(raw_lon)
 
     keys = data.get("imageKeys")
     _require(isinstance(keys, list) and 1 <= len(keys) <= 5, "imageKeys must contain 1 to 5 items")
@@ -141,6 +150,9 @@ def parse_report_created_message(
         citizen_category_code=citizen_cat,
         attempt=attempt,
         raw_body=body,
+        latitude=latitude,
+        longitude=longitude,
+        created_at=created_at,
         external_processing_approved=external_approved,
         external_approval_basis=external_basis,
     )
@@ -157,6 +169,7 @@ def build_analysis_completed_envelope(
     classification_result: dict[str, Any],
     severity_assessment: dict[str, Any] | None = None,
     cost_estimate: dict[str, Any] | None = None,
+    duplicate_result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a validated v1 ``AIAnalysisCompleted`` event envelope without inventing severity."""
     model_version = str(classification_result["modelVersion"])
@@ -193,19 +206,27 @@ def build_analysis_completed_envelope(
         if "SEVERITY_MODEL_UNAVAILABLE" not in reasons:
             reasons.append("SEVERITY_MODEL_UNAVAILABLE")
 
+    dup_possible = bool((duplicate_result or {}).get("possibleDuplicate", False))
+    dup_similar = list((duplicate_result or {}).get("similarReports") or [])
+    dup_candidates = list((duplicate_result or {}).get("duplicateCandidates") or [])
+    if dup_possible and "POSSIBLE_DUPLICATE_DETECTED" not in reasons:
+        reasons.append("POSSIBLE_DUPLICATE_DETECTED")
+
     data: dict[str, Any] = {
         "reportId": source_event.report_id,
         "predictedCategory": classification_result["predictedCategory"],
         "predictedSeverity": predicted_severity,
-        "imageEmbeddingReference": None,  # Issue #22 duplicate embeddings remain separate
-        "possibleDuplicate": False,
-        "similarReports": [],
+        "imageEmbeddingReference": None,  # Issue #22 uses PostGIS + SHA-256 + Gemini (no EfficientNet embeddings)
+        "possibleDuplicate": dup_possible,
+        "similarReports": dup_similar,
         "modelVersion": model_version,
         # Additive hybrid AI fields (additionalProperties=true in v1 schema)
         "citizenCategoryCode": source_event.citizen_category_code,
         "categoryDisagreement": classification_result.get("categoryDisagreement"),
         "severityAssessment": severity_assessment,
         "costEstimate": cost_estimate,
+        "duplicateCandidates": dup_candidates,
+        "duplicateDetectionStatus": (duplicate_result or {}).get("status", "SKIPPED"),
         "requiresManualReview": True,
         "manualReviewReasons": list(dict.fromkeys(reasons)),
         "autoRejectReport": False,
