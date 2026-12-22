@@ -143,7 +143,8 @@ public class CitizenReportService {
                     attachment.getSizeBytes(), link.downloadUrl(), link.expiresAt());
         }).toList();
         var summary = summary(report);
-        return new Detail(summary.id(), summary.userId(), summary.description(), summary.categoryCode(), summary.latitude(),
+        return new Detail(summary.id(), summary.userId(), summary.description(), summary.categoryCode(),
+                summary.citizenCategoryCode(), summary.citizenCategoryProvenance(), summary.latitude(),
                 summary.longitude(), summary.severity(), summary.priority(), summary.status(), summary.createdAt(),
                 summary.updatedAt(), photos, db.query("""
                         SELECT old_status, new_status, changed_at, public_comment
@@ -156,7 +157,9 @@ public class CitizenReportService {
     private Summary summary(Report report) {
         var category = report.getCategory();
         return new Summary(report.getId(), report.getOwnerId(), report.getDescription(),
-                category == null ? null : category.getCode(), report.getLatitude(), report.getLongitude(),
+                category == null ? null : category.getCode(), report.getCitizenCategoryCode(),
+                report.getCitizenCategoryProvenance(),
+                report.getLatitude(), report.getLongitude(),
                 report.getSeverity(), report.getPriority(), report.getStatus(), report.getCreatedAt(), report.getUpdatedAt());
     }
 

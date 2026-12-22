@@ -1,5 +1,6 @@
 package ma.civicsignal.reportservice.messaging;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -24,10 +25,17 @@ public class ReportOutbox {
     @Transactional(propagation = Propagation.MANDATORY)
     public void recordCreated(Report report, List<Attachment> attachments) {
         UUID eventId = UUID.randomUUID();
-        var data = Map.of("reportId", report.getId().toString(), "userId", report.getOwnerId().toString(),
-                "imageKeys", attachments.stream().map(Attachment::getObjectKey).toList(),
-                "latitude", report.getLatitude(), "longitude", report.getLongitude(),
-                "description", report.getDescription(), "createdAt", report.getCreatedAt().toString());
+        var data = new LinkedHashMap<String, Object>();
+        data.put("reportId", report.getId().toString());
+        data.put("userId", report.getOwnerId().toString());
+        data.put("imageKeys", attachments.stream().map(Attachment::getObjectKey).toList());
+        data.put("latitude", report.getLatitude());
+        data.put("longitude", report.getLongitude());
+        data.put("description", report.getDescription());
+        if (report.getCitizenCategoryCode() != null) {
+            data.put("citizenCategoryCode", report.getCitizenCategoryCode());
+        }
+        data.put("createdAt", report.getCreatedAt().toString());
         String body = json.writeValueAsString(Map.of("eventId", eventId.toString(), "eventType", "ReportCreated",
                 "schemaVersion", 1, "occurredAt", report.getCreatedAt().toString(), "producer", "report-service",
                 "correlationId", report.getId().toString(), "data", data));

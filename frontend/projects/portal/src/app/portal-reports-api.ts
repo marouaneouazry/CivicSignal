@@ -34,9 +34,18 @@ export interface ReportInput {
   categoryCode?: string;
 }
 
+export type CitizenCategoryProvenance =
+  | 'CITIZEN_SUBMITTED'
+  | 'CITIZEN_UNSELECTED'
+  | 'RECOVERED_FROM_OUTBOX'
+  | 'RECOVERED_UNVALIDATED_ROW'
+  | 'UNKNOWN_HISTORICAL';
+
 export interface ReportSummary extends ReportInput {
   id: string;
   userId: string;
+  citizenCategoryCode?: string;
+  citizenCategoryProvenance?: CitizenCategoryProvenance;
   status: ReportStatus;
   severity?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
   priority?: 'P1' | 'P2' | 'P3' | 'P4';

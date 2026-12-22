@@ -31,6 +31,14 @@ public class Report {
         P1, P2, P3, P4
     }
 
+    public enum CitizenCategoryProvenance {
+        CITIZEN_SUBMITTED,
+        CITIZEN_UNSELECTED,
+        RECOVERED_FROM_OUTBOX,
+        RECOVERED_UNVALIDATED_ROW,
+        UNKNOWN_HISTORICAL
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -44,6 +52,13 @@ public class Report {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "category_code")
     private Category category;
+
+    @Column(name = "citizen_category_code", length = 64, updatable = false)
+    private String citizenCategoryCode;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "citizen_category_provenance", nullable = false, length = 32, updatable = false)
+    private CitizenCategoryProvenance citizenCategoryProvenance = CitizenCategoryProvenance.UNKNOWN_HISTORICAL;
 
     @Column(nullable = false)
     private double latitude;
@@ -81,6 +96,10 @@ public class Report {
         this.ownerId = ownerId;
         this.description = description;
         this.category = category;
+        this.citizenCategoryCode = category == null ? null : category.getCode();
+        this.citizenCategoryProvenance = category == null
+                ? CitizenCategoryProvenance.CITIZEN_UNSELECTED
+                : CitizenCategoryProvenance.CITIZEN_SUBMITTED;
         this.latitude = latitude;
         this.longitude = longitude;
     }
@@ -107,6 +126,14 @@ public class Report {
 
     public Category getCategory() {
         return category;
+    }
+
+    public String getCitizenCategoryCode() {
+        return citizenCategoryCode;
+    }
+
+    public CitizenCategoryProvenance getCitizenCategoryProvenance() {
+        return citizenCategoryProvenance;
     }
 
     public Severity getSeverity() {
