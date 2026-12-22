@@ -1,0 +1,100 @@
+{
+  "schema_version": "1.0.0",
+  "model_version": "efficientnet_b0_cls_v1",
+  "architecture": "efficientnet_b0",
+  "pretrained_weights": "IMAGENET1K_V1",
+  "dataset_version": "v2_1_clean",
+  "seed": 42,
+  "classes": ["POTHOLE", "WASTE", "STREETLIGHT", "OTHER"],
+  "image_size": 224,
+  "preserve_aspect_ratio": true,
+  "pad_fill_rgb": [124, 116, 104],
+  "imagenet_mean": [0.485, 0.456, 0.406],
+  "imagenet_std": [0.229, 0.224, 0.225],
+  "aug_hflip_prob": 0.5,
+  "aug_rotation_deg": 10.0,
+  "aug_translate_frac": 0.05,
+  "aug_scale_min": 0.9,
+  "aug_scale_max": 1.1,
+  "aug_color_brightness": 0.2,
+  "aug_color_contrast": 0.2,
+  "aug_color_saturation": 0.15,
+  "aug_color_hue": 0.03,
+  "batch_size": 32,
+  "num_workers": 2,
+  "dropout": 0.25,
+  "weight_decay": 0.0001,
+  "label_smoothing": 0.0,
+  "class_weight_power": 1.0,
+  "max_class_weight": 6.0,
+  "use_amp": true,
+  "grad_clip_norm": 1.0,
+  "stage1_epochs": 5,
+  "stage1_lr": 0.001,
+  "stage2_epochs": 20,
+  "stage2_backbone_lr": 0.0001,
+  "stage2_head_lr": 0.0003,
+  "stage2_unfreeze_all": true,
+  "early_stopping_patience": 6,
+  "early_stopping_min_delta": 0.0001,
+  "calibration_bins": 10,
+  "target_selective_accuracy": 0.85,
+  "default_confidence_threshold": 0.6,
+  "fit_temperature_scaling": true,
+  "onnx_opset": 17,
+  "onnx_max_abs_diff_tol": 0.001,
+  "onnx_prob_abs_diff_tol": 0.001,
+  "default_raw_root": "/content/drive/MyDrive/CivicSignal/datasets/raw",
+  "default_manifests_dir": "/content/drive/MyDrive/CivicSignal/datasets/v2_1_clean",
+  "default_artifact_dir": "/content/drive/MyDrive/CivicSignal/models/classification/v1",
+  "dataset_provenance_notes": [
+    "Prepared with CivicSignal Issue #19 v2.1 pipeline (seed=42) into Google Drive /datasets/v2_1_clean.",
+    "Passed real Colab leakage verification and training-readiness gate (4,429 images: POTHOLE 1048/224/224, WASTE 1050/225/225, STREETLIGHT 163/35/35, OTHER 840/180/180).",
+    "Clean Damaged Lights export provenance: replaced the augmented Damaged Lights v1 export with an unaugmented Roboflow fork version 2 containing 619 original images (derived from godspeed-yqpeo/damaged-lights; verify exact fork workspace/project URL and CC BY 4.0 attribution in Colab source_inventory.json before release).",
+    "Splits are consumed read-only from v2_1_clean manifests and are NEVER regenerated during training."
+  ],
+  "dataset_limitations": [
+    "STREETLIGHT is underrepresented (163 train / 35 validation / 35 test) and originates from a single dataset source, creating domain/background overfitting risk and wide confidence intervals on test recall/F1.",
+    "WASTE carries dataset-source bias warnings from Issue #19 diagnostics; monitor per-source evaluation metrics closely.",
+    "OTHER is a model-only catch-all/hard-negative class, NOT a Report category, and uncertain or OTHER predictions must NEVER automatically reject a citizen report.",
+    "Severity labels are excluded from this classification baseline (deferred to Issue #21 with human-verified ground truth only)."
+  ],
+  "source_licenses": [
+    {
+      "source_id": "smartathon_visual_pollution",
+      "upstream": "https://universe.roboflow.com/smartathon-n3kfm/visual-pollution-iojfm",
+      "license": "CC BY 4.0 (verify on live Roboflow export; WASTE/STREETLIGHT quarantined in v2.1)",
+      "attribution": "Smartathon Urban Visual Pollution contributors"
+    },
+    {
+      "source_id": "kaggle_annotated_potholes_severity",
+      "upstream": "https://www.kaggle.com/datasets/idanbaru/annotated-potholes-with-severity-levels",
+      "license": "ODbL-1.0 / DbCL-1.0 (verify share-alike & attribution terms before redistribution)",
+      "attribution": "Idan Baru — Annotated Potholes with Severity Levels (Kaggle)"
+    },
+    {
+      "source_id": "roboflow_annotated_potholes_kaggle",
+      "upstream": "https://universe.roboflow.com/salem-team/annotated-potholes-kaggle",
+      "license": "CC BY 4.0 (version 1 unaugmented; verify live)",
+      "attribution": "Salem Team — Annotated Potholes Kaggle (Roboflow Universe)"
+    },
+    {
+      "source_id": "roboflow_illegal_dumping",
+      "upstream": "https://universe.roboflow.com/development-outcomex/illegal-dumping",
+      "license": "Verify on live Roboflow project page",
+      "attribution": "Development Outcomex — Illegal Dumping (Roboflow Universe)"
+    },
+    {
+      "source_id": "roboflow_taco_v12",
+      "upstream": "https://universe.roboflow.com/mohamed-traore-2ekkp/taco-trash-annotations-in-context/dataset/12",
+      "license": "CC BY 4.0 (v12 raw unaugmented; verify live)",
+      "attribution": "Pedro F. Proenca & Pedro Simoes (TACO) / Mohamed Traore Roboflow v12 export"
+    },
+    {
+      "source_id": "roboflow_damaged_lights",
+      "upstream": "https://universe.roboflow.com/godspeed-yqpeo/damaged-lights (replaced locally in raw/ with unaugmented fork v2, 619 original images)",
+      "license": "CC BY 4.0 (verify exact fork URL & license on Roboflow before release)",
+      "attribution": "godspeed-yqpeo Damaged Lights + unaugmented fork v2 export"
+    }
+  ]
+}
