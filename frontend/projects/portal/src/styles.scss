@@ -48,7 +48,24 @@
 .report-photo { display: block; width: 100%; max-height: 20rem; object-fit: contain; border-radius: 10px; background: #e3eeee; }
 .report-history { margin: 0; padding-inline-start: 24px; }
 .report-history li + li { margin-top: 12px; }
-.location-map { min-height: 302px; border-radius: 10px; background: #e3eeee; z-index: 0; }
+.leaflet-marker-icon.incident-pin {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #087d73;
+  box-shadow: 0 0 0 2px #17304b;
+}
+.leaflet-marker-icon.incident-pin::after {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #fff;
+}
+.location-map .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; }
+.location-map .leaflet-control-zoom a:focus-visible { outline: 2px solid var(--teal); outline-offset: -3px; }
 @media (max-width: 820px) {
   .hero { gap: 24px; }
   .category-grid, .report-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

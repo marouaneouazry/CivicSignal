@@ -66,6 +66,11 @@ describe('Citizen report pages', () => {
     const photo = new File(['fixture'], 'route.png', { type: 'image/png' });
     page.previews.set([{ name: photo.name, file: photo, url: 'blob:fixture', compressed: false }]);
     page.submit();
+    expect(page.error()).toContain('Confirmez');
+    http.expectNone(api + '/reports');
+    page.confirmLocation(true);
+    expect(page.error()).toBe('');
+    page.submit();
     const request = http.expectOne({ method: 'POST', url: api + '/reports' });
     expect(request.request.reportUploadProgress).toBe(true);
     expect(request.request.headers.has('Content-Type')).toBe(false);
@@ -90,6 +95,7 @@ describe('Citizen report pages', () => {
     expect(page.categoryUnavailable()).toBe(true);
     page.description.set(detail.description);
     page.location.set(new LatLng(33.57, -7.58));
+    page.locationConfirmed.set(true);
     const photo = new File(['fixture'], 'route.png', { type: 'image/png' });
     await page.selectImages({ target: { files: Array.from({ length: 6 }, () => photo), value: '' } } as unknown as Event);
     expect(page.fileMessage()).toContain('maximum de cinq');

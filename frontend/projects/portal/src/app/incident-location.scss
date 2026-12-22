@@ -1,0 +1,51 @@
+:host { display: block; min-width: 0; }
+
+.lookup, .location-details { display: grid; gap: 8px; min-width: 0; }
+.lookup label, .location-details label { font-weight: 600; }
+.search-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.search-controls input {
+  flex: 1 1 12rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.search-controls input:focus-visible, .place-results button:focus-visible, .location-map:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+.search-controls button, .map-actions button, .location-details > button { min-height: 44px; }
+.place-results { list-style: none; padding: 0; margin: 0; border-block: 1px solid var(--line); }
+.place-results li + li { border-block-start: 1px solid var(--line); }
+.place-results button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.place-results button:hover { background: #edf6f5; }
+.location-map { height: 340px; min-height: 260px; border-radius: 6px; background: #e3eeee; z-index: 0; }
+.map-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.service-note, .status-line, .result-count { font-size: .875rem; }
+.location-details { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
+.location-details > button { justify-self: start; }
+.coordinates { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.coordinates span { direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 600px) {
+  .location-map { height: 280px; }
+  .search-controls > button { flex: 1 0 auto; }
+}

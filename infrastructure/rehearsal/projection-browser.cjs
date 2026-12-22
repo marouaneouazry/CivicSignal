@@ -81,6 +81,7 @@ async function submit(page) {
   await page.waitForURL('**/signaler');
   await page.getByLabel('Description').fill('Nid-de-poule de la répétition isolée');
   await page.getByRole('button', { name: 'Sélectionner le centre de la carte' }).click();
+  await page.getByRole('button', { name: 'Confirmer l’emplacement' }).click();
   await page.locator('#photos').evaluate(async input => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 128;

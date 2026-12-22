@@ -52,6 +52,7 @@ async function testCitizenReports(browser, {
     const description = 'Chaussée endommagée près de la place.';
     await page.getByLabel('Description').fill(description);
     await page.getByRole('button', { name:'Sélectionner le centre de la carte' }).click();
+    await page.getByRole('button', { name:'Confirmer l’emplacement' }).click();
 
     const original = await page.evaluate(async () => {
       const canvas = document.createElement('canvas');
