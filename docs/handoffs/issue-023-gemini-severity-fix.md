@@ -1,7 +1,7 @@
 # Issue 023 — Fix Gemini Severity Structured Output Schema, Diagnostics & Live Hybrid AI Verification
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/23 (keeps dedicated severity training Issue #21 and duplicate detection Issue #22 separate)
-- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/compare/develop...fix/ai-gemini-severity
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/71
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`, AI owner) / Yazid (`@yazidixon`, reviewer)
 - Branch and base develop SHA: `fix/ai-gemini-severity` from `origin/develop` (`3984c2f`, including merged PRs #68, #69, #70)
 - Status and date (verify live): Ready for review — 2026-12-22
