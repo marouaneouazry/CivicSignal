@@ -1,7 +1,7 @@
 # Chore — French AI fallback copy, sanitized diagnostics, and operator-approved synthetic fixture manifest
 
 - Issue URL (or reason none): Follow-up chore for Issues #22 and #23 (academic demonstration finalization; no new issue created per `AGENTS.md`).
-- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/compare/develop...fix/ai-french-fallbacks-and-demo-gate
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/74
 - Responsible developer / reviewer: `@marouaneouazry` / `@yazidixon`
 - Branch and base develop SHA: `fix/ai-french-fallbacks-and-demo-gate` based on `origin/develop` (`9808a2c`)
 - Status and date (verify live): Ready for review — 2026-12-22
