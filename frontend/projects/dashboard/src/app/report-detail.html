@@ -87,5 +87,6 @@
     </div>
   </article>
 }
+@if(api.manager()){<dashboard-report-duplicates [caseId]="r.detail.id" [reportId]="r.detail.reportId"/>}
 <dashboard-report-comments [caseId]="r.detail.id"/>
 }</section>

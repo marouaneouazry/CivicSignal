@@ -72,6 +72,25 @@ class CostEstimateRequest(BaseModel):
     missingInformation: list[str] = Field(default_factory=list, max_length=15)
 
 
+class DuplicateComparisonRequest(BaseModel):
+    """Internal request for duplicate comparison between a source report and a candidate report (/ai/similarity)."""
+
+    sourceReportId: UUID
+    candidateReportId: UUID
+    sourceImageKeys: list[str] = Field(default_factory=list, max_length=5)
+    candidateImageKeys: list[str] = Field(default_factory=list, max_length=5)
+    sourceDescription: str | None = Field(default=None, max_length=1000)
+    candidateDescription: str | None = Field(default=None, max_length=1000)
+    sourceCategoryCode: str | None = Field(default=None, max_length=64)
+    candidateCategoryCode: str | None = Field(default=None, max_length=64)
+    distanceMeters: float = Field(..., ge=0.0, le=50000.0)
+    timeDifferenceSeconds: int = Field(default=0, ge=0)
+    sourceExternalProcessingApproved: bool = False
+    sourceExternalProcessingApprovalBasis: ExternalApprovalBasis | None = None
+    candidateExternalProcessingApproved: bool = False
+    candidateExternalProcessingApprovalBasis: ExternalApprovalBasis | None = None
+
+
 class PredictedCategory(BaseModel):
     code: CategoryCode
     confidence: float = Field(..., ge=0.0, le=1.0)

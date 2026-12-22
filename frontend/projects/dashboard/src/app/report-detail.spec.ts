@@ -40,6 +40,7 @@ describe('ReportDetailPage manual review', () => {
       return comment;
     });
     request.mockReset().mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path.endsWith('/duplicates')) return { caseId: 'case-1', reportId: 'report-1', candidates: [] };
       if (method === 'GET') return { description: 'Chaussée abîmée', latitude: 33.5, longitude: -7.5, attachments: [] };
       if (path.endsWith('/manual-review')) status = 'AWAITING_VALIDATION';
       return {};
@@ -232,5 +233,75 @@ describe('ReportDetailPage manual review', () => {
     expect(fixture.componentInstance.category).toBe('');
     expect(fixture.componentInstance.severity).toBe('');
     expect(button('Valider')?.disabled).toBe(true);
+  });
+
+  it('displays duplicate candidates in French and allows managers to confirm or dismiss while hiding from agents', async () => {
+    status = 'AWAITING_VALIDATION';
+    let dupStatus: 'PENDING_REVIEW' | 'CONFIRMED_DUPLICATE' | 'DISMISSED' = 'PENDING_REVIEW';
+    request.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path.endsWith('/duplicates')) {
+        return {
+          caseId: 'case-1',
+          reportId: 'report-1',
+          candidates: [{
+            id: 'dup-1',
+            sourceReportId: 'report-1',
+            candidateReportId: 'report-2',
+            otherReportId: 'report-2',
+            distanceMeters: 18.5,
+            timeDifferenceSeconds: 3600,
+            exactImageMatch: true,
+            matchedHashCount: 1,
+            geminiAssessment: 'LIKELY_DUPLICATE',
+            geminiStatus: 'ASSESSED',
+            geminiEvidence: {
+              explanation: 'Même cavité près du trottoir jaune.',
+              visibleSimilarities: ['Même bordure peinte en jaune'],
+              visibleDifferences: ['Angle de prise de vue différent'],
+              uncertaintyNotes: 'Confirmer sur place.',
+            },
+            modelVersion: 'gemini-3.5-flash-lite',
+            detectedAt: '2026-12-22T18:00:00Z',
+            reviewStatus: dupStatus,
+            auditHistory: dupStatus === 'PENDING_REVIEW' ? [] : [{
+              id: 'aud-1', decision: dupStatus, reviewerId: 'staff-1', reviewedAt: '2026-12-22T18:05:00Z', reason: 'Vérifié',
+            }],
+          }],
+        };
+      }
+      if (method === 'POST' && path.endsWith('/workflow/duplicates/dup-1/merge')) {
+        dupStatus = 'CONFIRMED_DUPLICATE';
+        return { id: 'dup-1', decision: 'MERGED', canonicalReportId: 'report-2', reviewStatus: 'CONFIRMED_DUPLICATE' };
+      }
+      if (method === 'GET') return { description: 'Chaussée abîmée', latitude: 33.5, longitude: -7.5, attachments: [] };
+      return {};
+    });
+
+    await render(true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Doublons potentiels');
+    expect(text).toContain('Rapport similaire');
+    expect(text).toContain('Distance entre les signalements');
+    expect(text).toContain('Analyse comparative');
+    expect(text).toContain('Éléments similaires');
+    expect(text).toContain('Différences observées');
+    expect(text).toContain('Même bordure peinte en jaune');
+    expect(text).toContain('Angle de prise de vue différent');
+    expect(button('Confirmer le doublon')).toBeDefined();
+    expect(button('Écarter le doublon')).toBeDefined();
+
+    button('Confirmer le doublon')!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(request).toHaveBeenCalledWith('POST', '/workflow/duplicates/dup-1/merge', { reason: undefined, canonicalReportId: 'report-2' });
+    expect(fixture.nativeElement.textContent).toContain('Doublon confirmé');
+
+    // Agents must not see the duplicate review section
+    await render(false);
+    expect(fixture.nativeElement.querySelector('dashboard-report-duplicates')).toBeNull();
   });
 });

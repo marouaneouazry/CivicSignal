@@ -28,6 +28,7 @@ from typing import Any, Protocol
 
 from .anonymizer import ALLOWED_EXTERNAL_APPROVAL_BASES
 from .cost_estimation import CostCatalog, LocalCostEstimator
+from .duplicates import DuplicateDetectionService, GeminiDuplicateComparator, ReportNearbyClient
 from .errors import AIProblemError
 from .events import (
     InvalidEventError,
@@ -233,6 +234,7 @@ class AIAnalysisWorker:
         severity_provider: SeverityProvider,
         cost_estimator: LocalCostEstimator,
         ledger: EventLedger,
+        duplicate_service: DuplicateDetectionService | None = None,
     ) -> None:
         self._settings = settings
         self._runtime = runtime
@@ -240,6 +242,7 @@ class AIAnalysisWorker:
         self._severity = severity_provider
         self._cost = cost_estimator
         self._ledger = ledger
+        self._duplicates = duplicate_service
 
     def _run_analysis_pipeline(self, event: ParsedReportCreated) -> dict[str, Any]:
         images: list[tuple[bytes, str | None, str]] = []
@@ -294,11 +297,48 @@ class AIAnalysisWorker:
             category_code=classification["predictedCategory"]["code"],
         )
 
+        # Issue #22 duplicate detection: completely isolated so any failure NEVER blocks report processing!
+        duplicate_result: dict[str, Any] = {
+            "enabled": self._settings.duplicate_detection_enabled,
+            "possibleDuplicate": False,
+            "similarReports": [],
+            "duplicateCandidates": [],
+            "status": "SKIPPED",
+        }
+        if self._duplicates is not None and self._settings.duplicate_detection_enabled:
+            try:
+                duplicate_result = self._duplicates.detect_for_report(
+                    report_id=event.report_id,
+                    latitude=event.latitude,
+                    longitude=event.longitude,
+                    created_at=event.created_at,
+                    source_images=raw_bytes_list,
+                    source_description=event.description,
+                    source_citizen_category=event.citizen_category_code,
+                    source_predicted_category=classification["predictedCategory"]["code"],
+                    source_external_approved=allow_external,
+                    source_approval_basis=event.external_approval_basis if allow_external else None,
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning(
+                    "Duplicate detection failed for report %s (%s); preserving classification/severity/cost.",
+                    event.report_id,
+                    type(exc).__name__,
+                )
+                duplicate_result = {
+                    "enabled": True,
+                    "possibleDuplicate": False,
+                    "similarReports": [],
+                    "duplicateCandidates": [],
+                    "status": "FAILED_SAFELY",
+                }
+
         return build_analysis_completed_envelope(
             source_event=event,
             classification_result=classification,
             severity_assessment=severity_assessment,
             cost_estimate=cost_estimate,
+            duplicate_result=duplicate_result,
         )
 
     def _run_with_timeout(self, event: ParsedReportCreated) -> dict[str, Any]:
@@ -444,13 +484,26 @@ def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
         raise RuntimeError(f"Classification ONNX bundle is not ready: {runtime.load_error_detail}")
 
     catalog = CostCatalog.load(settings.cost_catalog_path) if settings.cost_catalog_path.is_file() else None
+    photo_reader = MinioPhotoReader(settings)
+    nearby_client = ReportNearbyClient(settings)
+    dup_service = (
+        DuplicateDetectionService(
+            settings=settings,
+            nearby_reader=nearby_client,
+            photo_reader=photo_reader,
+            comparator=GeminiDuplicateComparator(settings),
+        )
+        if settings.duplicate_detection_enabled and nearby_client.is_configured
+        else None
+    )
     worker = AIAnalysisWorker(
         settings=settings,
         runtime=runtime,
-        photo_reader=MinioPhotoReader(settings),
+        photo_reader=photo_reader,
         severity_provider=GeminiSeverityProvider(settings),
         cost_estimator=LocalCostEstimator(catalog, allow_demo_fallback=settings.cost_allow_demo_fallback),
         ledger=EventLedger(settings.worker_state_db),
+        duplicate_service=dup_service,
     )
 
     LOG.info("Starting CivicSignal AI worker on queue '%s' (model=%s, gemini_enabled=%s)",

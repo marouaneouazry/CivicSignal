@@ -15,4 +15,18 @@ public interface AttachmentRepository extends JpaRepository<Attachment, UUID> {
     Optional<String> findOwnedObjectKey(UUID attachmentId, UUID reportId, UUID ownerId);
 
     List<Attachment> findByReportIdOrderByUploadedAtAscIdAsc(UUID reportId);
+
+    @Query("""
+            SELECT a.report.id AS reportId, a.objectKey AS objectKey
+            FROM Attachment a
+            WHERE a.report.id IN :reportIds
+            ORDER BY a.uploadedAt ASC, a.id ASC
+            """)
+    List<ReportAttachmentKey> findObjectKeysByReportIds(List<UUID> reportIds);
+
+    interface ReportAttachmentKey {
+        UUID getReportId();
+
+        String getObjectKey();
+    }
 }

@@ -41,6 +41,15 @@ $env:GEMINI_MAX_RETRIES = "2"
 # 3. Local MAD cost catalog (optional override; defaults to bundled demonstration synthetic catalog)
 $env:AI_COST_CATALOG_PATH = ""
 $env:AI_COST_ALLOW_DEMO_FALLBACK = "true"
+
+# 4. Issue #22 duplicate detection (PostGIS + local SHA-256 + optional fail-closed Gemini comparison)
+$env:DUPLICATE_DETECTION_ENABLED = "true"
+$env:DUPLICATE_RADIUS_METERS = "100"
+$env:DUPLICATE_TIME_WINDOW_DAYS = "30"
+$env:DUPLICATE_MAX_CANDIDATES = "3"
+$env:DUPLICATE_GEMINI_ENABLED = "false"      # External duplicate comparison disabled by default; requires dual-report approval
+$env:AI_REPORT_URL = "http://127.0.0.1:8082"
+$env:AI_WORKLOAD_PRIVATE_JWK_FILE = ""       # RS256 private JWK paired with report-service AI_WORKLOAD_PUBLIC_JWK_FILE
 ```
 
 ## 3. Start FastAPI and Verify with Non-Sensitive Fixtures
@@ -92,4 +101,19 @@ python -m app.worker
 
 ```powershell
 python -m unittest discover -s tests -p test_hybrid_ai.py -v
+python -m unittest discover -s tests -p test_duplicates.py -v
 ```
+
+## 6. Issue #22 Duplicate Detection Configuration (Report Service + AI Worker)
+
+To enable PostGIS candidate querying between `ai-service` and `report-service` locally without exposing `/reports/nearby` to browser traffic:
+
+1. Generate a disposable RS256 JWK pair outside Git (for example under `D:\CivicSignal\secrets\`), keeping the private JWK restricted to `ai-service` (`AI_WORKLOAD_PRIVATE_JWK_FILE`) and the public JWK in `report-service` (`AI_WORKLOAD_PUBLIC_JWK_FILE`).
+2. Enable internal AI nearby lookups on `report-service`:
+   ```powershell
+   $env:CIVICSIGNAL_AI_NEARBY_ENABLED = "true"
+   $env:AI_WORKLOAD_PUBLIC_JWK_FILE = "D:\CivicSignal\secrets\ai-workload-public.jwk.json"
+   ```
+3. On `ai-service`, point `AI_REPORT_URL` at `report-service` (`http://127.0.0.1:8082`) and set `AI_WORKLOAD_PRIVATE_JWK_FILE`.
+4. Keep `DUPLICATE_GEMINI_ENABLED=false` unless testing approved non-sensitive fixtures where **both** source and candidate reports explicitly carry external-processing approval (`SYNTHETIC_FIXTURE` or `MANUALLY_REVIEWED_NON_SENSITIVE`).
+5. Test direct synchronous duplicate comparison via `POST /ai/similarity` (requires explicit approval flags for both reports when `DUPLICATE_GEMINI_ENABLED=true`; otherwise retains local SHA-256 and text-similarity evidence for manual municipal review).

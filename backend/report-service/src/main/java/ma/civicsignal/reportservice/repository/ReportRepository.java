@@ -48,12 +48,57 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
             """, nativeQuery = true)
     List<Report> findWithinBounds(double west, double south, double east, double north, int limit);
 
+    // Internal duplicate candidate lookup using PostGIS GiST spatial index (reports_location_gist).
+    // Excludes self, REJECTED, and ordinarily RESOLVED reports; keeps category disagreements eligible;
+    // omits precise coordinates and citizen identities (user_id).
+    @Query(value = """
+            SELECT r.id AS "reportId",
+                   r.created_at AS "createdAt",
+                   r.embedding_ref AS "embeddingRef",
+                   r.status AS "status",
+                   r.category_code AS "categoryCode",
+                   r.citizen_category_code AS "citizenCategoryCode",
+                   r.description AS "description",
+                   public.ST_Distance(r.location, anchor.point) AS "distanceMeters"
+            FROM report.reports r
+            CROSS JOIN (
+                SELECT CAST(public.ST_SetSRID(public.ST_MakePoint(:longitude, :latitude), 4326)
+                            AS public.geography) AS point
+            ) anchor
+            WHERE public.ST_DWithin(r.location, anchor.point, :radiusMeters)
+              AND r.created_at >= :from AND r.created_at <= :to
+              AND r.id IS DISTINCT FROM :excludeId
+              AND r.status NOT IN ('REJECTED', 'RESOLVED')
+            ORDER BY "distanceMeters", r.created_at DESC, r.id
+            LIMIT :limit
+            """, nativeQuery = true)
+    List<DuplicateCandidateRow> findDuplicateCandidates(double latitude, double longitude, double radiusMeters,
+                                                        Instant from, Instant to, UUID excludeId, int limit);
+
     interface NearbyReport {
         UUID getReportId();
 
         double getDistanceMeters();
 
         Instant getCreatedAt();
+
+        String getEmbeddingRef();
+    }
+
+    interface DuplicateCandidateRow {
+        UUID getReportId();
+
+        double getDistanceMeters();
+
+        Instant getCreatedAt();
+
+        String getStatus();
+
+        String getCategoryCode();
+
+        String getCitizenCategoryCode();
+
+        String getDescription();
 
         String getEmbeddingRef();
     }

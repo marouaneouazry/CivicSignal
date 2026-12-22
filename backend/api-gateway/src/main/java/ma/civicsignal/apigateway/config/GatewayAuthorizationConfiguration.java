@@ -106,6 +106,7 @@ public class GatewayAuthorizationConfiguration {
                         .pathMatchers(PUT, "/api/categories/{id}").hasRole("ADMIN")
                         .pathMatchers(GET, "/api/workflow/pending-validation", "/api/stats/dashboard", "/api/departments").hasAnyRole("MANAGER", "ADMIN")
                         .pathMatchers(GET, "/api/workflow/cases").hasAnyRole("MANAGER", "ADMIN", "AGENT")
+                        .pathMatchers(GET, "/api/workflow/cases/{id}/duplicates").hasAnyRole("MANAGER", "ADMIN")
                         .pathMatchers(PUT, "/api/workflow/cases/{id}/validate").hasAnyRole("MANAGER", "ADMIN")
                         .pathMatchers(POST, "/api/workflow/cases/{id}/manual-review").hasAnyRole("MANAGER", "ADMIN")
                         .pathMatchers(POST, "/api/workflow/cases/{id}/assign", "/api/workflow/duplicates/{id}/merge", "/api/workflow/duplicates/{id}/dismiss").hasAnyRole("MANAGER", "ADMIN")

@@ -39,4 +39,22 @@ public final class WorkflowDtos {
     public record DashboardStats(java.util.Map<String,Long> totals, java.util.Map<String,Long> byStatus,
                                  java.util.Map<String,Long> byCategory, java.util.Map<String,Long> byDay) {}
     public record Page<T>(List<T> items, int page, int size, long totalItems, long totalPages) {}
+
+    public record DuplicateDecision(String reason, UUID canonicalReportId) {}
+    public record DuplicateResult(UUID id, String decision, UUID canonicalReportId, UUID mergedReportId,
+                                  String reviewStatus, UUID reviewedBy, OffsetDateTime reviewedAt, String reason) {}
+    public record DuplicateAuditEntry(UUID id, String decision, UUID canonicalReportId, UUID mergedReportId,
+                                      UUID reviewerId, String reason, OffsetDateTime reviewedAt) {}
+    public record DuplicateLinkView(UUID mergedReportId, UUID canonicalReportId, UUID duplicateCandidateId,
+                                    UUID linkedBy, OffsetDateTime linkedAt, String reason) {}
+    public record DuplicateCandidateView(UUID id, UUID sourceReportId, UUID candidateReportId, UUID otherReportId,
+                                         double distanceMeters, long timeDifferenceSeconds,
+                                         JsonNode categoryComparison, boolean exactImageMatch, int matchedHashCount,
+                                         JsonNode exactImageEvidence, String geminiAssessment, String geminiStatus,
+                                         JsonNode geminiEvidence, String modelVersion, OffsetDateTime detectedAt,
+                                         String reviewStatus, UUID canonicalReportId, UUID reviewedBy,
+                                         OffsetDateTime reviewedAt, String reviewReason,
+                                         List<DuplicateAuditEntry> auditHistory) {}
+    public record CaseDuplicatesResponse(UUID caseId, UUID reportId, DuplicateLinkView canonicalLink,
+                                         List<DuplicateCandidateView> candidates) {}
 }
