@@ -131,8 +131,17 @@ Executed separately in Marouane's local PowerShell environment with `GEMINI_API_
   - Non-identical positive pairs were constructed via deterministic crop/rotation/lighting transforms rather than independent multi-angle field photographs taken by different citizens.
   - Gemini output is an uncalibrated assisted assessment (`calibratedProbability: false`); municipal human review remains mandatory for all confirmations and dismissals.
 
-### 4. Hosted CI
-- Pending PR creation (will update with PR URL and live hosted CI run conclusions).
+### 4. Hosted CI (PR #73 — 10/10 PASS on commit `32c6770`)
+- `Angular build and unit tests`: `pass` (42 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51159292510/job/157999997715
+- `FastAPI checks and HTTP smoke test`: `pass` (25 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51159292474/job/157999997362
+- `contracts-and-broker`: `pass` (1 m 6 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51159292448/job/157999997288
+- `Maven / api-gateway`: `pass` (31 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51159292452/job/157999998822
+- `Maven / auth-service`: `pass` (1 m 12 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51159292452/job/157999998915
+- `Maven / eureka-server`: `pass` (16 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51159292452/job/157999998374
+- `Maven / notification-service`: `pass` (1 m 18 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51159292452/job/157999998770
+- `Maven / report-service`: `pass` (1 m 42 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51159292452/job/157999998711
+- `Maven / workflow-service`: `pass` (1 m 28 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51159292452/job/157999998663
+- `GitGuardian Security Checks`: `pass` (1 s)
 
 ## Security and privacy
 
