@@ -71,8 +71,17 @@ Verified against the running isolated Academic Demo (`cs-projection-f0cddae112ae
 - **Existing review decision preservation:** `3b61bb81-...` remained `RESOLVED` with its public resolution note intact.
 - **Headless Edge Municipal Dashboard Rendering & Restart Verification:** Verified before and after full `Academic-Demo.ps1 Restart` that DPAPI key reloads cleanly (`geminiEnabled=true`, `duplicateGeminiEnabled=true`), persisted Gemini severity/justification/intervention/MAD cost/duplicate comparison render in French, unapproved and legacy reports render clean French fallbacks with `0` exposed forbidden technical tokens (`GEMINI_ENABLED`, `GEMINI_API_KEY`, `DUPLICATE_GEMINI_ENABLED`), and the `RESOLVED` case remains intact.
 
-### 3. Hosted CI
-- Pending PR creation (will update once PR is opened and hosted CI completes).
+### 3. Hosted CI (PR #74 — 10/10 PASS on commit `801d846`)
+- `Angular build and unit tests`: `pass` (31 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51174650056/job/158053181575
+- `FastAPI checks and HTTP smoke test`: `pass` (24 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51174650043/job/158053181605
+- `contracts-and-broker`: `pass` (1 m 0 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51174650051/job/158053181580
+- `Maven / api-gateway`: `pass` (24 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51174650037/job/158053182423
+- `Maven / auth-service`: `pass` (1 m 22 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51174650037/job/158053182489
+- `Maven / eureka-server`: `pass` (14 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51174650037/job/158053182677
+- `Maven / notification-service`: `pass` (1 m 27 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51174650037/job/158053182468
+- `Maven / report-service`: `pass` (1 m 35 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51174650037/job/158053182359
+- `Maven / workflow-service`: `pass` (1 m 28 s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51174650037/job/158053181990
+- `GitGuardian Security Checks`: `pass` (1 s)
 
 ## Security and privacy
 
