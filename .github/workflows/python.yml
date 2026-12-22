@@ -31,6 +31,8 @@ jobs:
           python -m compileall -q app tests training
       - name: Dataset preparation unit tests
         run: python -m unittest discover -s tests -p test_dataset_prep.py -v
+      - name: Classification unit tests
+        run: python -m unittest discover -s tests -p test_classification.py -v
       - name: HTTP smoke test with Uvicorn
         env:
           AI_TEST_URL: http://127.0.0.1:18087

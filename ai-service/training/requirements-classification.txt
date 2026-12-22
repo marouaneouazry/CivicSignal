@@ -1,0 +1,12 @@
+# Offline PyTorch image classification training & export dependencies (Issue #20).
+# Kept strictly separate from ai-service/requirements.txt (FastAPI serving).
+# In Google Colab, torch and torchvision are preinstalled with CUDA; install the
+# remaining packages with `pip install -r requirements-classification.txt`.
+torch>=2.2,<3.0
+torchvision>=0.17,<1.0
+Pillow>=10.0,<12.0
+numpy>=1.26,<3.0
+matplotlib>=3.8,<4.0
+onnx>=1.16,<2.0
+onnxruntime>=1.18,<2.0
+tqdm>=4.66,<5.0

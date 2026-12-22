@@ -1,8 +1,53 @@
 # training
 
-Offline dataset preparation, future PyTorch training, and evaluation code for CivicSignal AI.
+Offline dataset preparation, PyTorch model training, evaluation, and ONNX export code for CivicSignal AI.
 
 This directory stays strictly separate from the FastAPI serving application (`ai-service/app`) and its runtime dependencies (`ai-service/requirements.txt`). Do not import from `ai-service/training` inside `ai-service/app`.
+
+## Issue #20 — Image classification (`EfficientNet-B0`)
+
+The `classification` package trains, evaluates, calibrates, and exports the 4-class urban incident classifier (`POTHOLE`, `WASTE`, `STREETLIGHT`, `OTHER`) on top of the verified Issue #19 `v2_1_clean` manifests:
+
+- **Training & export config:** [configs/efficientnet_b0_v1.json](classification/configs/efficientnet_b0_v1.json)
+- **Offline ML requirements:** [requirements-classification.txt](requirements-classification.txt)
+- **Step-by-step Colab GPU guide:** [CLASSIFICATION_GUIDE.md](docs/CLASSIFICATION_GUIDE.md)
+- **Colab GPU notebook:** [civicsignal_issue20_classification.ipynb](notebooks/civicsignal_issue20_classification.ipynb)
+
+### Quick CLI usage (from `ai-service/training`)
+
+```bash
+python -m pip install -r requirements-classification.txt
+
+# 1. Validate existing v2_1_clean split manifests read-only (zero leakage + train-only class weights)
+python -m classification validate-manifests \
+  --manifests-dir ../datasets/v2_1_clean \
+  --image-root ../datasets/raw \
+  --verify-decode
+
+# 2. Optional: stage only selected images to fast local Colab scratch storage
+python -m classification stage-data \
+  --manifests-dir ../datasets/v2_1_clean \
+  --raw-root ../datasets/raw \
+  --scratch-root /content/scratch_images
+
+# 3. Train two-stage EfficientNet-B0 (frozen -> fine-tune) with checkpointing/resume
+python -m classification train \
+  --manifests-dir ../datasets/v2_1_clean \
+  --image-root /content/scratch_images \
+  --artifact-dir ../models/classification/v1
+
+# 4. Tune temperature & confidence threshold on validation, then evaluate held-out test once
+python -m classification evaluate \
+  --manifests-dir ../datasets/v2_1_clean \
+  --image-root /content/scratch_images \
+  --artifact-dir ../models/classification/v1
+
+# 5. Export ONNX, verify PyTorch vs ONNX numerical parity, and write all 8 artifacts + MODEL_CARD.md
+python -m classification export \
+  --manifests-dir ../datasets/v2_1_clean \
+  --image-root /content/scratch_images \
+  --artifact-dir ../models/classification/v1
+```
 
 ## Issue #19 — Dataset preparation pipeline
 
@@ -57,6 +102,6 @@ python -m dataset_prep severity-merge \
 
 ### Policy reminders
 
-- `OTHER` is a **model-only** class, not a `Report` category (`report.categories`). It must never trigger automatic citizen report rejection; reports predicted as `OTHER` go to staff manual validation (`AWAITING_VALIDATION`).
+- `OTHER` is a **model-only** class, not a `Report` category (`report.categories`). It must never trigger automatic citizen report rejection; reports predicted as `OTHER` or below the validation-tuned confidence threshold go to staff manual validation (`AWAITING_VALIDATION`).
 - Source-generated severity labels are stored as `source_hint_unverified` and are **never** automatically promoted to human-verified ground truth.
 - Never commit raw images, private photos, credentials (`kaggle.json`, `ROBOFLOW_API_KEY`), generated datasets, or model weights.
