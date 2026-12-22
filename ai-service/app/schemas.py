@@ -1,13 +1,15 @@
-"""Pydantic schemas for CivicSignal internal AI classification HTTP endpoints."""
+"""Pydantic schemas for CivicSignal hybrid AI HTTP endpoints."""
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 CategoryCode = Literal["POTHOLE", "WASTE", "STREETLIGHT", "OTHER"]
+SeverityCode = Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"]
+ExternalApprovalBasis = Literal["SYNTHETIC_FIXTURE", "MANUALLY_REVIEWED_NON_SENSITIVE"]
 
 
 class ClassifyByKeysRequest(BaseModel):
@@ -23,6 +25,51 @@ class ClassifyByKeysRequest(BaseModel):
         max_length=5,
         description="1 to 5 unique private MinIO object keys for the report.",
     )
+    citizenCategoryCode: str | None = Field(default=None, max_length=64)
+    description: str | None = Field(default=None, max_length=1000)
+    includeSeverity: bool = False
+    includeCostEstimate: bool = False
+    externalProcessingApproved: bool = Field(
+        default=False,
+        description=(
+            "Explicit opt-in approval required before external Gemini processing (fail-closed default: false). "
+            "Approve only non-sensitive synthetic or manually reviewed fixtures."
+        ),
+    )
+    externalProcessingApprovalBasis: ExternalApprovalBasis | None = Field(
+        default=None,
+        description="Required when externalProcessingApproved=true: SYNTHETIC_FIXTURE or MANUALLY_REVIEWED_NON_SENSITIVE.",
+    )
+
+
+class SeverityAssessmentRequest(BaseModel):
+    """Internal request for optional Gemini-assisted severity & indicative MAD cost estimation."""
+
+    reportId: UUID | None = None
+    imageKeys: list[str] = Field(..., min_length=1, max_length=5)
+    predictedCategory: CategoryCode
+    classificationConfidence: float = Field(..., ge=0.0, le=1.0)
+    citizenCategoryCode: str | None = Field(default=None, max_length=64)
+    description: str | None = Field(default=None, max_length=1000)
+    includeCostEstimate: bool = True
+    externalProcessingApproved: bool = Field(
+        default=False,
+        description="Explicit opt-in approval required before external Gemini processing (fail-closed default: false).",
+    )
+    externalProcessingApprovalBasis: ExternalApprovalBasis | None = Field(
+        default=None,
+        description="Required when externalProcessingApproved=true: SYNTHETIC_FIXTURE or MANUALLY_REVIEWED_NON_SENSITIVE.",
+    )
+
+
+class CostEstimateRequest(BaseModel):
+    """Request for local indicative MAD repair cost estimation (API-CONTRACTS.md /ai/cost-estimate)."""
+
+    reportId: UUID | None = None
+    interventionType: str | None = Field(default=None, max_length=64)
+    categoryCode: CategoryCode | None = None
+    proposedMaterials: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
+    missingInformation: list[str] = Field(default_factory=list, max_length=15)
 
 
 class PredictedCategory(BaseModel):
@@ -30,12 +77,29 @@ class PredictedCategory(BaseModel):
     confidence: float = Field(..., ge=0.0, le=1.0)
 
 
+class PredictedSeverity(BaseModel):
+    level: SeverityCode
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    calibrated: bool = False
+    provider: str = "gemini"
+
+
+class CategoryDisagreement(BaseModel):
+    hasCitizenSelection: bool
+    citizenCategoryCode: str | None = None
+    predictedCategoryCode: CategoryCode
+    classificationConfidence: float = Field(..., ge=0.0, le=1.0)
+    disagreement: bool
+    disagreementType: Literal["NONE", "NO_CITIZEN_SELECTION", "MODEL_PREDICTED_OTHER", "CATEGORY_MISMATCH"]
+    meetsConfidenceThreshold: bool
+
+
 class SeverityFallback(BaseModel):
     """Contract-compatible manual-review fallback while Issue #21 severity estimation is separate."""
 
     available: Literal[False] = False
     status: Literal["MANUAL_REVIEW_REQUIRED"] = "MANUAL_REVIEW_REQUIRED"
-    reason: Literal["SEVERITY_MODEL_NOT_IMPLEMENTED"] = "SEVERITY_MODEL_NOT_IMPLEMENTED"
+    reason: str = "SEVERITY_MODEL_NOT_IMPLEMENTED"
     requiresManualReview: Literal[True] = True
 
 
@@ -70,9 +134,13 @@ class ClassifyResponse(BaseModel):
 
     reportId: str | None = None
     modelVersion: str
+    citizenCategoryCode: str | None = None
     predictedCategory: PredictedCategory
-    predictedSeverity: None = None
-    severityFallback: SeverityFallback
+    categoryDisagreement: CategoryDisagreement | None = None
+    predictedSeverity: PredictedSeverity | None = None
+    severityFallback: SeverityFallback | None = None
+    severityAssessment: dict[str, Any] | None = None
+    costEstimate: dict[str, Any] | None = None
     probabilities: dict[CategoryCode, float]
     routing: ClassificationRouting
     aggregationMethod: Literal["mean_calibrated_probabilities"] = "mean_calibrated_probabilities"
@@ -90,5 +158,7 @@ class ReadinessResponse(BaseModel):
     executionProvider: str
     graphOptimizationLevel: str
     checksumsVerified: bool
-    severityAvailable: Literal[False] = False
+    severityAvailable: bool = False
+    severityProvider: str = "none"
+    costCatalogVersion: str | None = None
     minioConfigured: bool

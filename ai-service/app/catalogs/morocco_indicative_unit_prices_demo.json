@@ -1,0 +1,177 @@
+{
+  "schema_version": "1.0.0",
+  "catalog_version": "ma-demo-synthetic-2026.1",
+  "currency": "MAD",
+  "catalog_type": "DEMONSTRATION_SYNTHETIC",
+  "authoritative_market_prices": false,
+  "approved_budget": false,
+  "disclaimer": "Synthetic demonstration unit-price ranges in MAD for PFA prototype review only. NOT authoritative Moroccan public procurement (BPU/CPS) market rates and NOT an approved municipal budget.",
+  "items": {
+    "asphalt_cold_mix_bag_25kg": {
+      "category": "materials",
+      "label": "Enrobé à froid (sac 25 kg)",
+      "unit": "bag",
+      "unit_price_min_mad": 65.0,
+      "unit_price_max_mad": 110.0
+    },
+    "hot_mix_asphalt_m2": {
+      "category": "materials",
+      "label": "Enrobé bitumineux à chaud (pose incluse matériaux)",
+      "unit": "m2",
+      "unit_price_min_mad": 220.0,
+      "unit_price_max_mad": 380.0
+    },
+    "bitumen_tack_coat_l": {
+      "category": "materials",
+      "label": "Émulsion de bitume / couche d'accrochage",
+      "unit": "liter",
+      "unit_price_min_mad": 18.0,
+      "unit_price_max_mad": 35.0
+    },
+    "base_gravel_m3": {
+      "category": "materials",
+      "label": "Tout-venant / grave concassée de réglage",
+      "unit": "m3",
+      "unit_price_min_mad": 180.0,
+      "unit_price_max_mad": 300.0
+    },
+    "heavy_duty_waste_bags": {
+      "category": "materials",
+      "label": "Sacs de collecte renforcés",
+      "unit": "unit",
+      "unit_price_min_mad": 4.0,
+      "unit_price_max_mad": 8.0
+    },
+    "hazardous_containment_kit": {
+      "category": "materials",
+      "label": "Kit confinement déchets dangereux / EPI",
+      "unit": "kit",
+      "unit_price_min_mad": 250.0,
+      "unit_price_max_mad": 500.0
+    },
+    "led_streetlight_luminaire": {
+      "category": "materials",
+      "label": "Luminaire LED d'éclairage public",
+      "unit": "unit",
+      "unit_price_min_mad": 900.0,
+      "unit_price_max_mad": 1800.0
+    },
+    "streetlight_pole_galvanized": {
+      "category": "materials",
+      "label": "Mât d'éclairage public galvanisé",
+      "unit": "unit",
+      "unit_price_min_mad": 3200.0,
+      "unit_price_max_mad": 6000.0
+    },
+    "electrical_cable_m": {
+      "category": "materials",
+      "label": "Câble électrique blindé U1000 R2V",
+      "unit": "m",
+      "unit_price_min_mad": 25.0,
+      "unit_price_max_mad": 55.0
+    },
+    "road_crew_hour": {
+      "category": "labor",
+      "label": "Main-d'œuvre équipe voirie (2 agents)",
+      "unit": "hour",
+      "unit_price_min_mad": 140.0,
+      "unit_price_max_mad": 240.0
+    },
+    "sanitation_crew_hour": {
+      "category": "labor",
+      "label": "Main-d'œuvre équipe propreté (2 agents)",
+      "unit": "hour",
+      "unit_price_min_mad": 110.0,
+      "unit_price_max_mad": 190.0
+    },
+    "electrician_crew_hour": {
+      "category": "labor",
+      "label": "Main-d'œuvre électricien habilité (2 agents)",
+      "unit": "hour",
+      "unit_price_min_mad": 180.0,
+      "unit_price_max_mad": 320.0
+    },
+    "plate_compactor_halfday": {
+      "category": "equipment",
+      "label": "Plaque vibrante / compacteur",
+      "unit": "half_day",
+      "unit_price_min_mad": 250.0,
+      "unit_price_max_mad": 450.0
+    },
+    "bucket_truck_hour": {
+      "category": "equipment",
+      "label": "Camion nacelle élévatrice",
+      "unit": "hour",
+      "unit_price_min_mad": 350.0,
+      "unit_price_max_mad": 600.0
+    },
+    "dump_truck_trip": {
+      "category": "transport",
+      "label": "Camion benne / évacuation gravats ou déchets",
+      "unit": "trip",
+      "unit_price_min_mad": 350.0,
+      "unit_price_max_mad": 700.0
+    },
+    "service_van_dispatch": {
+      "category": "transport",
+      "label": "Déplacement véhicule d'intervention et balisage",
+      "unit": "trip",
+      "unit_price_min_mad": 120.0,
+      "unit_price_max_mad": 250.0
+    }
+  },
+  "intervention_templates": {
+    "POTHOLE_PATCHING": {
+      "label": "Réparation localisée de nid-de-poule (enrobé à froid / rebouchage)",
+      "base_lines": [
+        { "item_code": "road_crew_hour", "qty_min": 1.0, "qty_max": 2.0, "assumption": "Équipe voirie 1 à 2 h (à confirmer sur site)" },
+        { "item_code": "plate_compactor_halfday", "qty_min": 0.5, "qty_max": 1.0, "assumption": "Compactage localisé" },
+        { "item_code": "service_van_dispatch", "qty_min": 1.0, "qty_max": 1.0, "assumption": "1 déplacement aller-retour avec signalisation" }
+      ],
+      "default_material": { "item_code": "asphalt_cold_mix_bag_25kg", "qty_min": 2.0, "qty_max": 5.0, "assumption": "Volume estimé sans mesure terrain (2 à 5 sacs)" }
+    },
+    "ROAD_RESURFACING": {
+      "label": "Reprise de chaussée en enrobé à chaud",
+      "base_lines": [
+        { "item_code": "road_crew_hour", "qty_min": 3.0, "qty_max": 6.0, "assumption": "Équipe voirie 3 à 6 h" },
+        { "item_code": "plate_compactor_halfday", "qty_min": 1.0, "qty_max": 2.0, "assumption": "Compactage mécanique" },
+        { "item_code": "dump_truck_trip", "qty_min": 1.0, "qty_max": 1.0, "assumption": "Évacuation déblais / approvisionnement" }
+      ],
+      "default_material": { "item_code": "hot_mix_asphalt_m2", "qty_min": 2.0, "qty_max": 6.0, "assumption": "Surface estimée 2 à 6 m² (mesure terrain obligatoire)" }
+    },
+    "WASTE_COLLECTION": {
+      "label": "Enlèvement de dépôt sauvage et nettoiement",
+      "base_lines": [
+        { "item_code": "sanitation_crew_hour", "qty_min": 1.0, "qty_max": 3.0, "assumption": "Équipe propreté 1 à 3 h" },
+        { "item_code": "dump_truck_trip", "qty_min": 1.0, "qty_max": 1.0, "assumption": "1 rotation camion benne vers décharge agréée" }
+      ],
+      "default_material": { "item_code": "heavy_duty_waste_bags", "qty_min": 5.0, "qty_max": 15.0, "assumption": "Volume indicatif estimé sur photo" }
+    },
+    "HAZARDOUS_WASTE_CLEARANCE": {
+      "label": "Traitement sécurisé de dépôt potentiellement dangereux",
+      "base_lines": [
+        { "item_code": "sanitation_crew_hour", "qty_min": 2.0, "qty_max": 4.0, "assumption": "Intervention sécurisée 2 à 4 h" },
+        { "item_code": "dump_truck_trip", "qty_min": 1.0, "qty_max": 2.0, "assumption": "Transport filière spécialisée (à confirmer)" }
+      ],
+      "default_material": { "item_code": "hazardous_containment_kit", "qty_min": 1.0, "qty_max": 2.0, "assumption": "Nature exacte des déchets à vérifier sur place" }
+    },
+    "STREETLIGHT_LAMP_REPAIR": {
+      "label": "Remplacement de luminaire / maintenance d'éclairage public",
+      "base_lines": [
+        { "item_code": "electrician_crew_hour", "qty_min": 1.0, "qty_max": 2.0, "assumption": "Intervention électricien 1 à 2 h" },
+        { "item_code": "bucket_truck_hour", "qty_min": 1.0, "qty_max": 2.0, "assumption": "Nacelle élévatrice" },
+        { "item_code": "service_van_dispatch", "qty_min": 1.0, "qty_max": 1.0, "assumption": "Déplacement et consignation électrique" }
+      ],
+      "default_material": { "item_code": "led_streetlight_luminaire", "qty_min": 1.0, "qty_max": 1.0, "assumption": "Diagnostic électrique requis sur site" }
+    },
+    "STREETLIGHT_POLE_REPLACEMENT": {
+      "label": "Remplacement de mât d'éclairage public endommagé",
+      "base_lines": [
+        { "item_code": "electrician_crew_hour", "qty_min": 3.0, "qty_max": 5.0, "assumption": "Dépose / pose mât et raccordement" },
+        { "item_code": "bucket_truck_hour", "qty_min": 2.0, "qty_max": 4.0, "assumption": "Nacelle / levage" },
+        { "item_code": "dump_truck_trip", "qty_min": 1.0, "qty_max": 1.0, "assumption": "Transport mât neuf et évacuation ancien mât" }
+      ],
+      "default_material": { "item_code": "streetlight_pole_galvanized", "qty_min": 1.0, "qty_max": 1.0, "assumption": "Vérification du massif béton et câble souterrain requise" }
+    }
+  }
+}
