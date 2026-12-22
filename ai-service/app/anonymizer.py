@@ -15,10 +15,18 @@ IMPORTANT PRIVACY LIMITATIONS:
 
 from __future__ import annotations
 
+import hashlib
 import io
+import json
+import logging
 import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Sequence
 
 from PIL import Image, ImageOps
+
+LOG = logging.getLogger("civicsignal.ai.privacy")
 
 ALLOWED_EXTERNAL_APPROVAL_BASES: frozenset[str] = frozenset(
     {
@@ -91,3 +99,105 @@ def sanitize_citizen_text(text: str | None, *, max_length: int = 600) -> str:
     if len(cleaned) > max_length:
         cleaned = cleaned[:max_length].rstrip() + "..."
     return cleaned
+
+
+def normalize_description_for_hash(text: str | None) -> str:
+    """Canonicalize report description whitespace before computing SHA-256."""
+    if not isinstance(text, str):
+        return ""
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def compute_description_sha256(text: str | None) -> str:
+    """Compute lowercase SHA-256 digest of a normalized description."""
+    normalized = normalize_description_for_hash(text)
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class ApprovedSyntheticFixtureEntry:
+    """One operator-approved non-sensitive synthetic fixture matching exact photo + description hashes."""
+
+    label: str
+    approval_basis: str
+    photo_sha256s: frozenset[str]
+    description_sha256: str
+
+
+class ApprovedSyntheticFixtureRegistry:
+    """Fail-closed operator manifest of explicitly approved non-sensitive synthetic demo fixtures.
+
+    Ordinary citizen submissions never match because BOTH every uploaded photograph SHA-256 AND
+    the exact normalized description SHA-256 must match an explicit operator-approved entry.
+    """
+
+    def __init__(self, entries: Sequence[ApprovedSyntheticFixtureEntry] = ()) -> None:
+        self._entries: tuple[ApprovedSyntheticFixtureEntry, ...] = tuple(entries)
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    @classmethod
+    def from_file(cls, path: Path | None) -> ApprovedSyntheticFixtureRegistry:
+        if path is None:
+            return cls()
+        if not path.is_file():
+            LOG.warning("Approved synthetic fixture manifest path not found; failing closed.")
+            return cls()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            LOG.warning("Failed to parse approved synthetic fixture manifest (%s); failing closed.", type(exc).__name__)
+            return cls()
+        if not isinstance(raw, dict) or not isinstance(raw.get("entries"), list):
+            LOG.warning("Approved synthetic fixture manifest has invalid structure; failing closed.")
+            return cls()
+
+        parsed: list[ApprovedSyntheticFixtureEntry] = []
+        for idx, item in enumerate(raw["entries"]):
+            if not isinstance(item, dict):
+                continue
+            basis = str(item.get("approvalBasis") or "").strip().upper()
+            if basis not in ALLOWED_EXTERNAL_APPROVAL_BASES:
+                continue
+            raw_photos = item.get("photoSha256s")
+            if not isinstance(raw_photos, list) or not raw_photos:
+                continue
+            clean_photos = frozenset(
+                str(h).strip().lower()
+                for h in raw_photos
+                if isinstance(h, str) and len(h.strip()) == 64
+            )
+            if not clean_photos:
+                continue
+            desc_hash = str(item.get("descriptionSha256") or "").strip().lower()
+            if len(desc_hash) != 64:
+                continue
+            label = str(item.get("label") or f"entry-{idx}").strip() or f"entry-{idx}"
+            parsed.append(
+                ApprovedSyntheticFixtureEntry(
+                    label=label,
+                    approval_basis=basis,
+                    photo_sha256s=clean_photos,
+                    description_sha256=desc_hash,
+                )
+            )
+        LOG.info("Loaded %d approved non-sensitive synthetic fixture manifest entries.", len(parsed))
+        return cls(parsed)
+
+    def match(self, photo_sha256s: Sequence[str], description: str | None) -> tuple[bool, str | None]:
+        """Return ``(True, approval_basis)`` iff every photo hash and the description hash match an approved entry."""
+        if not self._entries:
+            return False, None
+        clean_photos = [str(h).strip().lower() for h in photo_sha256s if isinstance(h, str) and h.strip()]
+        if not clean_photos:
+            return False, None
+        normalized_desc = normalize_description_for_hash(description)
+        if not normalized_desc:
+            return False, None
+        photo_set = frozenset(clean_photos)
+        desc_hash = hashlib.sha256(normalized_desc.encode("utf-8")).hexdigest()
+        for entry in self._entries:
+            if photo_set == entry.photo_sha256s and desc_hash == entry.description_sha256:
+                return True, entry.approval_basis
+        return False, None

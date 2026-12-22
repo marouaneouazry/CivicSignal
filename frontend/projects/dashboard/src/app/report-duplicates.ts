@@ -9,7 +9,7 @@ import {
   ReportDetail,
   errorText,
 } from './dashboard-api';
-import { reportDetailText } from './report-detail-text';
+import { isTechnicalFallbackText, reportDetailText } from './report-detail-text';
 import { ReportPhotoGallery } from './report-photo-gallery';
 
 @Component({
@@ -65,6 +65,33 @@ export class ReportDuplicates {
 
   reviewStatusLabel(status: string): string {
     return this.copy.reviewStatusLabels[status] || status;
+  }
+
+  duplicateExplanation(cand: DuplicateCandidate): string | null {
+    const status = (cand.geminiStatus || '').toUpperCase();
+    const raw = cand.geminiEvidence?.explanation;
+    if (status === 'ASSESSED' || (status === 'INSUFFICIENT_EVIDENCE' && raw && !isTechnicalFallbackText(raw))) {
+      return raw || null;
+    }
+    if (status === 'EXTERNAL_PROCESSING_NOT_APPROVED') return this.copy.fallbacks.privacyGate;
+    if (status === 'PROVIDER_DISABLED') return this.copy.fallbacks.providerDisabled;
+    if (raw && !isTechnicalFallbackText(raw)) return raw;
+    return cand.geminiEvidence ? this.copy.fallbacks.unavailable : null;
+  }
+
+  duplicateUncertainty(cand: DuplicateCandidate): string | null {
+    const status = (cand.geminiStatus || '').toUpperCase();
+    const raw = cand.geminiEvidence?.uncertaintyNotes;
+    if (status === 'ASSESSED' || status === 'INSUFFICIENT_EVIDENCE') {
+      return raw && !isTechnicalFallbackText(raw) ? raw : null;
+    }
+    return cand.geminiEvidence ? this.copy.fallbacks.uncertainty : null;
+  }
+
+  duplicateMissingInfo(cand: DuplicateCandidate): string[] {
+    const status = (cand.geminiStatus || '').toUpperCase();
+    if (status !== 'ASSESSED' && status !== 'INSUFFICIENT_EVIDENCE') return [];
+    return (cand.geminiEvidence?.missingInformation || []).filter(item => !!item && !isTechnicalFallbackText(item));
   }
 
   async inspectCandidate(candidateReportId: string): Promise<void> {

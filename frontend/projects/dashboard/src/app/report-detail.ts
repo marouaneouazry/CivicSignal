@@ -3,8 +3,8 @@ import { ActivatedRoute,RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { DashboardApi,CaseRow,ReportDetail,Category,Department,severities,priorities,statusLabel,severityLabel,errorText } from './dashboard-api';
-import { reportDetailText } from './report-detail-text';
+import { DashboardApi,CaseRow,ReportDetail,Category,Department,SeverityAssessment,CostEstimate,severities,priorities,statusLabel,severityLabel,errorText } from './dashboard-api';
+import { isTechnicalFallbackText, reportDetailText } from './report-detail-text';
 import { ReportComments } from './report-comments';
 import { ReportDuplicates } from './report-duplicates';
 import { ReportPhotoGallery } from './report-photo-gallery';
@@ -69,6 +69,34 @@ export class ReportDetailPage {
     if (analysis.categoryDisagreement) return analysis.categoryDisagreement.disagreement;
     const citizen = this.citizenCategoryCode();
     return !!citizen && citizen !== analysis.predictedCategory.code;
+  }
+  severityJustification(sa: SeverityAssessment): string | null {
+    const status = (sa.status || '').toUpperCase();
+    if (status === 'ASSESSED' || (status === 'UNAVAILABLE' && sa.justification && !isTechnicalFallbackText(sa.justification))) {
+      return sa.justification || null;
+    }
+    if (status === 'EXTERNAL_PROCESSING_NOT_APPROVED') return this.copy.analysis.fallbacks.privacyGate;
+    if (status === 'PROVIDER_DISABLED') return this.copy.analysis.fallbacks.providerDisabled;
+    if (status === 'PROVIDER_QUOTA_EXCEEDED') return this.copy.analysis.fallbacks.quotaExceeded;
+    if (status === 'PROVIDER_TIMEOUT') return this.copy.analysis.fallbacks.timeout;
+    if (sa.justification && !isTechnicalFallbackText(sa.justification)) return sa.justification;
+    return this.copy.analysis.fallbacks.unavailable;
+  }
+  severityUncertainty(sa: SeverityAssessment): string | null {
+    const status = (sa.status || '').toUpperCase();
+    if (status === 'ASSESSED' || status === 'UNAVAILABLE') {
+      if (sa.uncertaintyNotes && !isTechnicalFallbackText(sa.uncertaintyNotes)) return sa.uncertaintyNotes;
+      return status === 'UNAVAILABLE' ? this.copy.analysis.fallbacks.uncertainty : null;
+    }
+    return this.copy.analysis.fallbacks.uncertainty;
+  }
+  severityMissingInfo(sa: SeverityAssessment): string[] {
+    const status = (sa.status || '').toUpperCase();
+    if (status !== 'ASSESSED' && status !== 'UNAVAILABLE') return [];
+    return (sa.missingInformation || []).filter(item => !!item && !isTechnicalFallbackText(item));
+  }
+  costConfirmationItems(cost: CostEstimate): string[] {
+    return (cost.informationRequiringConfirmation || []).filter(item => !!item && !isTechnicalFallbackText(item));
   }
   selectDepartment(department: string) { this.department=department; this.agent=''; }
   assign(){

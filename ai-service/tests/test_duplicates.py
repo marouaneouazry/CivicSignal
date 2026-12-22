@@ -34,6 +34,7 @@ AI_SERVICE_ROOT = Path(__file__).resolve().parents[1]
 if str(AI_SERVICE_ROOT) not in sys.path:
     sys.path.insert(0, str(AI_SERVICE_ROOT))
 
+from app.anonymizer import ApprovedSyntheticFixtureRegistry, compute_description_sha256  # noqa: E402
 from app.cost_estimation import CostCatalog, LocalCostEstimator  # noqa: E402
 from app.duplicates import (  # noqa: E402
     DuplicateDetectionService,
@@ -531,6 +532,93 @@ class WorkerAndHttpDuplicateTests(unittest.TestCase):
                 self.assertTrue(body["exactImageMatch"])
                 self.assertEqual(body["geminiAssessment"], "LIKELY_DUPLICATE")
                 self.assertTrue(body["requiresManualReview"])
+
+    def test_duplicate_fallbacks_are_french_and_manifest_approves_only_dual_synthetic_pairs(self) -> None:
+        import hashlib
+
+        img_a = _make_solid_jpeg((210, 30, 30))
+        img_cit = _make_solid_jpeg((30, 30, 210))
+        desc_a = "Démo synthétique — Premier signalement."
+        desc_b = "Démo synthétique — Second signalement."
+
+        # Fallback text must be French without env var names
+        dis = GeminiDuplicateComparator(AISettings(duplicate_gemini_enabled=False)).compare(
+            source_images=[img_a], candidate_images=[img_a],
+            source_description=desc_a, candidate_description=desc_b,
+            source_category="POTHOLE", candidate_category="POTHOLE",
+            distance_meters=10.0, time_difference_seconds=300, exact_image_match=True,
+        )
+        self.assertNotIn("DUPLICATE_GEMINI_ENABLED", dis["explanation"])
+        self.assertNotIn("GEMINI_API_KEY", dis["explanation"])
+        self.assertIn("manuellement", dis["explanation"].lower())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest_path = Path(tmp) / "manifest.json"
+            h_a = hashlib.sha256(img_a).hexdigest()
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 1,
+                        "entries": [
+                            {"label": "a", "approvalBasis": "SYNTHETIC_FIXTURE", "photoSha256s": [h_a], "descriptionSha256": compute_description_sha256(desc_a)},
+                            {"label": "b", "approvalBasis": "SYNTHETIC_FIXTURE", "photoSha256s": [h_a], "descriptionSha256": compute_description_sha256(desc_b)},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            registry = ApprovedSyntheticFixtureRegistry.from_file(manifest_path)
+
+            src_rid = str(uuid.uuid4())
+            cand_ok_rid = str(uuid.uuid4())
+            cand_cit_rid = str(uuid.uuid4())
+            key_ok = f"reports/{cand_ok_rid}/{uuid.uuid4()}.jpg"
+            key_cit = f"reports/{cand_cit_rid}/{uuid.uuid4()}.jpg"
+            nearby = FakeNearbyReader(
+                [
+                    NearbyReportCandidate(
+                        report_id=cand_ok_rid, distance_meters=10.0, created_at="2026-12-22T18:00:00Z",
+                        status="AWAITING_VALIDATION", category_code="POTHOLE", description=desc_b, image_keys=(key_ok,),
+                    ),
+                    NearbyReportCandidate(
+                        report_id=cand_cit_rid, distance_meters=12.0, created_at="2026-12-22T18:00:00Z",
+                        status="AWAITING_VALIDATION", category_code="POTHOLE", description="Photo citoyenne privée", image_keys=(key_cit,),
+                    ),
+                ]
+            )
+            reader = FakePhotoReader({key_ok: (img_a, "image/jpeg"), key_cit: (img_cit, "image/jpeg")})
+            cfg = AISettings(
+                duplicate_detection_enabled=True,
+                duplicate_gemini_enabled=True,
+                gemini_api_key="dummy-key",
+                worker_allow_external_gemini=True,
+            )
+            calls = {"n": 0}
+
+            def fake_cmp(*_args: Any) -> str:
+                calls["n"] += 1
+                return _valid_dup_json("LIKELY_DUPLICATE", "Même nid-de-poule observé.")
+
+            svc = DuplicateDetectionService(
+                settings=cfg,
+                nearby_reader=nearby,
+                photo_reader=reader,
+                comparator=GeminiDuplicateComparator(cfg, generate_fn=fake_cmp),
+                approved_registry=registry,
+            )
+            res = svc.detect_for_report(
+                report_id=src_rid, latitude=33.57, longitude=-7.58, created_at="2026-12-22T18:10:00Z",
+                source_images=[img_a], source_description=desc_a,
+                source_citizen_category="POTHOLE", source_predicted_category="POTHOLE",
+                source_external_approved=True, source_approval_basis="SYNTHETIC_FIXTURE",
+            )
+            # Only the dual-approved synthetic pair calls Gemini; the citizen candidate fails closed!
+            self.assertEqual(calls["n"], 1)
+            by_cand = {c["candidateReportId"]: c for c in res["duplicateCandidates"]}
+            self.assertEqual(by_cand[cand_ok_rid]["geminiStatus"], "ASSESSED")
+            self.assertEqual(by_cand[cand_ok_rid]["geminiAssessment"], "LIKELY_DUPLICATE")
+            self.assertEqual(by_cand[cand_cit_rid]["geminiStatus"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+            self.assertIsNone(by_cand[cand_cit_rid]["geminiAssessment"])
 
 
 if __name__ == "__main__":

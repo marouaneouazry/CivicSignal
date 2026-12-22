@@ -100,8 +100,10 @@ class AISettings:
     worker_state_db: Path | None = None
     worker_job_timeout_seconds: float = 45.0
     # Fail-closed gate: async worker never sends citizen reports to external Gemini unless explicitly enabled
-    # AND the event itself carries explicit external-processing approval for a non-sensitive/reviewed fixture.
+    # AND the event itself carries explicit external-processing approval for a non-sensitive/reviewed fixture
+    # (or matches an operator-supplied cryptographic manifest of approved synthetic fixtures).
     worker_allow_external_gemini: bool = False
+    approved_synthetic_manifest_file: Path | None = None
 
     # Issue #22: Duplicate report detection (PostGIS nearby lookup + SHA-256 + optional Gemini multimodal comparison)
     # External Gemini duplicate comparison is DISABLED by default and enforces dual-report approval.
@@ -128,6 +130,9 @@ def load_settings() -> AISettings:
 
     raw_jwk_file = (os.environ.get("AI_WORKLOAD_PRIVATE_JWK_FILE") or "").strip()
     ai_workload_private_jwk_file: Path | None = Path(raw_jwk_file) if raw_jwk_file else None
+
+    raw_manifest = (os.environ.get("AI_APPROVED_SYNTHETIC_MANIFEST_FILE") or "").strip()
+    approved_synthetic_manifest_file: Path | None = Path(raw_manifest) if raw_manifest else None
 
     max_imgs = min(
         DEFAULT_MAX_IMAGES_PER_REQUEST,
@@ -170,6 +175,7 @@ def load_settings() -> AISettings:
         worker_state_db=worker_state_db,
         worker_job_timeout_seconds=_env_float("AI_WORKER_JOB_TIMEOUT_SECONDS", 45.0, minimum=5.0),
         worker_allow_external_gemini=_env_bool("AI_WORKER_ALLOW_EXTERNAL_GEMINI", False),
+        approved_synthetic_manifest_file=approved_synthetic_manifest_file,
         duplicate_detection_enabled=_env_bool("DUPLICATE_DETECTION_ENABLED", True),
         duplicate_radius_meters=min(5000.0, _env_float("DUPLICATE_RADIUS_METERS", 100.0, minimum=1.0)),
         duplicate_time_window_days=min(365, _env_int("DUPLICATE_TIME_WINDOW_DAYS", 30, minimum=1)),

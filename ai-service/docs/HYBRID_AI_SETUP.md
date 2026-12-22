@@ -115,5 +115,5 @@ To enable PostGIS candidate querying between `ai-service` and `report-service` l
    $env:AI_WORKLOAD_PUBLIC_JWK_FILE = "D:\CivicSignal\secrets\ai-workload-public.jwk.json"
    ```
 3. On `ai-service`, point `AI_REPORT_URL` at `report-service` (`http://127.0.0.1:8082`) and set `AI_WORKLOAD_PRIVATE_JWK_FILE`.
-4. Keep `DUPLICATE_GEMINI_ENABLED=false` unless testing approved non-sensitive fixtures where **both** source and candidate reports explicitly carry external-processing approval (`SYNTHETIC_FIXTURE` or `MANUALLY_REVIEWED_NON_SENSITIVE`).
+4. Keep `DUPLICATE_GEMINI_ENABLED=false` unless testing approved non-sensitive fixtures where **both** source and candidate reports explicitly carry external-processing approval (`SYNTHETIC_FIXTURE` or `MANUALLY_REVIEWED_NON_SENSITIVE`). For isolated academic demonstrations, operators may supply an ignored JSON manifest via `AI_APPROVED_SYNTHETIC_MANIFEST_FILE` (requiring exact photo SHA-256 and exact normalized description SHA-256 matches) alongside `AI_WORKER_ALLOW_EXTERNAL_GEMINI=true`; ordinary citizen submissions still fail closed and never leave the local host.
 5. Test direct synchronous duplicate comparison via `POST /ai/similarity` (requires explicit approval flags for both reports when `DUPLICATE_GEMINI_ENABLED=true`; otherwise retains local SHA-256 and text-similarity evidence for manual municipal review).

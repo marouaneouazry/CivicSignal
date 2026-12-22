@@ -304,4 +304,84 @@ describe('ReportDetailPage manual review', () => {
     await render(false);
     expect(fixture.nativeElement.querySelector('dashboard-report-duplicates')).toBeNull();
   });
+
+  it('sanitizes legacy English technical fallback strings into professional French without exposing env vars', async () => {
+    status = 'AWAITING_VALIDATION';
+    const apiMock = TestBed.inject(DashboardApi) as unknown as { cases: () => Promise<unknown> };
+    apiMock.cases = async () => ({
+      items: [{
+        detail: {
+          id: 'case-1', reportId: 'report-1', categoryCode: null, severity: null, priority: null, status,
+          analysis: {
+            predictedCategory: { code: 'POTHOLE', confidence: 1.0 },
+            predictedSeverity: null,
+            similarReports: [],
+            modelVersion: 'efficientnet_b0_cls_v1',
+            analysisDate: '2026-12-22T18:00:00Z',
+            citizenCategoryCode: 'POTHOLE',
+            severityAssessment: {
+              severity: null,
+              status: 'PROVIDER_DISABLED',
+              justification: 'Gemini severity provider is disabled (GEMINI_ENABLED=false).',
+              uncertaintyNotes: 'Severity could not be assessed automatically; manual municipal staff review is required.',
+              missingInformation: ['Enable GEMINI_ENABLED and configure GEMINI_API_KEY, or assess severity manually.'],
+              requiresManualReview: true,
+            },
+            costEstimate: {
+              available: false,
+              currency: 'MAD',
+              informationRequiringConfirmation: [
+                'Enable GEMINI_ENABLED and configure GEMINI_API_KEY, or assess severity manually.',
+                'Insufficient visual or measurement evidence to determine a concrete repair intervention; on-site inspection required.',
+              ],
+            },
+          },
+          validatedBy: null, validatedAt: null,
+        },
+        createdAt: '2026-12-22',
+      }],
+    });
+    request.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path.endsWith('/duplicates')) {
+        return {
+          caseId: 'case-1',
+          reportId: 'report-1',
+          candidates: [{
+            id: 'dup-legacy',
+            sourceReportId: 'report-1',
+            candidateReportId: 'report-2',
+            otherReportId: 'report-2',
+            distanceMeters: 10.0,
+            timeDifferenceSeconds: 300,
+            exactImageMatch: true,
+            matchedHashCount: 1,
+            geminiAssessment: null,
+            geminiStatus: 'PROVIDER_DISABLED',
+            geminiEvidence: {
+              explanation: 'External Gemini duplicate comparison is disabled (DUPLICATE_GEMINI_ENABLED=false).',
+              uncertaintyNotes: 'External multimodal comparison unavailable; review manually.',
+              missingInformation: ['External Gemini duplicate comparison is disabled (DUPLICATE_GEMINI_ENABLED=false).'],
+            },
+            modelVersion: 'local_postgis_sha256_v1',
+            detectedAt: '2026-12-22T18:00:00Z',
+            reviewStatus: 'PENDING_REVIEW',
+            auditHistory: [],
+          }],
+        };
+      }
+      if (method === 'GET') return { description: 'Nid-de-poule', latitude: 33.5, longitude: -7.5, attachments: [] };
+      return {};
+    });
+
+    await render(true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).not.toContain('GEMINI_ENABLED');
+    expect(text).not.toContain('GEMINI_API_KEY');
+    expect(text).not.toContain('DUPLICATE_GEMINI_ENABLED');
+    expect(text).not.toContain('Gemini severity provider is disabled');
+    expect(text).toContain('L’évaluation assistée de la gravité n’est pas activée pour ce signalement');
+    expect(text).toContain('L’analyse visuelle comparative externe n’est pas activée');
+  });
 });

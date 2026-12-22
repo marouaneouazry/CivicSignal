@@ -24,6 +24,7 @@ import base64
 import datetime as dt
 import hashlib
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -35,10 +36,13 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .anonymizer import (
     ALLOWED_EXTERNAL_APPROVAL_BASES,
+    ApprovedSyntheticFixtureRegistry,
     PRIVACY_LIMITATIONS_NOTICE,
     sanitize_citizen_text,
     strip_image_metadata_and_resize,
 )
+
+LOG = logging.getLogger("civicsignal.ai.duplicates")
 from .settings import AISettings
 from .severity import (
     GeminiEmptyResponseError,
@@ -76,7 +80,10 @@ STRICT SECURITY & POLICY RULES:
    - DIFFERENT_INCIDENT: Visual or environmental cues indicate two separate physical incidents or unrelated scenes.
    - INSUFFICIENT_EVIDENCE: Missing photos, blurry/dark imagery, or too little context to compare reliably.
 5. Never invent facts or measurements. Always list missing information and set requires_manual_review to true.
-6. Return ONLY valid JSON conforming strictly to the provided schema.
+6. Write all human-readable narrative fields (visible_similarities, visible_differences, environmental_context,
+   explanation, uncertainty_notes, missing_information) in clear, professional French for municipal staff,
+   while keeping the assessment field strictly in its exact schema enum values.
+7. Return ONLY valid JSON conforming strictly to the provided schema.
 """
 
 
@@ -453,11 +460,29 @@ def build_unavailable_duplicate_comparison(
     failure_stage: str | None = None,
     diagnostic_detail: str | None = None,
 ) -> dict[str, Any]:
-    """Return a contract-safe fallback preserving local geographic/hash evidence for manual review."""
+    """Return a contract-safe fallback in professional French preserving local geographic/hash evidence."""
+    diag_code = diagnostic_code or status
+    if status in {"PROVIDER_DISABLED", "EXTERNAL_PROCESSING_NOT_APPROVED"}:
+        LOG.info(
+            "Duplicate comparison fallback applied (status=%s, diagnosticCode=%s, failureStage=%s, model=%s)",
+            status,
+            diag_code,
+            failure_stage,
+            model,
+        )
+    else:
+        LOG.warning(
+            "Duplicate comparison unavailable (status=%s, diagnosticCode=%s, failureStage=%s, model=%s, detail=%s)",
+            status,
+            diag_code,
+            failure_stage,
+            model,
+            diagnostic_detail or "none",
+        )
     return {
         "assessment": None,
         "status": status,
-        "diagnosticCode": diagnostic_code or status,
+        "diagnosticCode": diag_code,
         "failureStage": failure_stage,
         "diagnosticDetail": diagnostic_detail,
         "provider": provider,
@@ -472,7 +497,7 @@ def build_unavailable_duplicate_comparison(
         "visibleDifferences": [],
         "environmentalContext": [],
         "explanation": reason,
-        "uncertaintyNotes": "External multimodal comparison unavailable; review local distance, time, and exact-image evidence manually.",
+        "uncertaintyNotes": "Comparaison visuelle externe indisponible ; veuillez examiner manuellement la proximité géographique, l’écart temporel et les photos.",
         "missingInformation": [reason],
         "requiresManualReview": True,
     }
@@ -581,7 +606,7 @@ class GeminiDuplicateComparator:
                 status="PROVIDER_DISABLED",
                 diagnostic_code="PROVIDER_DISABLED",
                 failure_stage="configuration",
-                reason="External Gemini duplicate comparison is disabled (DUPLICATE_GEMINI_ENABLED=false).",
+                reason="L’analyse visuelle comparative externe n’est pas activée sur cet environnement. Vérifiez les indices locaux manuellement.",
                 model=self._settings.gemini_model,
                 source_approved=False,
                 candidate_approved=False,
@@ -591,7 +616,7 @@ class GeminiDuplicateComparator:
                 status="PROVIDER_DISABLED",
                 diagnostic_code="PROVIDER_DISABLED",
                 failure_stage="configuration",
-                reason="Gemini API key is not configured (GEMINI_API_KEY is empty).",
+                reason="L’analyse visuelle comparative externe n’est pas configurée sur cet environnement. Vérifiez les indices locaux manuellement.",
                 model=self._settings.gemini_model,
                 source_approved=False,
                 candidate_approved=False,
@@ -608,8 +633,8 @@ class GeminiDuplicateComparator:
                 diagnostic_code="EXTERNAL_PROCESSING_NOT_APPROVED",
                 failure_stage="privacy_gate",
                 reason=(
-                    "External Gemini duplicate comparison was skipped (fail-closed privacy gate): "
-                    "both the source report and candidate report require explicit non-sensitive approval."
+                    "Par mesure de confidentialité, la comparaison visuelle externe n’a pas été effectuée pour cette paire. "
+                    "Vérifiez les indices locaux (distance, date et photo) manuellement."
                 ),
                 model=self._settings.gemini_model,
                 source_approved=src_ok,
@@ -634,9 +659,9 @@ class GeminiDuplicateComparator:
                 "visibleSimilarities": [],
                 "visibleDifferences": [],
                 "environmentalContext": [],
-                "explanation": "One or both reports lack valid photographs for visual multimodal comparison.",
-                "uncertaintyNotes": "Review local geographic proximity and descriptions manually.",
-                "missingInformation": ["Authorized photographs required for both reports."],
+                "explanation": "L’un des signalements ne dispose pas de photographie exploitable pour une comparaison visuelle.",
+                "uncertaintyNotes": "Veuillez examiner manuellement la proximité géographique et les descriptions.",
+                "missingInformation": ["Des photographies valides sont nécessaires pour les deux signalements."],
                 "requiresManualReview": True,
             }
 
@@ -654,7 +679,7 @@ class GeminiDuplicateComparator:
                 status="PROVIDER_ERROR",
                 diagnostic_code="IMAGE_PREPROCESS_ERROR",
                 failure_stage="image_preprocessing",
-                reason="Failed to pre-process report images before external duplicate comparison.",
+                reason="Impossible de préparer les photographies pour la comparaison visuelle. Vérifiez les indices locaux manuellement.",
                 model=self._settings.gemini_model,
                 source_approved=True,
                 candidate_approved=True,
@@ -689,7 +714,7 @@ class GeminiDuplicateComparator:
                     status="INVALID_SCHEMA",
                     diagnostic_code="SDK_SCHEMA_CONVERSION_ERROR",
                     failure_stage="request_schema",
-                    reason="Internal duplicate structured-output schema conversion failed before calling Gemini.",
+                    reason="L’analyse visuelle comparative est momentanément indisponible. Vérifiez les indices locaux manuellement.",
                     model=self._settings.gemini_model,
                     source_approved=True,
                     candidate_approved=True,
@@ -699,7 +724,7 @@ class GeminiDuplicateComparator:
                     status="EMPTY_RESPONSE",
                     diagnostic_code="EMPTY_RESPONSE",
                     failure_stage="response_extraction",
-                    reason="External duplicate comparator returned an empty response.",
+                    reason="L’analyse visuelle comparative n’a renvoyé aucun résultat exploitable. Vérifiez les indices locaux manuellement.",
                     model=self._settings.gemini_model,
                     source_approved=True,
                     candidate_approved=True,
@@ -723,7 +748,7 @@ class GeminiDuplicateComparator:
                 status="EMPTY_RESPONSE",
                 diagnostic_code="EMPTY_RESPONSE",
                 failure_stage="response_extraction",
-                reason="External duplicate comparator returned an empty response.",
+                reason="L’analyse visuelle comparative n’a renvoyé aucun résultat exploitable. Vérifiez les indices locaux manuellement.",
                 model=self._settings.gemini_model,
                 source_approved=True,
                 candidate_approved=True,
@@ -737,7 +762,7 @@ class GeminiDuplicateComparator:
                 status="MALFORMED_JSON",
                 diagnostic_code="MALFORMED_JSON",
                 failure_stage="json_parsing",
-                reason="External duplicate comparator returned invalid JSON.",
+                reason="L’analyse visuelle comparative n’a pas produit une réponse exploitable. Vérifiez les indices locaux manuellement.",
                 model=self._settings.gemini_model,
                 source_approved=True,
                 candidate_approved=True,
@@ -748,7 +773,7 @@ class GeminiDuplicateComparator:
                 status="MALFORMED_JSON",
                 diagnostic_code="MALFORMED_JSON",
                 failure_stage="json_parsing",
-                reason="External duplicate comparator returned non-object JSON.",
+                reason="L’analyse visuelle comparative n’a pas produit une réponse exploitable. Vérifiez les indices locaux manuellement.",
                 model=self._settings.gemini_model,
                 source_approved=True,
                 candidate_approved=True,
@@ -762,7 +787,7 @@ class GeminiDuplicateComparator:
                 diagnostic_code="PYDANTIC_VALIDATION_FAILED",
                 failure_stage="local_validation",
                 diagnostic_detail=_summarize_validation_error(exc),
-                reason="External duplicate comparator JSON failed strict local schema validation.",
+                reason="L’analyse visuelle comparative n’a pas pu être validée. Vérifiez les indices locaux manuellement.",
                 model=self._settings.gemini_model,
                 source_approved=True,
                 candidate_approved=True,
@@ -802,11 +827,13 @@ class DuplicateDetectionService:
         nearby_reader: NearbyCandidateReader,
         photo_reader: PhotoObjectReader,
         comparator: GeminiDuplicateComparator,
+        approved_registry: ApprovedSyntheticFixtureRegistry | None = None,
     ) -> None:
         self._settings = settings
         self._nearby = nearby_reader
         self._photos = photo_reader
         self._comparator = comparator
+        self._approved_registry = approved_registry
 
     def detect_for_report(
         self,
@@ -882,6 +909,15 @@ class DuplicateDetectionService:
             hash_evidence = compare_exact_image_hashes(source_hashes, cand_hashes)
             text_sim = compute_text_jaccard_similarity(source_description, cand.description)
 
+            cand_approved = bool(cand.external_processing_approved)
+            cand_basis = cand.external_approval_basis
+            if (
+                not cand_approved
+                and self._settings.worker_allow_external_gemini
+                and self._approved_registry is not None
+            ):
+                cand_approved, cand_basis = self._approved_registry.match(cand_hashes, cand.description)
+
             gemini_cmp = self._comparator.compare(
                 source_images=source_images,
                 candidate_images=cand_images,
@@ -894,8 +930,8 @@ class DuplicateDetectionService:
                 exact_image_match=hash_evidence["exactImageMatch"],
                 source_external_approved=source_external_approved,
                 source_approval_basis=source_approval_basis,
-                candidate_external_approved=cand.external_processing_approved,
-                candidate_approval_basis=cand.external_approval_basis,
+                candidate_external_approved=cand_approved,
+                candidate_approval_basis=cand_basis,
             )
 
             assessment = gemini_cmp.get("assessment")
