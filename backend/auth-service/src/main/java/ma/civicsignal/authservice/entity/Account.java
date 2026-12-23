@@ -101,6 +101,10 @@ public class Account {
         this.enabled = enabled;
     }
 
+    public void updatePasswordHash(String passwordHash) {
+        this.passwordHash = passwordHash;
+    }
+
     public UUID getId() {
         return id;
     }
@@ -131,6 +135,10 @@ public class Account {
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
     }
 
     public Set<Role> getRoles() {

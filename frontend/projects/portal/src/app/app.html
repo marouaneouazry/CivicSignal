@@ -6,9 +6,18 @@
       <a routerLink="/mes-signalements" routerLinkActive="active">Mes signalements</a>
     </nav>
     <div class="actions">
-      @if (session.user() || signingOut() || logoutFailed()) {
+      @if (session.user(); as user) {
+        <cs-account-menu
+          [firstName]="user.firstName"
+          [lastName]="user.lastName"
+          [roles]="user.roles"
+          [signingOut]="signingOut()"
+          [logoutFailed]="logoutFailed()"
+          (signOut)="signOut()"
+        />
+      } @else if (signingOut() || logoutFailed()) {
         <button mat-button type="button" [disabled]="signingOut()" (click)="signOut()">
-          {{ logoutFailed() ? 'Réessayer la déconnexion' : 'Se déconnecter' }}
+          {{ logoutFailed() ? 'Réessayer la déconnexion' : 'Déconnexion…' }}
         </button>
       } @else {
         <a mat-button routerLink="/connexion">Connexion</a>

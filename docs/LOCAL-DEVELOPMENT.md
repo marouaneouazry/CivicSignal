@@ -31,6 +31,7 @@ Run commands in PowerShell 7 from the repository root (`D:\Dev\CivicSignal`). Us
 | PostgreSQL / PostGIS | `127.0.0.1:5432` | Docker Compose |
 | RabbitMQ AMQP / Management | `127.0.0.1:5672` / `http://localhost:15672` | Docker Compose |
 | MinIO S3 / Console | `127.0.0.1:9000` / `http://localhost:9001` | Docker Compose |
+| Mailpit SMTP / Web UI | `127.0.0.1:1025` / `http://localhost:8025` | Docker Compose |
 
 Open the Angular UIs on **`localhost`** (`http://localhost:4200`, `http://localhost:4201`) so the standard loopback API Gateway origins match.
 
@@ -127,3 +128,13 @@ pwsh -NoProfile -File .\infrastructure\local-dev\Restart.ps1 -Rebuild      # For
 - **Gemini unavailable:** Run `Status.ps1` to verify `envEnabled` and `keySet` (without exposing the key). Local classification, maps, workflow validation, and notifications continue to work even when Gemini is disabled or unavailable.
 - **MinIO policy mismatch:** `provision_minio.py` enforces `report-photos` (`GetObject`/`PutObject`/`DeleteObject` on `reports/*`) for `REPORT_PHOTO_ACCESS_KEY` and read-only `ai-photos-readonly` (`GetObject` only on `reports/*`) for `AI_MINIO_ACCESS_KEY`.
 - **Logs and worker ledger:** Check `.local-dev/*.log`, `.local-dev/*-error.log`, and `.local-dev/ai-worker.sqlite3`. Keep `.env` and `.local-dev/` out of Git.
+
+## Testing password recovery locally (Mailpit)
+
+`Start.ps1` starts a local **Mailpit** container (`127.0.0.1:1025` for SMTP, **`http://localhost:8025`** for the Web UI) alongside PostgreSQL, RabbitMQ, and MinIO without touching existing volumes or queues. By default in local development, `Applications.ps1` configures `auth-service` with `AUTH_EMAIL_ENABLED=true`, `SMTP_HOST=127.0.0.1`, `SMTP_PORT=1025`, `SMTP_FROM=no-reply@civicsignal.local`, `AUTH_PORTAL_BASE_URL=http://localhost:4200`, `AUTH_DASHBOARD_BASE_URL=http://localhost:4201`, and `AUTH_PASSWORD_RESET_EXPIRY_MINUTES=30` (override any of these in root `.env`).
+
+To demonstrate or verify password recovery locally:
+1. Open **« Mot de passe oublié ? »** from `http://localhost:4200/connexion` (citizen) or `http://localhost:4201/connexion` (municipal staff) and submit the account's email address.
+2. Open **`http://localhost:8025`** in your browser to inspect the captured French CivicSignal password recovery email (no real external emails are sent).
+3. Click the reset link in the email (`http://localhost:4200/reinitialiser-mot-de-passe?token=...` for citizens or `http://localhost:4201/reinitialiser-mot-de-passe?token=...` for staff), enter a new password (12–72 characters), and sign in with the new password.
+4. Re-opening the same reset link confirms single-use enforcement (*« Ce lien de réinitialisation est invalide, déjà utilisé ou a expiré. »*).

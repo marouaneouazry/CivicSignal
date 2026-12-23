@@ -1,5 +1,6 @@
 package ma.civicsignal.authservice.service;
 
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -9,6 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import ma.civicsignal.authservice.config.AuthProperties;
+import ma.civicsignal.authservice.dto.AccountDtos;
 import ma.civicsignal.authservice.dto.Credentials;
 import ma.civicsignal.authservice.dto.RegisterRequest;
 import ma.civicsignal.authservice.dto.SessionResponse;
@@ -25,6 +27,7 @@ import ma.civicsignal.authservice.security.AccessTokenIssuer;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseCookie;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -41,17 +44,20 @@ public class AuthService {
     private final PasswordEncoder passwords;
     private final AccessTokenIssuer accessTokens;
     private final AuthProperties properties;
+    private final JdbcTemplate db;
     private final Clock clock;
     private final String missingAccountHash;
 
     public AuthService(AccountRepository accounts, RoleRepository roles, RefreshTokenRepository refreshTokens,
-                       PasswordEncoder passwords, AccessTokenIssuer accessTokens, AuthProperties properties, Clock clock) {
+                       PasswordEncoder passwords, AccessTokenIssuer accessTokens, AuthProperties properties,
+                       JdbcTemplate db, Clock clock) {
         this.accounts = accounts;
         this.roles = roles;
         this.refreshTokens = refreshTokens;
         this.passwords = passwords;
         this.accessTokens = accessTokens;
         this.properties = properties;
+        this.db = db;
         this.clock = clock;
         this.missingAccountHash = passwords.encode(OpaqueToken.generate());
     }
@@ -82,10 +88,46 @@ public class AuthService {
         return userResponse(account);
     }
 
+    @Transactional
+    public UserResponse updateProfile(UUID accountId, AccountDtos.ProfileUpdateRequest request) {
+        var account = accounts.findLockedById(accountId)
+                .orElseThrow(() -> new AuthFailure(AuthFailure.Reason.ACCOUNT_NOT_FOUND));
+        if (!account.isEnabled()) {
+            throw new AuthFailure(AuthFailure.Reason.FORBIDDEN);
+        }
+        account.updateProfile(request.firstName(), request.lastName(), request.phone());
+        accounts.saveAndFlush(account);
+        return userResponse(account);
+    }
+
+    @Transactional
+    public void changePassword(UUID accountId, AccountDtos.ChangePasswordRequest request) {
+        var account = accounts.findLockedById(accountId)
+                .orElseThrow(() -> new AuthFailure(AuthFailure.Reason.ACCOUNT_NOT_FOUND));
+        if (!account.isEnabled()) {
+            throw new AuthFailure(AuthFailure.Reason.FORBIDDEN);
+        }
+        if (!passwords.matches(request.currentPassword(), account.getPasswordHash())) {
+            throw new AuthFailure(AuthFailure.Reason.INVALID_CURRENT_PASSWORD);
+        }
+        if (passwords.matches(request.newPassword(), account.getPasswordHash())) {
+            throw new AuthFailure(AuthFailure.Reason.PASSWORD_UNCHANGED);
+        }
+        Instant now = now();
+        account.updatePasswordHash(passwords.encode(request.newPassword()));
+        accounts.saveAndFlush(account);
+        refreshTokens.revokeAllSessions(account.getId(), now);
+        db.update("""
+                UPDATE password_reset_tokens
+                SET revoked_at = GREATEST(created_at, ?)
+                WHERE user_id = ? AND used_at IS NULL AND revoked_at IS NULL
+                """, Timestamp.from(now), account.getId());
+    }
+
     private UserResponse userResponse(Account account) {
         List<RoleName> assigned = account.getRoles().stream().map(Role::getName).sorted().toList();
         return new UserResponse(account.getId(), account.getEmail(), account.getFirstName(), account.getLastName(),
-                account.getPhone(), account.isEnabled(), assigned);
+                account.getPhone(), account.isEnabled(), assigned, account.getDepartmentId(), account.getCreatedAt());
     }
 
     @Transactional

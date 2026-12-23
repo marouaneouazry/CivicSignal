@@ -2,12 +2,13 @@ import { Component, effect, inject, signal } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { AccountMenuComponent } from 'shared';
 import { protectedDestination } from './portal-auth';
 import { PortalSession } from './portal-session';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatButtonModule, MatIconModule],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MatButtonModule, MatIconModule, AccountMenuComponent],
   templateUrl: './app.html',
 })
 export class App {

@@ -201,7 +201,20 @@ class GatewayAuthorizationTest {
             assertDenied(send(http, request(gateway, "/api/reports/ai-processing-policy", null)), 401);
             assertThat(send(http, request(gateway, "/api/reports/ai-processing-policy", citizen)).statusCode()).isEqualTo(204);
 
-            assertThat(forwarded).hasValue(24);
+            // Account management & public password recovery routes
+            assertDenied(send(http, request(gateway, "/api/users/me", null).PUT(HttpRequest.BodyPublishers.noBody())), 401);
+            assertDenied(send(http, request(gateway, "/api/users/me/password", null).POST(HttpRequest.BodyPublishers.noBody())), 401);
+            assertThat(send(http, request(gateway, "/api/users/me", citizen).PUT(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, "/api/users/me/password", manager).POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, "/api/auth/password-reset/request", null).POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, "/api/auth/password-reset/validate", expired).POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, "/api/auth/password-reset/confirm", null).POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+
+            assertDenied(send(http, request(gateway, "/api/departments/my", citizen)), 403);
+            assertThat(send(http, request(gateway, "/api/departments/my", agent)).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, "/api/departments/my", manager)).statusCode()).isEqualTo(204);
+
+            assertThat(forwarded).hasValue(31);
         } finally {
             upstream.stop(0);
         }

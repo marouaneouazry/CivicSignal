@@ -30,6 +30,12 @@ civicsignal:
     audience: ${AUTH_JWT_AUDIENCE:civicsignal-api}
     allowed-origins: ${AUTH_ALLOWED_ORIGINS:http://localhost:4200,http://localhost:4201}
     secure-cookie: ${AUTH_REFRESH_COOKIE_SECURE:true}
+  password-reset:
+    expiry-minutes: ${AUTH_PASSWORD_RESET_EXPIRY_MINUTES:30}
+    portal-base-url: ${AUTH_PORTAL_BASE_URL:http://localhost:4200}
+    dashboard-base-url: ${AUTH_DASHBOARD_BASE_URL:http://localhost:4201}
+  email:
+    enabled: ${AUTH_EMAIL_ENABLED:false}
 eureka:
   client:
     service-url:

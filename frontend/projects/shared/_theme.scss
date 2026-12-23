@@ -36,4 +36,112 @@ a[mat-flat-button], button[mat-flat-button] { background: var(--teal); color: wh
 .pill[data-tone='warning'] { background: #fff0d3; color: #79550c; }
 .pill[data-tone='info'] { background: #e3effa; color: #2a527c; }
 .notice { background: #e9f5f3; border-left: 3px solid var(--teal); color: #235752; padding: 12px 15px; border-radius: 5px; }
+.notice--error { background: #fdf1f1; border-left-color: #b43c3c; color: #7a2424; }
+.notice--success { background: #eaf6ef; border-left-color: #19744d; color: #164f36; }
 mat-form-field { width: 100%; }
+
+/* Account navigation menu (shared between Citizen Portal and Municipal Dashboard) */
+.cs-account-menu { position: relative; display: inline-flex; align-items: center; }
+.cs-account-trigger {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 4px 10px 4px 5px; min-height: 42px;
+  background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 999px;
+  font: 580 0.9rem/1.2 inherit; cursor: pointer; max-width: 240px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.cs-account-trigger:hover { border-color: var(--teal); background: #f8fbfb; }
+.cs-account-trigger:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.cs-account-trigger-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-account-trigger-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-account-chevron { font-size: 18px; width: 18px; height: 18px; color: var(--muted); flex: none; }
+.cs-avatar {
+  display: inline-grid; place-items: center; flex: none;
+  width: 32px; height: 32px; border-radius: 50%;
+  background: #dff2ef; color: #076b62; border: 1px solid #bfe3dd;
+  font-size: 0.78rem; font-weight: 750; letter-spacing: 0.03em;
+}
+.cs-avatar--sm { width: 36px; height: 36px; font-size: 0.84rem; }
+.cs-avatar--lg { width: 56px; height: 56px; font-size: 1.25rem; }
+.cs-account-dropdown {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 1200;
+  width: min(268px, calc(100vw - 24px));
+  background: #fff; border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(18, 42, 62, 0.12);
+  padding: 6px;
+}
+.cs-account-dropdown-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 10px 12px; border-bottom: 1px solid var(--line); margin-bottom: 4px;
+}
+.cs-account-dropdown-meta { min-width: 0; display: grid; gap: 2px; }
+.cs-account-dropdown-name {
+  font-size: 0.92rem; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cs-account-dropdown-role { font-size: 0.78rem; color: var(--muted); font-weight: 500; }
+.cs-account-dropdown-group { display: grid; gap: 2px; }
+.cs-account-dropdown-divider { height: 1px; background: var(--line); margin: 4px 2px; }
+.cs-account-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 10px; border: 0; border-radius: 8px; background: transparent;
+  color: var(--ink); font: 500 0.89rem/1.3 inherit; text-align: left; cursor: pointer;
+}
+.cs-account-item mat-icon { font-size: 19px; width: 19px; height: 19px; color: var(--muted); flex: none; }
+.cs-account-item:hover, .cs-account-item:focus-visible { background: #eff6f6; color: var(--navy); outline: none; }
+.cs-account-item:focus-visible { box-shadow: inset 0 0 0 2px var(--teal); }
+.cs-account-item--danger { color: #8c2b2b; }
+.cs-account-item--danger mat-icon { color: #8c2b2b; }
+.cs-account-item--danger:hover, .cs-account-item--danger:focus-visible { background: #fdf1f1; color: #751f1f; }
+
+/* Account profile & password settings layout (restrained municipal design) */
+.cs-profile-shell { max-width: 840px; display: grid; gap: 20px; }
+.cs-profile-header {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 20px 24px;
+}
+.cs-profile-identity { display: grid; gap: 4px; min-width: 0; }
+.cs-profile-identity h1 { font-size: clamp(1.35rem, 2.5vw, 1.75rem); letter-spacing: -0.025em; }
+.cs-profile-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 0.86rem; color: var(--muted); }
+.cs-settings-card {
+  background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 24px;
+  display: grid; gap: 18px;
+}
+.cs-settings-head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;
+  padding-bottom: 14px; border-bottom: 1px solid var(--line);
+}
+.cs-settings-head h2 { font-size: 1.15rem; letter-spacing: -0.02em; }
+.cs-settings-head p { font-size: 0.88rem; color: var(--muted); margin-top: 4px; }
+.cs-info-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin: 0;
+}
+.cs-info-item { display: grid; gap: 3px; min-width: 0; }
+.cs-info-item dt { font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.cs-info-item dd { margin: 0; font-size: 0.95rem; font-weight: 560; color: var(--ink); overflow-wrap: anywhere; }
+.cs-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.cs-form-full { grid-column: 1 / -1; }
+.cs-field-hint { font-size: 0.8rem; color: var(--muted); font-weight: 400; }
+.cs-field-error { font-size: 0.82rem; color: #963333; font-weight: 500; }
+.cs-password-input-row { display: flex; align-items: stretch; gap: 6px; }
+.cs-password-input-row input { flex: 1; min-width: 0; }
+.cs-password-toggle {
+  display: inline-grid; place-items: center; flex: none;
+  min-width: 42px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--muted); cursor: pointer;
+}
+.cs-password-toggle:hover { border-color: var(--teal); color: var(--ink); }
+.cs-policy-list {
+  list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; font-size: 0.83rem; color: var(--muted);
+}
+.cs-policy-list li { display: flex; align-items: center; gap: 6px; }
+.cs-policy-list li.met { color: #166544; }
+.cs-policy-list mat-icon { font-size: 16px; width: 16px; height: 16px; }
+.cs-auth-links { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 16px; font-size: 0.9rem; }
+.cs-recovery-card { max-width: 460px; margin: 6vh auto; }
+.cs-recovery-card h1 { font-size: clamp(1.45rem, 2.5vw, 1.8rem); letter-spacing: -0.025em; }
+@media (max-width: 620px) {
+  .cs-account-trigger-text { display: none; }
+  .cs-account-trigger { padding: 3px 6px 3px 3px; }
+  .cs-profile-header, .cs-settings-card { padding: 16px; }
+  .cs-info-grid, .cs-form-grid { grid-template-columns: 1fr; }
+}

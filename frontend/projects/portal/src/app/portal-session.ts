@@ -12,12 +12,16 @@ export const PORTAL_API = new InjectionToken<string>('Citizen Gateway URL', {
   },
 });
 
-interface Citizen {
+export interface Citizen {
   id: string;
+  email?: string;
   firstName: string;
   lastName: string;
+  phone?: string | null;
   enabled: boolean;
   roles: string[];
+  departmentId?: string | null;
+  createdAt?: string | null;
 }
 
 interface SessionResponse {
@@ -63,6 +67,39 @@ export class PortalSession {
 
   register(input: Registration): Promise<Citizen> {
     return firstValueFrom(this.http.post<Citizen>(this.api + '/auth/register', input));
+  }
+
+  requestPasswordReset(email: string): Promise<{ message: string }> {
+    return firstValueFrom(
+      this.http.post<{ message: string }>(this.api + '/auth/password-reset/request', { email }),
+    );
+  }
+
+  validateResetToken(token: string): Promise<{ valid: boolean; loginTarget: string }> {
+    return firstValueFrom(
+      this.http.post<{ valid: boolean; loginTarget: string }>(this.api + '/auth/password-reset/validate', { token }),
+    );
+  }
+
+  confirmPasswordReset(token: string, newPassword: string): Promise<{ loginTarget: string }> {
+    return firstValueFrom(
+      this.http.post<{ loginTarget: string }>(
+        this.api + '/auth/password-reset/confirm',
+        { token, newPassword },
+        { withCredentials: true },
+      ),
+    );
+  }
+
+  updateUser(user: Citizen): void {
+    const active = this.current();
+    if (!active) return;
+    this.current.set({ ...active, user });
+  }
+
+  clearAfterPasswordChange(): void {
+    this.restorationAttempted = true;
+    this.clear(null);
   }
 
   async login(email: string, password: string): Promise<void> {

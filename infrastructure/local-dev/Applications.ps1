@@ -136,9 +136,17 @@ function Get-AppEnvironment([string]$Name, $Config) {
             $values['WORKFLOW_DIRECTORY_ENABLED'] = 'true'
             $values['CIVICSIGNAL_NOTIFICATION_DIRECTORY_ENABLED'] = 'true'
             $values['AUTH_WORKFLOW_URL'] = 'http://127.0.0.1:8083'
+            $values['AUTH_EMAIL_ENABLED'] = if ($Config['AUTH_EMAIL_ENABLED']) { [string]$Config['AUTH_EMAIL_ENABLED'] } else { 'true' }
+            $values['AUTH_PORTAL_BASE_URL'] = if ($Config['AUTH_PORTAL_BASE_URL']) { [string]$Config['AUTH_PORTAL_BASE_URL'] } else { 'http://localhost:4200' }
+            $values['AUTH_DASHBOARD_BASE_URL'] = if ($Config['AUTH_DASHBOARD_BASE_URL']) { [string]$Config['AUTH_DASHBOARD_BASE_URL'] } else { 'http://localhost:4201' }
+            $values['AUTH_PASSWORD_RESET_EXPIRY_MINUTES'] = if ($Config['AUTH_PASSWORD_RESET_EXPIRY_MINUTES']) { [string]$Config['AUTH_PASSWORD_RESET_EXPIRY_MINUTES'] } else { '30' }
+            $values['SMTP_HOST'] = if ($Config['SMTP_HOST']) { [string]$Config['SMTP_HOST'] } else { '127.0.0.1' }
+            $values['SMTP_PORT'] = if ($Config['SMTP_PORT']) { [string]$Config['SMTP_PORT'] } else { '1025' }
+            $values['SMTP_FROM'] = if ($Config['SMTP_FROM']) { [string]$Config['SMTP_FROM'] } else { 'no-reply@civicsignal.local' }
+            $values['SMTP_STARTTLS_REQUIRED'] = if ($Config['SMTP_STARTTLS_REQUIRED']) { [string]$Config['SMTP_STARTTLS_REQUIRED'] } else { 'false' }
             $names += 'AUTH_JWT_PRIVATE_KEY_LOCATION', 'AUTH_JWT_RETIRED_PUBLIC_KEYS',
                 'WORKFLOW_DIRECTORY_PUBLIC_JWK_FILE', 'NOTIFICATION_DIRECTORY_PUBLIC_JWK_FILE',
-                'AUTH_ELIGIBILITY_PRIVATE_JWK_FILE'
+                'AUTH_ELIGIBILITY_PRIVATE_JWK_FILE', 'SMTP_USERNAME', 'SMTP_PASSWORD'
         }
         'report-service' {
             $values['REPORT_PHOTO_ENABLED'] = 'true'

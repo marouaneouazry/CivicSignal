@@ -1,0 +1,171 @@
+<section class="container block">
+  <div class="cs-profile-shell">
+    @if (loading() && !profile()) {
+      <p role="status" class="muted">Chargement de votre profil…</p>
+    } @else if (loadError()) {
+      <div class="cs-settings-card">
+        <p class="notice notice--error" role="alert">{{ loadError() }}</p>
+        <div class="actions"><button mat-stroked-button type="button" (click)="loadProfile()">Réessayer</button></div>
+      </div>
+    } @else if (profile(); as user) {
+      <header class="cs-profile-header" data-testid="profile-header">
+        <span class="cs-avatar cs-avatar--lg" aria-hidden="true">{{ initials() }}</span>
+        <div class="cs-profile-identity">
+          <h1>{{ fullName() }}</h1>
+          <div class="cs-profile-meta">
+            <span class="pill" data-tone="info">{{ roleLabel() }}</span>
+            <span class="pill" [attr.data-tone]="user.enabled ? 'success' : 'danger'">
+              {{ user.enabled ? 'Compte actif' : 'Compte désactivé' }}
+            </span>
+            @if (memberSince(); as since) {
+              <span>Membre depuis le {{ since }}</span>
+            }
+          </div>
+        </div>
+      </header>
+
+      <article class="cs-settings-card" data-testid="profile-info-card">
+        <div class="cs-settings-head">
+          <div>
+            <h2>Informations personnelles</h2>
+            <p>Gérez vos coordonnées associées à votre espace citoyen CivicSignal.</p>
+          </div>
+          @if (!editing()) {
+            <button mat-stroked-button type="button" data-testid="edit-profile-btn" (click)="startEditing()">
+              Modifier mes informations
+            </button>
+          }
+        </div>
+
+        @if (profileSuccess()) {
+          <p class="notice notice--success" role="status" data-testid="profile-success">{{ profileSuccess() }}</p>
+        }
+        @if (profileError()) {
+          <p class="notice notice--error" role="alert">{{ profileError() }}</p>
+        }
+
+        @if (!editing()) {
+          <dl class="cs-info-grid">
+            <div class="cs-info-item"><dt>Prénom</dt><dd>{{ user.firstName }}</dd></div>
+            <div class="cs-info-item"><dt>Nom</dt><dd>{{ user.lastName }}</dd></div>
+            <div class="cs-info-item"><dt>Adresse e-mail</dt><dd>{{ user.email || '—' }}</dd></div>
+            <div class="cs-info-item"><dt>Téléphone</dt><dd>{{ user.phone || 'Non renseigné' }}</dd></div>
+            <div class="cs-info-item"><dt>Rôle</dt><dd>{{ roleLabel() }}</dd></div>
+            <div class="cs-info-item"><dt>Statut du compte</dt><dd>{{ user.enabled ? 'Actif' : 'Désactivé' }}</dd></div>
+            @if (memberSince(); as since) {
+              <div class="cs-info-item"><dt>Membre depuis</dt><dd>{{ since }}</dd></div>
+            }
+          </dl>
+        } @else {
+          @if (hasUnsavedProfileChanges()) {
+            <p class="notice" role="status">Vous avez des modifications non enregistrées.</p>
+          }
+          <form class="stack" [formGroup]="profileForm" (ngSubmit)="saveProfile()" [attr.aria-busy]="savingProfile()">
+            <div class="cs-form-grid">
+              <mat-form-field appearance="outline">
+                <mat-label>Prénom</mat-label>
+                <input matInput formControlName="firstName" required autocomplete="given-name">
+                <mat-error>Saisissez un prénom valide (1 à 100 caractères).</mat-error>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Nom</mat-label>
+                <input matInput formControlName="lastName" required autocomplete="family-name">
+                <mat-error>Saisissez un nom valide (1 à 100 caractères).</mat-error>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Téléphone (facultatif)</mat-label>
+                <input matInput type="tel" formControlName="phone" autocomplete="tel" placeholder="+212 6 00 00 00 00">
+                <mat-error>Format de numéro de téléphone invalide.</mat-error>
+              </mat-form-field>
+
+              <mat-form-field appearance="outline">
+                <mat-label>Adresse e-mail</mat-label>
+                <input matInput [value]="user.email || ''" disabled>
+                <mat-hint>L’adresse e-mail n’est pas modifiable sans vérification.</mat-hint>
+              </mat-form-field>
+            </div>
+
+            <div class="actions">
+              <button mat-flat-button type="submit" data-testid="save-profile-btn" [disabled]="savingProfile()">
+                {{ savingProfile() ? 'Enregistrement…' : 'Enregistrer les modifications' }}
+              </button>
+              <button mat-button type="button" data-testid="cancel-profile-btn" [disabled]="savingProfile()" (click)="cancelEditing()">
+                Annuler
+              </button>
+            </div>
+          </form>
+        }
+      </article>
+
+      <article id="securite" class="cs-settings-card" data-testid="profile-security-card">
+        <div class="cs-settings-head">
+          <div>
+            <h2>Sécurité du compte — Modifier mon mot de passe</h2>
+            <p>Après modification, vos sessions actives sont révoquées et une nouvelle connexion vous est demandée.</p>
+          </div>
+        </div>
+
+        @if (passwordError()) {
+          <p class="notice notice--error" role="alert" data-testid="password-change-error">{{ passwordError() }}</p>
+        }
+
+        <form class="stack" [formGroup]="passwordForm" (ngSubmit)="submitPasswordChange()" [attr.aria-busy]="changingPassword()">
+          <mat-form-field appearance="outline">
+            <mat-label>Mot de passe actuel</mat-label>
+            <input matInput [type]="showCurrent() ? 'text' : 'password'" formControlName="currentPassword" required autocomplete="current-password">
+            <button mat-icon-button matSuffix type="button"
+              [attr.aria-label]="showCurrent() ? 'Masquer le mot de passe actuel' : 'Afficher le mot de passe actuel'"
+              (click)="showCurrent.set(!showCurrent())">
+              <mat-icon fontSet="material-symbols-outlined">{{ showCurrent() ? 'visibility_off' : 'visibility' }}</mat-icon>
+            </button>
+            <mat-error>Saisissez votre mot de passe actuel.</mat-error>
+          </mat-form-field>
+
+          <div class="cs-form-grid">
+            <mat-form-field appearance="outline">
+              <mat-label>Nouveau mot de passe</mat-label>
+              <input matInput [type]="showNew() ? 'text' : 'password'" formControlName="newPassword"
+                required autocomplete="new-password" (input)="newPasswordDraft.set($any($event.target).value)">
+              <button mat-icon-button matSuffix type="button"
+                [attr.aria-label]="showNew() ? 'Masquer le nouveau mot de passe' : 'Afficher le nouveau mot de passe'"
+                (click)="showNew.set(!showNew())">
+                <mat-icon fontSet="material-symbols-outlined">{{ showNew() ? 'visibility_off' : 'visibility' }}</mat-icon>
+              </button>
+              <mat-error>Au moins 12 caractères (72 octets max.).</mat-error>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Confirmer le nouveau mot de passe</mat-label>
+              <input matInput [type]="showConfirm() ? 'text' : 'password'" formControlName="confirmPassword" required autocomplete="new-password">
+              <button mat-icon-button matSuffix type="button"
+                [attr.aria-label]="showConfirm() ? 'Masquer la confirmation' : 'Afficher la confirmation'"
+                (click)="showConfirm.set(!showConfirm())">
+                <mat-icon fontSet="material-symbols-outlined">{{ showConfirm() ? 'visibility_off' : 'visibility' }}</mat-icon>
+              </button>
+              <mat-error>Les mots de passe ne correspondent pas.</mat-error>
+            </mat-form-field>
+          </div>
+
+          <ul class="cs-policy-list" aria-label="Exigences du mot de passe">
+            <li [class.met]="passwordPolicy().minLength">
+              <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">{{ passwordPolicy().minLength ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
+              Au moins 12 caractères
+            </li>
+            <li [class.met]="passwordPolicy().maxBytes && passwordPolicy().noNull">
+              <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">{{ passwordPolicy().maxBytes && passwordPolicy().noNull ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
+              Maximum 72 octets UTF-8, sans caractère nul
+            </li>
+          </ul>
+
+          <div class="actions">
+            <button mat-flat-button type="submit" data-testid="change-password-btn" [disabled]="changingPassword()">
+              {{ changingPassword() ? 'Modification en cours…' : 'Modifier mon mot de passe' }}
+            </button>
+          </div>
+        </form>
+      </article>
+    }
+  </div>
+</section>

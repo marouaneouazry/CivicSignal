@@ -8,14 +8,18 @@
   <div class="card account-card stack">
     <div class="section-title"><h2>{{ register ? 'Créer un compte' : 'Se connecter' }}</h2></div>
     @if (!register && registered) {
-      <p class="notice" role="status">Votre compte a été créé. Connectez-vous pour continuer.</p>
+      <p class="notice notice--success" role="status">Votre compte a été créé. Connectez-vous pour continuer.</p>
+    } @else if (!register && passwordStatus === 'reinitialise') {
+      <p class="notice notice--success" role="status">Votre mot de passe a été réinitialisé. Connectez-vous avec votre nouveau mot de passe.</p>
+    } @else if (!register && passwordStatus === 'modifie') {
+      <p class="notice notice--success" role="status">Votre mot de passe a été modifié. Par sécurité, veuillez vous reconnecter.</p>
     }
     @if (error()) {
-      <p class="notice" role="alert">{{ error() }}</p>
+      <p class="notice notice--error" role="alert">{{ error() }}</p>
     } @else if (!register && session.notice() === 'expired') {
       <p class="notice" role="status">Votre session a expiré. Connectez-vous à nouveau.</p>
     } @else if (!register && session.notice() === 'unavailable') {
-      <p class="notice" role="alert">Impossible de restaurer votre session. Vérifiez votre connexion.</p>
+      <p class="notice notice--error" role="alert">Impossible de restaurer votre session. Vérifiez votre connexion.</p>
     }
     <form class="stack" [formGroup]="form" (ngSubmit)="submit()" [attr.aria-busy]="submitting()">
       @if (register) {
@@ -33,8 +37,14 @@
         <mat-error>{{ fieldError('email') }}</mat-error>
       </mat-form-field>
       <mat-form-field appearance="outline">
-        <mat-label>Mot de passe</mat-label><input matInput required type="password" formControlName="password"
+        <mat-label>Mot de passe</mat-label>
+        <input matInput required [type]="showPassword() ? 'text' : 'password'" formControlName="password"
           [attr.autocomplete]="register ? 'new-password' : 'current-password'">
+        <button mat-icon-button matSuffix type="button"
+          [attr.aria-label]="showPassword() ? 'Masquer le mot de passe' : 'Afficher le mot de passe'"
+          (click)="showPassword.set(!showPassword())">
+          <mat-icon fontSet="material-symbols-outlined">{{ showPassword() ? 'visibility_off' : 'visibility' }}</mat-icon>
+        </button>
         @if (register) { <mat-hint>Au moins 12 caractères</mat-hint> }
         <mat-error>{{ fieldError('password') }}</mat-error>
       </mat-form-field>
@@ -42,6 +52,11 @@
         {{ register ? (submitting() ? 'Création du compte…' : 'Créer mon compte') : (submitting() ? 'Connexion…' : 'Me connecter') }}
       </button>
     </form>
-    <p><a [routerLink]="register ? '/connexion' : '/inscription'" [queryParams]="{ retour: destination }">{{ register ? 'Déjà un compte ? Se connecter' : 'Créer un compte citoyen' }}</a></p>
+    <div class="cs-auth-links">
+      <a [routerLink]="register ? '/connexion' : '/inscription'" [queryParams]="{ retour: destination }">{{ register ? 'Déjà un compte ? Se connecter' : 'Créer un compte citoyen' }}</a>
+      @if (!register) {
+        <a routerLink="/mot-de-passe-oublie" data-testid="forgot-password-link">Mot de passe oublié ?</a>
+      }
+    </div>
   </div>
 </section>

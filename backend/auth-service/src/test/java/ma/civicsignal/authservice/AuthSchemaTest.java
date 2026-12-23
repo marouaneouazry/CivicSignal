@@ -131,7 +131,7 @@ class AuthSchemaTest {
         assertThat(db.queryForObject("SELECT current_database()", String.class)).isEqualTo("auth_db");
         assertThat(db.queryForList("""
                 SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank
-                """, String.class)).containsExactly("1", "2", "3", "4", "5");
+                """, String.class)).containsExactly("1", "2", "3", "4", "5", "6");
         assertThat(db.queryForList("SELECT name FROM roles", String.class))
                 .containsExactlyInAnyOrder("CITIZEN", "MANAGER", "AGENT", "ADMIN");
     }

@@ -72,7 +72,8 @@ public class GatewayAuthorizationConfiguration {
             @Value("${AUTH_ALLOWED_ORIGINS:http://localhost:4200,http://localhost:4201}") String allowedOrigins) {
         var publicRoutes = matchers(pathMatchers(GET, "/actuator/health", "/actuator/info"),
                 pathMatchers(POST, "/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout",
-                        "/api/auth/invitations/accept"));
+                        "/api/auth/invitations/accept", "/api/auth/password-reset/request",
+                        "/api/auth/password-reset/validate", "/api/auth/password-reset/confirm"));
         var bearer = new ServerBearerTokenAuthenticationConverter();
         var authorities = new JwtGrantedAuthoritiesConverter();
         authorities.setAuthoritiesClaimName("roles");
@@ -91,6 +92,8 @@ public class GatewayAuthorizationConfiguration {
                         .accessDeniedHandler((exchange, error) -> problem(exchange, json, HttpStatus.FORBIDDEN)))
                 .authorizeExchange(routes -> routes.matchers(publicRoutes).permitAll()
                         .pathMatchers(GET, "/api/users/me").authenticated()
+                        .pathMatchers(PUT, "/api/users/me").authenticated()
+                        .pathMatchers(POST, "/api/users/me/password").authenticated()
                         .pathMatchers(GET, "/api/users", "/api/users/{id}", "/api/users/invitations").hasRole("ADMIN")
                         .pathMatchers(POST, "/api/users/invitations", "/api/users/invitations/{id}/reissue",
                                 "/api/users/{id}/sessions/revoke").hasRole("ADMIN")
@@ -105,6 +108,7 @@ public class GatewayAuthorizationConfiguration {
                         .pathMatchers(POST, "/api/categories", "/api/categories/import").hasRole("ADMIN")
                         .pathMatchers(PUT, "/api/categories/{id}").hasRole("ADMIN")
                         .pathMatchers(GET, "/api/workflow/pending-validation", "/api/stats/dashboard", "/api/departments").hasAnyRole("MANAGER", "ADMIN")
+                        .pathMatchers(GET, "/api/departments/my").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .pathMatchers(GET, "/api/workflow/cases").hasAnyRole("MANAGER", "ADMIN", "AGENT")
                         .pathMatchers(GET, "/api/workflow/cases/{id}/duplicates").hasAnyRole("MANAGER", "ADMIN")
                         .pathMatchers(GET, "/api/workflow/cases/{id}/external-ai-approval").hasAnyRole("MANAGER", "ADMIN")
