@@ -41,6 +41,11 @@ public class WorkflowReviewController {
             @RequestParam(required=false) Severity severity, @RequestParam(required=false) Priority priority) {
         return noStore(review.cases(jwt,page,size,sort,reportIdFilter,status,categoryCode,severity,priority));
     }
+    @PostMapping("/internal/workflow/report-map-scope")
+    public ResponseEntity<List<MapScopeEntry>> mapScope(@AuthenticationPrincipal Jwt jwt, @RequestBody MapScopeRequest request) {
+        return noStore(review.mapScope(jwt, request));
+    }
+
     @GetMapping("/stats/dashboard")
     public ResponseEntity<DashboardStats> dashboard(@AuthenticationPrincipal Jwt jwt,
             @RequestParam(required=false) java.time.LocalDate from, @RequestParam(required=false) java.time.LocalDate to,

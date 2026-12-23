@@ -3,8 +3,10 @@
 @if(row();as r){<div class="section-title"><h1>Dossier</h1><p>{{r.detail.reportId}}</p><p class="muted">Reçu le {{r.createdAt|date:'dd/MM/yyyy HH:mm'}}</p></div>
 <div class="detail-grid"><article class="card stack"><h2>Signalement citoyen</h2>
 @if(report();as item){
-  <p>{{item.description}}</p><p>{{item.latitude}}, {{item.longitude}}</p>
+  <p>{{item.description}}</p>
   <dashboard-report-photos [photos]="item.attachments" [renewing]="reportLoading()" (renew)="refreshReportPhotos()"/>
+  <dashboard-report-location [reportId]="r.detail.reportId" [latitude]="item.latitude" [longitude]="item.longitude"
+    [status]="r.detail.status" [category]="r.detail.categoryCode || item.categoryCode" [agent]="api.agent()" />
 }
 @else if(reportError()){
   <p role="alert">Contenu citoyen indisponible : {{reportError()}}</p>

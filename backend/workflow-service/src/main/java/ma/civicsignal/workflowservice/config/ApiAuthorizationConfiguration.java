@@ -88,6 +88,7 @@ public class ApiAuthorizationConfiguration {
                         .requestMatchers(publicRequests).permitAll()
                         .requestMatchers(GET, "/workflow/pending-validation", "/stats/dashboard", "/departments").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(GET, "/workflow/cases").hasAnyRole("MANAGER", "ADMIN", "AGENT")
+                        .requestMatchers(POST, "/internal/workflow/report-map-scope").hasAnyRole("MANAGER", "ADMIN", "AGENT")
                         .requestMatchers(GET, "/workflow/cases/{id}/duplicates").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(PUT, "/workflow/cases/{id}/validate").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(POST, "/workflow/cases/{id}/manual-review").hasAnyRole("MANAGER", "ADMIN")

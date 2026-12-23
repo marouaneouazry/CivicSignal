@@ -1,4 +1,5 @@
 @use '../../shared/theme';
+@import 'leaflet/dist/leaflet.css';
 
 .shell { display: grid; grid-template-columns: 234px minmax(0, 1fr); min-height: 100dvh; }
 .sidebar { background: var(--navy); color: #e8f1f5; display: flex; flex-direction: column; gap: 22px; padding: 24px 17px; }
@@ -73,3 +74,27 @@ dd,th { overflow-wrap:anywhere; }
 .admin-agent-list label { padding:6px; }
 .admin-area :focus-visible, .admin-agent-list :focus-visible { outline:2px solid #126c63; outline-offset:3px; }
 @media (max-width: 900px) { .admin-grid { grid-template-columns:minmax(0, 1fr); } }
+
+.municipal-map-surface { height: clamp(340px, 61vh, 690px); width: 100%; isolation: isolate; z-index: 0;
+  background: #e3eeee; border: 1px solid var(--line); border-radius: 7px; }
+.municipal-map-surface.compact { height: 260px; }
+.municipal-map-surface .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; }
+.municipal-map-surface:focus-visible, .municipal-map-surface .leaflet-control-zoom a:focus-visible,
+.municipal-marker:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.municipal-tile-message { margin-top: 8px; }
+.municipal-marker {
+  display: grid; place-items: center; box-sizing: border-box; border: 2px solid #fff;
+  border-radius: 50%; color: white; background: var(--map-status, #21465a);
+  box-shadow: 0 0 0 1px #1c3446; font: 650 14px/1 system-ui, sans-serif;
+}
+.municipal-marker .material-symbols-outlined { font-size: 19px; }
+.municipal-marker.map-cluster { border-radius: 8px; }
+.marker-submitted { --map-status: #435765; }
+.marker-under_analysis { --map-status: #375679; }
+.marker-awaiting_validation { --map-status: #875304; }
+.marker-assigned { --map-status: #624a83; }
+.marker-in_progress { --map-status: #116d63; }
+.marker-resolved { --map-status: #287042; }
+.marker-rejected { --map-status: #a03843; }
+.report-location-map h3 { margin: 0; }
+@media (max-width: 500px) { .municipal-map-surface { height: 355px; } .municipal-map-surface.compact { height: 230px; } }

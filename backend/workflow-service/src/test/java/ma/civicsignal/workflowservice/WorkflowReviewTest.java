@@ -136,6 +136,11 @@ class WorkflowReviewTest {
             assertEquals(1,expect(http,base,mgr,"GET","/workflow/pending-validation",null,200).path("totalItems").asInt());
             expect(http,base,ag,"GET","/workflow/pending-validation",null,403);
             assertEquals(0,expect(http,base,ag,"GET","/workflow/cases",null,200).path("totalItems").asInt());
+            String mapScope = "/internal/workflow/report-map-scope";
+            var batch = Map.of("reportIds", List.of(report, UUID.randomUUID()));
+            assertEquals(1, expect(http,base,mgr,"POST",mapScope,batch,200).size());
+            assertEquals(0, expect(http,base,ag,"POST",mapScope,batch,200).size());
+            expect(http,base,token(userKey, UUID.randomUUID(), "CITIZEN"),"POST",mapScope,batch,403);
             expect(http,base,ag,"GET","/workflow/cases?reportId="+report,null,403);
             expect(http,base,ag,"GET","/stats/dashboard",null,403);
             assertEquals(1,expect(http,base,mgr,"GET","/workflow/cases?status=AWAITING_VALIDATION&size=1",null,200).path("totalItems").asInt());
@@ -163,6 +168,15 @@ class WorkflowReviewTest {
             expect(http,base,outsider,"GET","/workflow/cases?reportId="+report,null,403);
             expect(http, base, outsider, "GET", comments, null, 403);
             var second=expect(http,base,mgr,"POST",assign,Map.of("departmentId",department,"agentId",replacement),201);
+            assertEquals(0, expect(http,base,ag,"POST",mapScope,batch,200).size());
+            assertEquals(0, expect(http,base,outsider,"POST",mapScope,batch,200).size());
+            assertEquals(1, expect(http,base,adm,"POST",mapScope,batch,200).size());
+            expect(http,base,adm,"POST",mapScope,Map.of("reportIds",java.util.Collections.nCopies(1001,report)),400);
+            var point = expect(http,base,rep,"POST",mapScope,Map.of("reportIds", List.of(report), "departmentId",department),200);
+            assertEquals(report.toString(), point.get(0).path("reportId").asText());
+            assertEquals("P1", point.get(0).path("priority").asText());
+            assertEquals("ASSIGNED", point.get(0).path("status").asText());
+            expect(http,base,rep,"POST",mapScope,Map.of("reportIds",List.of(report),"departmentId",otherDepartment),403);
             assertNotEquals(first.path("id").asText(),second.path("id").asText());
             expect(http, base, ag, "GET", comments, null, 403);
             assertEquals(firstNote, expect(http, base, rep, "GET", comments, null, 200).path("items").get(0));
@@ -173,6 +187,7 @@ class WorkflowReviewTest {
             staff(replacement,"AGENT",otherDepartment);
             expect(http,base,rep,"GET","/workflow/cases?reportId="+report,null,403);
             STAFF.put(replacement,Map.of("id",replacement,"enabled",false,"roles",List.of("AGENT"),"departmentId",department));
+            expect(http,base,rep,"POST",mapScope,batch,403);
             expect(http,base,rep,"GET","/workflow/cases?reportId="+report,null,403);
             expect(http, base, rep, "GET", comments, null, 403);
             staff(replacement,"AGENT",department);

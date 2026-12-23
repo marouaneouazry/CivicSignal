@@ -9,7 +9,8 @@ import { ReportComments } from './report-comments';
 import { ReportDuplicates } from './report-duplicates';
 import { ReportPhotoGallery } from './report-photo-gallery';
 import { EligibleAgentPicker } from './eligible-agent-picker';
-@Component({imports:[RouterLink,FormsModule,DatePipe,DecimalPipe,ReportComments,ReportDuplicates,ReportPhotoGallery,EligibleAgentPicker],templateUrl:'./report-detail.html'})
+import { ReportLocationMap } from './report-location-map';
+@Component({imports:[RouterLink,FormsModule,DatePipe,DecimalPipe,ReportComments,ReportDuplicates,ReportPhotoGallery,EligibleAgentPicker,ReportLocationMap],templateUrl:'./report-detail.html'})
 export class ReportDetailPage {
   readonly api=inject(DashboardApi);private route=inject(ActivatedRoute);private destroy=inject(DestroyRef);
   row=signal<CaseRow|null>(null);report=signal<ReportDetail|null>(null);categories=signal<Category[]>([]);departments=signal<Department[]>([]);
