@@ -312,8 +312,8 @@ function Get-AiStatusSnapshot($Config = $null) {
                 $geminiAvailable = [bool]$m.severity.available
                 $geminiModel = if ($m.severity.model) { [string]$m.severity.model } else { $null }
             }
-            if ($m.duplicates) {
-                $duplicateGeminiEnabled = [bool]$m.duplicates.geminiEnabled
+            if ($m.duplicateDetection) {
+                $duplicateGeminiEnabled = [bool]$m.duplicateDetection.geminiComparisonEnabled
             }
         } catch { }
     }

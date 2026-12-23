@@ -17,16 +17,16 @@ try {
 
 $infra = [ordered]@{}
 foreach ($svc in @('postgres', 'rabbitmq', 'minio')) {
-    $state = 'stopped'
+    $containerState = 'stopped'
     try {
-        $status = (& $Docker @ComposeArgs ps --format '{{.Health}}' $svc 2>$null | Out-String).Trim()
-        if ($LASTEXITCODE -eq 0 -and $status) { $state = $status }
+        $healthText = (& $Docker @ComposeArgs ps --format '{{.Health}}' $svc 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $healthText) { $containerState = $healthText }
         else {
             $running = (& $Docker @ComposeArgs ps --status running --services 2>$null) -contains $svc
-            if ($running) { $state = 'running' }
+            if ($running) { $containerState = 'running' }
         }
-    } catch { $state = 'unavailable' }
-    $infra[$svc] = $state
+    } catch { $containerState = 'unavailable' }
+    $infra[$svc] = $containerState
 }
 
 $eurekaRegistered = @()
@@ -77,9 +77,9 @@ foreach ($name in @('portal', 'dashboard')) {
 $ai = Get-AiStatusSnapshot $config
 
 $allHealthy = (
-    ($infra.Values | Where-Object { $_ -ne 'healthy' }).Count -eq 0 -and
-    ($services.Values | Where-Object { -not ($_.healthy -and $_.eurekaUp) }).Count -eq 0 -and
-    ($frontends.Values | Where-Object { -not $_.healthy }).Count -eq 0 -and
+    @($infra.Values | Where-Object { $_ -ne 'healthy' }).Count -eq 0 -and
+    @($services.Values | Where-Object { -not ($_.healthy -and $_.eurekaUp) }).Count -eq 0 -and
+    @($frontends.Values | Where-Object { -not $_.healthy }).Count -eq 0 -and
     $ai.serviceHealthy -and $ai.modelReady -and $ai.workerManaged
 )
 
