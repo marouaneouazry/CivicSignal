@@ -39,9 +39,21 @@
     }
     <dt>Modèle</dt><dd>{{a.modelVersion}}</dd>
     <dt>Doublons possibles</dt><dd>{{a.similarReports.length}}</dd>
-    <dt i18n>{{copy.analysis.externalAi.statusLabel}}</dt><dd><strong>{{externalAiStateLabel()}}</strong></dd>
+    <dt i18n>{{isAcademicAutoMode() ? copy.analysis.externalAi.autoStatusLabel : copy.analysis.externalAi.statusLabel}}</dt>
+    <dd><strong>{{externalAiStateLabel()}}</strong>@if(r.detail.status==='AWAITING_VALIDATION'){ · <span data-testid="manual-validation-required">{{copy.analysis.externalAi.validationRequired}}</span>}</dd>
   </dl>
-  @if(api.manager() && externalAi();as ext){
+  @if(isAcademicAutoMode()){
+    <section class="stack" data-testid="external-ai-auto-status">
+      <h3>{{copy.analysis.externalAi.autoHeading}}</h3>
+      <p class="muted">{{copy.analysis.externalAi.autoModeNotice}}</p>
+      @if(externalAiState()==='IN_PROGRESS' || externalAiState()==='PENDING_ANALYSIS'){
+        <p role="status">{{copy.analysis.externalAi.autoInProgressNotice}}</p>
+        <button type="button" (click)="load()">{{copy.analysis.externalAi.refresh}}</button>
+      }
+      @else if(externalAiState()==='COMPLETED'){<p class="muted">{{copy.analysis.externalAi.autoCompletedNotice}}</p>}
+      @else{<p class="muted">{{copy.analysis.externalAi.autoPartialNotice}}</p>}
+    </section>
+  }@else if(api.manager() && externalAi();as ext){
     <section class="stack" data-testid="external-ai-approval-panel">
       <h3>{{copy.analysis.externalAi.heading}}</h3>
       @if(ext.displayState==='AWAITING_APPROVAL'){<p class="muted">{{copy.analysis.externalAi.awaitingNotice}}</p>}
@@ -87,7 +99,16 @@
       }
     </div>
   }
-}@else{<p>Aucune analyse disponible.</p>}</article></div>
+}@else{
+  @if(isAcademicAutoMode() && (externalAiState()==='IN_PROGRESS' || r.detail.status==='SUBMITTED' || r.detail.status==='UNDER_ANALYSIS')){
+    <section class="stack" data-testid="external-ai-auto-in-progress">
+      <p role="status"><strong>{{copy.analysis.externalAi.autoStatusLabels['IN_PROGRESS']}}</strong> — {{copy.analysis.externalAi.autoInProgressNotice}}</p>
+      <button type="button" (click)="load()">{{copy.analysis.externalAi.refresh}}</button>
+    </section>
+  }@else{
+    <p>Aucune analyse disponible.</p>
+  }
+}</article></div>
 @if(feedback()){<p role="status">{{feedback()}}</p>}@if(actionError()){<p role="alert">{{actionError()}}</p><button (click)="load()">Recharger le dossier</button>}
 @if(optionsError()){<p role="alert">{{optionsError()}}</p>}
 @if(api.manager()&&r.detail.status==='UNDER_ANALYSIS'){

@@ -22,6 +22,20 @@ DEFAULT_MAX_TOTAL_UPLOAD_BYTES = 26 * 1024 * 1024  # 26 MiB (API-CONTRACTS.md)
 DEFAULT_MAX_IMAGE_PIXELS = 25_000_000  # 25M pixels (PhotoValidator.java)
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+EXTERNAL_PROCESSING_MODES: frozenset[str] = frozenset({"MANUAL_APPROVAL", "ACADEMIC_AUTO"})
+DEFAULT_EXTERNAL_PROCESSING_MODE = "MANUAL_APPROVAL"
+
+
+def normalize_external_processing_mode(raw: str | None) -> str:
+    """Normalize AI_EXTERNAL_PROCESSING_MODE, failing safe to MANUAL_APPROVAL."""
+    if not isinstance(raw, str) or not raw.strip():
+        return DEFAULT_EXTERNAL_PROCESSING_MODE
+    candidate = raw.strip().upper()
+    if candidate in EXTERNAL_PROCESSING_MODES:
+        return candidate
+    return DEFAULT_EXTERNAL_PROCESSING_MODE
+
+
 DEFAULT_COST_CATALOG_PATH = (
     Path(__file__).resolve().parent / "catalogs" / "morocco_indicative_unit_prices_demo.json"
 )
@@ -104,6 +118,7 @@ class AISettings:
     # AND the event itself carries explicit external-processing approval for a non-sensitive/reviewed fixture
     # (or matches an operator-supplied cryptographic manifest of approved synthetic fixtures).
     worker_allow_external_gemini: bool = False
+    external_processing_mode: str = DEFAULT_EXTERNAL_PROCESSING_MODE
     approved_synthetic_manifest_file: Path | None = None
 
     # Issue #22: Duplicate report detection (PostGIS nearby lookup + SHA-256 + optional Gemini multimodal comparison)
@@ -198,6 +213,7 @@ def load_settings() -> AISettings:
         worker_state_db=worker_state_db,
         worker_job_timeout_seconds=_env_float("AI_WORKER_JOB_TIMEOUT_SECONDS", 45.0, minimum=5.0),
         worker_allow_external_gemini=_env_bool("AI_WORKER_ALLOW_EXTERNAL_GEMINI", False),
+        external_processing_mode=normalize_external_processing_mode(os.environ.get("AI_EXTERNAL_PROCESSING_MODE")),
         approved_synthetic_manifest_file=approved_synthetic_manifest_file,
         duplicate_detection_enabled=_env_bool("DUPLICATE_DETECTION_ENABLED", True),
         duplicate_radius_meters=min(5000.0, _env_float("DUPLICATE_RADIUS_METERS", 100.0, minimum=1.0)),

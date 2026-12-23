@@ -61,6 +61,9 @@ Open the Angular UIs on **`localhost`** (`http://localhost:4200`, `http://localh
      GEMINI_TIMEOUT_SECONDS=20
      GEMINI_MAX_RETRIES=2
      AI_WORKER_ALLOW_EXTERNAL_GEMINI=true
+     # Optional: use ACADEMIC_AUTO exclusively for controlled local academic testing with non-sensitive data
+     # (safe default is MANUAL_APPROVAL, which requires explicit 3-checkbox manager review per report).
+     AI_EXTERNAL_PROCESSING_MODE=MANUAL_APPROVAL
      DUPLICATE_DETECTION_ENABLED=true
      DUPLICATE_GEMINI_ENABLED=true
      DUPLICATE_RADIUS_METERS=100
@@ -113,7 +116,9 @@ pwsh -NoProfile -File .\infrastructure\local-dev\Restart.ps1 -Rebuild      # For
    - `civicsignal.report-projection.{events,retry.2,retry.3,dlq}` (Workflow-to-Report projection)
    - `civicsignal.ai-analysis.{events,retry.2,retry.3,dlq}` (AI worker main, retry, and dead-letter routing)
    Legacy queues (`civicsignal.report.events`, `civicsignal.ai.events`, `civicsignal.notification.dlq`) and any historical messages inside them are **never** consumed, purged, or replayed.
-5. **Privacy & operator approval:** Newly submitted citizen reports always run local EfficientNet classification first and fail closed for external Gemini (`EXTERNAL_PROCESSING_NOT_APPROVED`). A `MANAGER` or `ADMIN` must explicitly review all photos and description and confirm the three review checkboxes in the dashboard before asynchronous Gemini reassessment runs.
+5. **Privacy & external AI processing modes:**
+   - **`MANUAL_APPROVAL` (safe default):** Newly submitted citizen reports run local EfficientNet classification first and fail closed for external Gemini (`EXTERNAL_PROCESSING_NOT_APPROVED`). A `MANAGER` or `ADMIN` must explicitly review all photos and description and confirm the three review checkboxes in the dashboard before asynchronous Gemini reassessment runs.
+   - **`ACADEMIC_AUTO` (opt-in for controlled local academic testing with non-sensitive data only):** The citizen submission form displays a concise French notice explaining external AI processing and requests informed test-participant permission. Consented test reports automatically run EfficientNet classification, Gemini severity assessment, indicative MAD cost estimation, and dual-consented Gemini duplicate comparison without requiring the three manager approval checkboxes. Declined submissions stay local-only (`EXTERNAL_PROCESSING_NOT_APPROVED`). Image metadata (EXIF/GPS/XMP/IPTC) continues to be stripped, and citizen identities, precise coordinates, credentials, and private storage URLs are never sent externally. AI output never auto-validates, rejects, merges, or assigns reports.
 
 ## Troubleshooting
 

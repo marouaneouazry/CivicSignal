@@ -49,7 +49,9 @@ public class NearbyCandidateController {
             String citizenCategoryCode,
             String description,
             List<String> imageKeys,
-            String embeddingRef) {}
+            String embeddingRef,
+            boolean externalProcessingApproved,
+            String externalApprovalBasis) {}
 
     @Transactional(readOnly = true)
     @GetMapping("/reports/nearby")
@@ -90,7 +92,9 @@ public class NearbyCandidateController {
                 row.getCitizenCategoryCode(),
                 row.getDescription(),
                 List.copyOf(keysByReport.getOrDefault(row.getReportId(), List.of())),
-                row.getEmbeddingRef()
+                row.getEmbeddingRef(),
+                row.getExternalProcessingApproved(),
+                row.getExternalApprovalBasis()
         )).toList();
 
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(candidates);

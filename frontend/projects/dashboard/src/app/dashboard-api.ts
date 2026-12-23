@@ -77,6 +77,7 @@ export interface CaseAnalysis {
   costEstimate?: CostEstimate | null;
   requiresManualReview?: boolean;
   manualReviewReasons?: string[];
+  externalProcessingMode?: 'MANUAL_APPROVAL' | 'ACADEMIC_AUTO' | string | null;
 }
 export interface Case { id:string; reportId:string; categoryCode?:string; severity?:string; priority?:string; status:string; validatedAt?:string; analysis?: CaseAnalysis }
 export interface CaseRow { detail:Case; assignment?:Assignment; createdAt:string }
@@ -153,7 +154,8 @@ export interface CaseDuplicatesResponse {
 export interface ExternalAiApprovalView {
   caseId: string;
   reportId: string;
-  displayState: 'AWAITING_APPROVAL' | 'APPROVED_READY' | 'PENDING_ANALYSIS' | 'COMPLETED' | 'UNAVAILABLE' | 'INVALIDATED_CONTENT_CHANGED' | string;
+  displayState: 'AWAITING_APPROVAL' | 'APPROVED_READY' | 'PENDING_ANALYSIS' | 'IN_PROGRESS' | 'COMPLETED' | 'PARTIAL' | 'UNAVAILABLE' | 'INVALIDATED_CONTENT_CHANGED' | string;
+  processingMode?: 'MANUAL_APPROVAL' | 'ACADEMIC_AUTO' | string;
   canApprove: boolean;
   canRequestReassessment: boolean;
   currentPhotoSha256s: string[];

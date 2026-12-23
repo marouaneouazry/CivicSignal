@@ -9,6 +9,7 @@ import jakarta.validation.Valid;
 import java.io.IOException;
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import ma.civicsignal.reportservice.dto.CitizenReportResponses.Detail;
 import ma.civicsignal.reportservice.dto.CitizenReportResponses.ReportPage;
@@ -63,6 +64,12 @@ public class CitizenReportController {
                                     @RequestParam(defaultValue = "createdAt,desc") String sort,
                                     @RequestParam(required = false) Report.Status status) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(reports.list(citizen, page, size, sort, status));
+    }
+
+    @Operation(summary = "Read the active external AI processing policy mode for submission notices")
+    @GetMapping("/ai-processing-policy")
+    ResponseEntity<Map<String, Object>> aiProcessingPolicy() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(reports.aiProcessingPolicy());
     }
 
     @Operation(summary = "Read an owned report or a report within the authenticated staff member's scope")

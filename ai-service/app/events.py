@@ -136,7 +136,9 @@ def parse_report_created_message(
         _require(attempt == 1 and routing_key == "report.created", "Invalid initial exchange/routing key")
     else:
         _require(
-            exchange == "civicsignal.retry.return" and routing_key == "ai" and attempt >= 2,
+            exchange == "civicsignal.retry.return"
+            and routing_key in {"ai", "ai-analysis"}
+            and attempt >= 2,
             "Invalid retry return exchange/routing key",
         )
 
@@ -173,6 +175,7 @@ def build_analysis_completed_envelope(
     content_hashes: dict[str, Any] | None = None,
     reassessment: bool = False,
     approval_id: str | None = None,
+    external_processing_mode: str | None = None,
 ) -> dict[str, Any]:
     """Build a validated v1 ``AIAnalysisCompleted`` event envelope without inventing severity."""
     model_version = str(classification_result["modelVersion"])
@@ -240,6 +243,8 @@ def build_analysis_completed_envelope(
         data["reassessment"] = True
         if approval_id:
             data["approvalId"] = approval_id
+    if isinstance(external_processing_mode, str) and external_processing_mode.strip():
+        data["externalProcessingMode"] = external_processing_mode.strip().upper()
 
     return {
         "eventId": event_id,

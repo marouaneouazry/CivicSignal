@@ -116,10 +116,20 @@ export class ReportDetailPage {
   costConfirmationItems(cost: CostEstimate): string[] {
     return (cost.informationRequiringConfirmation || []).filter(item => !!item && !isTechnicalFallbackText(item));
   }
+  isAcademicAutoMode(): boolean {
+    const mode = this.externalAi()?.processingMode || this.row()?.detail.analysis?.externalProcessingMode || '';
+    return mode.toUpperCase() === 'ACADEMIC_AUTO';
+  }
   externalAiState(): string {
     const view = this.externalAi();
     if (view?.displayState) return view.displayState;
-    const st = (this.row()?.detail.analysis?.severityAssessment?.status || '').toUpperCase();
+    const analysis = this.row()?.detail.analysis;
+    const st = (analysis?.severityAssessment?.status || '').toUpperCase();
+    if (this.isAcademicAutoMode()) {
+      if (!analysis) return 'IN_PROGRESS';
+      if (st === 'ASSESSED') return 'COMPLETED';
+      return 'PARTIAL';
+    }
     if (st === 'ASSESSED') return 'COMPLETED';
     if (st === 'APPROVAL_INVALIDATED_CONTENT_CHANGED') return 'INVALIDATED_CONTENT_CHANGED';
     if (st === 'EXTERNAL_PROCESSING_NOT_APPROVED') return 'AWAITING_APPROVAL';
@@ -128,6 +138,9 @@ export class ReportDetailPage {
   }
   externalAiStateLabel(): string {
     const st = this.externalAiState();
+    if (this.isAcademicAutoMode()) {
+      return this.copy.analysis.externalAi.autoStatusLabels[st] || this.copy.analysis.externalAi.statusLabels[st] || st;
+    }
     return this.copy.analysis.externalAi.statusLabels[st] || st;
   }
   canSubmitExternalApproval(): boolean {
@@ -141,7 +154,7 @@ export class ReportDetailPage {
         : await this.api.request<ExternalAiApprovalView>('GET', '/workflow/cases/' + encodeURIComponent(caseId) + '/external-ai-approval');
       if (seq !== this.sequence || !view || !view.displayState) return;
       this.externalAi.set(view);
-      if (view.displayState === 'PENDING_ANALYSIS') {
+      if (view.displayState === 'PENDING_ANALYSIS' || view.displayState === 'IN_PROGRESS') {
         this.schedulePoll(caseId, seq);
       }
     } catch {
@@ -158,7 +171,7 @@ export class ReportDetailPage {
           : await this.api.request<ExternalAiApprovalView>('GET', '/workflow/cases/' + encodeURIComponent(caseId) + '/external-ai-approval');
         if (seq !== this.sequence || !view) return;
         this.externalAi.set(view);
-        if (view.displayState === 'PENDING_ANALYSIS') {
+        if (view.displayState === 'PENDING_ANALYSIS' || view.displayState === 'IN_PROGRESS') {
           this.schedulePoll(caseId, seq);
         } else {
           await this.load();

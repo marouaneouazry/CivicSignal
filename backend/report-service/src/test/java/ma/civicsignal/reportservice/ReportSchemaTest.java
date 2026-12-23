@@ -118,7 +118,7 @@ class ReportSchemaTest {
         assertThat(db.queryForList("""
                 SELECT version FROM report.flyway_schema_history
                 WHERE success AND version IS NOT NULL ORDER BY installed_rank
-                """, String.class)).containsExactly("1", "2", "3", "4", "5", "6");
+                """, String.class)).containsExactly("1", "2", "3", "4", "5", "6", "7");
         return db.queryForList("""
                 SELECT checksum FROM report.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank
                 """, Integer.class);

@@ -81,6 +81,12 @@ public class Report {
     @Column(name = "embedding_ref", columnDefinition = "text")
     private String embeddingRef;
 
+    @Column(name = "external_ai_consent", nullable = false, updatable = false)
+    private boolean externalAiConsent = false;
+
+    @Column(name = "external_ai_consent_basis", length = 48, updatable = false)
+    private String externalAiConsentBasis;
+
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -93,6 +99,11 @@ public class Report {
     }
 
     public Report(UUID ownerId, String description, Category category, double latitude, double longitude) {
+        this(ownerId, description, category, latitude, longitude, false, null);
+    }
+
+    public Report(UUID ownerId, String description, Category category, double latitude, double longitude,
+                  boolean externalAiConsent, String externalAiConsentBasis) {
         this.ownerId = ownerId;
         this.description = description;
         this.category = category;
@@ -102,6 +113,8 @@ public class Report {
                 : CitizenCategoryProvenance.CITIZEN_SUBMITTED;
         this.latitude = latitude;
         this.longitude = longitude;
+        this.externalAiConsent = externalAiConsent;
+        this.externalAiConsentBasis = externalAiConsent ? externalAiConsentBasis : null;
     }
 
     public UUID getId() {
@@ -154,5 +167,13 @@ public class Report {
 
     public Instant getUpdatedAt() {
         return updatedAt;
+    }
+
+    public boolean isExternalAiConsent() {
+        return externalAiConsent;
+    }
+
+    public String getExternalAiConsentBasis() {
+        return externalAiConsentBasis;
     }
 }

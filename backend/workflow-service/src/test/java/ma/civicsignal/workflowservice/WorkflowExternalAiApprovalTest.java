@@ -290,6 +290,47 @@ class WorkflowExternalAiApprovalTest {
             db.update("UPDATE workflow.workflow_cases SET status = 'RESOLVED', validated_by = ?, validated_at = NOW(), assigned_agent_id = ? WHERE id = ?",
                     managerId, agentId, caseA);
             assertEquals(409, send(http, base, managerJwt, "POST", "/workflow/cases/" + caseA + "/external-ai-approval", validApprovalPayload).statusCode());
+
+            // 11. ACADEMIC_AUTO mode removes manual approval checkboxes and reports IN_PROGRESS / PARTIAL / COMPLETED
+            var autoService = new WorkflowExternalAiService(
+                    db,
+                    JSON,
+                    app.getBean(ma.civicsignal.workflowservice.service.StaffDirectory.class),
+                    app.getBean(ma.civicsignal.workflowservice.service.EligibilityReservations.class),
+                    app.getBean(ma.civicsignal.workflowservice.service.WorkflowDuplicateService.class),
+                    "ACADEMIC_AUTO");
+            var jwtDecoder = app.getBean(org.springframework.security.oauth2.jwt.JwtDecoder.class);
+            var managerSpringJwt = jwtDecoder.decode(managerJwt);
+
+            // Case in UNDER_ANALYSIS with no analysis_inbox entry yet -> IN_PROGRESS
+            UUID reportAuto = UUID.randomUUID();
+            UUID caseAuto = UUID.randomUUID();
+            db.update("INSERT INTO workflow.workflow_cases(id, report_id, status) VALUES (?, ?, 'UNDER_ANALYSIS')", caseAuto, reportAuto);
+            var inProgressView = autoService.getForCase(managerSpringJwt, caseAuto);
+            assertEquals("ACADEMIC_AUTO", inProgressView.processingMode());
+            assertEquals("IN_PROGRESS", inProgressView.displayState());
+            assertFalse(inProgressView.canApprove());
+            assertFalse(inProgressView.canRequestReassessment());
+
+            // After local-only analysis (declined consent / partial) -> PARTIAL
+            db.update("INSERT INTO workflow.analysis_inbox(event_id, report_id, body) VALUES (?, ?, ?)",
+                    UUID.randomUUID(), reportAuto, JSON.writeValueAsString(Map.of(
+                            "eventId", UUID.randomUUID().toString(), "eventType", "AIAnalysisCompleted", "schemaVersion", 1,
+                            "occurredAt", "2026-12-23T13:00:00Z", "producer", "ai-service", "correlationId", reportAuto.toString(),
+                            "data", Map.of("reportId", reportAuto.toString(),
+                                    "predictedCategory", Map.of("code", "POTHOLE", "confidence", 0.96),
+                                    "severityAssessment", Map.of("status", "EXTERNAL_PROCESSING_NOT_APPROVED"),
+                                    "similarReports", List.of(), "modelVersion", "efficientnet_b0_cls_v1"))));
+            var partialView = autoService.getForCase(managerSpringJwt, caseAuto);
+            assertEquals("ACADEMIC_AUTO", partialView.processingMode());
+            assertEquals("PARTIAL", partialView.displayState());
+            assertFalse(partialView.canApprove());
+
+            // Existing case with ASSESSED Gemini outcome -> COMPLETED
+            var completedView = autoService.getForCase(managerSpringJwt, caseA);
+            assertEquals("ACADEMIC_AUTO", completedView.processingMode());
+            assertEquals("COMPLETED", completedView.displayState());
+            assertFalse(completedView.canApprove());
         } finally {
             upstream.stop(0);
         }

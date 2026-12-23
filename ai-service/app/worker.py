@@ -29,6 +29,7 @@ from typing import Any, Protocol
 from .anonymizer import (
     ALLOWED_EXTERNAL_APPROVAL_BASES,
     ApprovedSyntheticFixtureRegistry,
+    allowed_approval_bases_for_mode,
     compute_description_sha256,
 )
 from .cost_estimation import CostCatalog, LocalCostEstimator
@@ -332,22 +333,28 @@ class AIAnalysisWorker:
             "descriptionSha256": compute_description_sha256(event.description),
         }
 
-        # Optional Gemini severity assessment: strictly fail-closed unless BOTH the worker policy
-        # explicitly permits external Gemini AND either:
-        # (a) the event itself carries explicit approval with a valid non-sensitive fixture basis, OR
+        # Optional Gemini severity assessment: strictly fail-closed unless the active worker policy
+        # permits external Gemini AND either:
+        # (a) the event itself carries explicit approval with a basis allowed by AI_EXTERNAL_PROCESSING_MODE
+        #     (in MANUAL_APPROVAL: SYNTHETIC_FIXTURE / MANUALLY_REVIEWED_NON_SENSITIVE;
+        #      in ACADEMIC_AUTO: also ACADEMIC_TEST_PARTICIPANT_CONSENT from informed test participants), OR
         # (b) EVERY uploaded photo SHA-256 AND the exact normalized description match an operator-supplied
-        #     approved synthetic fixture manifest. Ordinary citizen reports fail closed while preserving
-        #     local EfficientNet classification and manual severity fallback.
+        #     approved synthetic fixture manifest. Declined or unapproved submissions fail closed while
+        #     preserving local EfficientNet classification and manual severity fallback.
+        allowed_bases = allowed_approval_bases_for_mode(self._settings.external_processing_mode)
         allow_external = False
         approval_basis: str | None = None
-        if self._settings.worker_allow_external_gemini:
+        if (
+            self._settings.worker_allow_external_gemini
+            or self._settings.external_processing_mode == "ACADEMIC_AUTO"
+        ):
             if (
                 event.external_processing_approved is True
-                and event.external_approval_basis in ALLOWED_EXTERNAL_APPROVAL_BASES
+                and event.external_approval_basis in allowed_bases
             ):
                 allow_external = True
                 approval_basis = event.external_approval_basis
-            elif self._approved_registry is not None:
+            elif self._approved_registry is not None and self._settings.worker_allow_external_gemini:
                 allow_external, approval_basis = self._approved_registry.match(source_hashes, event.description)
         severity_assessment = self._severity.assess(
             images_bytes=raw_bytes_list,
@@ -410,6 +417,7 @@ class AIAnalysisWorker:
             cost_estimate=cost_estimate,
             duplicate_result=duplicate_result,
             content_hashes=content_hashes,
+            external_processing_mode=self._settings.external_processing_mode,
         )
 
     def _run_approved_reassessment_pipeline(
@@ -525,6 +533,7 @@ class AIAnalysisWorker:
                 content_hashes=content_hashes,
                 reassessment=True,
                 approval_id=approval_id,
+                external_processing_mode=self._settings.external_processing_mode,
             )
 
         allow_external = bool(self._settings.worker_allow_external_gemini)
@@ -589,6 +598,7 @@ class AIAnalysisWorker:
             content_hashes=content_hashes,
             reassessment=True,
             approval_id=approval_id,
+            external_processing_mode=self._settings.external_processing_mode,
         )
 
     def poll_reassessment_once(
@@ -816,9 +826,10 @@ def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
     )
 
     LOG.info(
-        "Starting CivicSignal AI worker on queue '%s' (retry_prefix=%s, model=%s, gemini_enabled=%s, duplicate_gemini_enabled=%s, approved_fixtures=%d, workflow_reassessment=%s)",
+        "Starting CivicSignal AI worker on queue '%s' (retry_prefix=%s, mode=%s, model=%s, gemini_enabled=%s, duplicate_gemini_enabled=%s, approved_fixtures=%d, workflow_reassessment=%s)",
         settings.worker_queue,
         settings.worker_retry_prefix,
+        settings.external_processing_mode,
         runtime.metadata.model_version if runtime.metadata else "unknown",
         settings.gemini_enabled,
         settings.duplicate_gemini_enabled,

@@ -118,7 +118,7 @@ if ($Json) {
     Write-Host 'AI Stack:'
     Write-Host ("  {0,-22} port=8002  healthy={1,-5} managed={2} (pid={3})" -f 'ai-service (FastAPI)', $ai.serviceHealthy, $ai.serviceManaged, ($ai.servicePid ?? '-'))
     Write-Host ("  {0,-22} ready={1,-5} version={2} checksumsVerified={3}" -f 'EfficientNet ONNX', $ai.modelReady, ($ai.modelVersion ?? 'unloaded'), $ai.checksumsVerified)
-    Write-Host ("  {0,-22} available={1,-5} model={2} duplicateGemini={3} (envEnabled={4}, keySet={5})" -f 'Gemini Provider', $ai.geminiAvailable, ($ai.geminiModel ?? 'disabled'), $ai.duplicateGeminiEnabled, ($ai.geminiEnabledInEnv ?? '-'), ($ai.geminiKeyConfigured ?? '-'))
+    Write-Host ("  {0,-22} available={1,-5} model={2} duplicateGemini={3} mode={4} (envEnabled={5}, keySet={6})" -f 'Gemini Provider', $ai.geminiAvailable, ($ai.geminiModel ?? 'disabled'), $ai.duplicateGeminiEnabled, ($ai.externalProcessingMode ?? 'MANUAL_APPROVAL'), ($ai.geminiEnabledInEnv ?? '-'), ($ai.geminiKeyConfigured ?? '-'))
     Write-Host ("  {0,-22} running={1,-5} pid={2} queue={3}" -f 'ai-worker (RabbitMQ)', $ai.workerManaged, ($ai.workerPid ?? '-'), $ai.workerQueue)
     Write-Host ''
     Write-Host 'Frontend Applications:'

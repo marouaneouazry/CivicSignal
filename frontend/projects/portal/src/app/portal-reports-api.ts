@@ -27,11 +27,18 @@ export interface Category {
   active: boolean;
 }
 
+export interface AiProcessingPolicy {
+  mode: 'MANUAL_APPROVAL' | 'ACADEMIC_AUTO' | string;
+  academicAutoEnabled: boolean;
+  consentBasis?: string;
+}
+
 export interface ReportInput {
   description: string;
   latitude: number;
   longitude: number;
   categoryCode?: string;
+  externalAiConsent?: boolean;
 }
 
 export type CitizenCategoryProvenance =
@@ -114,6 +121,10 @@ export class PortalReportsApi {
 
   categories() {
     return this.http.get<Category[]>(this.api + '/categories');
+  }
+
+  aiProcessingPolicy() {
+    return this.http.get<AiProcessingPolicy>(this.api + '/reports/ai-processing-policy');
   }
 
   submit(report: ReportInput, photos: readonly File[]) {

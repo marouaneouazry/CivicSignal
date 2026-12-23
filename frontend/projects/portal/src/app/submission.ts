@@ -43,6 +43,8 @@ export class SubmissionPage {
   readonly uploading = signal(false);
   readonly progress = signal<number | null>(null);
   readonly submitted = signal<ReportDetail | null>(null);
+  readonly academicAutoEnabled = signal(false);
+  readonly externalAiConsent = signal(false);
 
   constructor() {
     const initial = inject(ActivatedRoute).snapshot.queryParamMap.get('categorie');
@@ -55,6 +57,16 @@ export class SubmissionPage {
       },
       error: () => this.categoryUnavailable.set(true),
     });
+    if (typeof this.api.aiProcessingPolicy === 'function') {
+      this.api.aiProcessingPolicy().pipe(takeUntilDestroyed(this.destroy)).subscribe({
+        next: policy => {
+          const enabled = !!policy?.academicAutoEnabled;
+          this.academicAutoEnabled.set(enabled);
+          if (!enabled) this.externalAiConsent.set(false);
+        },
+        error: () => this.academicAutoEnabled.set(false),
+      });
+    }
     this.destroy.onDestroy(() => this.releasePreviews());
   }
 
@@ -120,9 +132,12 @@ export class SubmissionPage {
 
     const code = this.category();
     const categoryCode = this.categories().some(item => item.code === code) ? code : undefined;
+    const payload = this.academicAutoEnabled()
+      ? { description, latitude: point.lat, longitude: point.lng, categoryCode, externalAiConsent: this.externalAiConsent() }
+      : { description, latitude: point.lat, longitude: point.lng, categoryCode };
     this.uploading.set(true);
     this.progress.set(null);
-    this.api.submit({ description, latitude: point.lat, longitude: point.lng, categoryCode }, photos.map(pic => pic.file))
+    this.api.submit(payload, photos.map(pic => pic.file))
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({
         next: event => {
           if (event.type === HttpEventType.UploadProgress && event.total) {

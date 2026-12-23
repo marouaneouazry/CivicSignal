@@ -107,9 +107,10 @@ public class WorkflowReviewService {
         var costEstimate = data.hasNonNull("costEstimate") ? data.get("costEstimate") : null;
         Boolean reqManual = data.hasNonNull("requiresManualReview") ? data.get("requiresManualReview").asBoolean() : null;
         var reasons = data.hasNonNull("manualReviewReasons") ? data.get("manualReviewReasons") : null;
+        var extMode = data.hasNonNull("externalProcessingMode") ? data.get("externalProcessingMode").asText() : null;
         return new Analysis(data.path("predictedCategory"), severityNode, data.path("similarReports"),
                 data.path("modelVersion").asText(), envelope.path("occurredAt").asText(),
-                citizenCat, disagreement, sevAssessment, costEstimate, reqManual, reasons);
+                citizenCat, disagreement, sevAssessment, costEstimate, reqManual, reasons, extMode);
     }
     private Case view(UUID caseId) {
         var rows = db.query("""

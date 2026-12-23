@@ -266,6 +266,173 @@ class ExternalAiApprovalWorkerTests(unittest.TestCase):
             self.assertNotIn("503", env["data"]["severityAssessment"]["justification"])
             self.assertIn("manuelle", env["data"]["severityAssessment"]["justification"].lower())
 
+    def test_academic_auto_mode_runs_full_pipeline_and_preserves_fail_closed_controls(self) -> None:
+        from app.events import parse_report_created_message
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bdir = create_disposable_bundle(Path(tmp))
+            img_src = _make_solid_jpeg((220, 30, 30))
+            img_cand = _make_solid_jpeg((210, 35, 35))
+            rid_src = str(uuid.uuid4())
+            rid_cand = str(uuid.uuid4())
+            key_src = f"reports/{rid_src}/{uuid.uuid4()}.jpg"
+            key_cand = f"reports/{rid_cand}/{uuid.uuid4()}.jpg"
+            desc_src = "Nid-de-poule profond sur la chaussée."
+            desc_cand = "Grand nid-de-poule au même endroit."
+
+            # 1. ACADEMIC_AUTO with informed participant consent -> automatic Gemini severity + MAD cost + dual Gemini duplicates
+            auto_cfg = AISettings(
+                model_dir=bdir,
+                verify_checksums=True,
+                fail_fast_on_missing_model=True,
+                gemini_enabled=True,
+                gemini_api_key="dummy-key",
+                gemini_max_retries=0,
+                worker_allow_external_gemini=False,  # ACADEMIC_AUTO alone permits consented test reports
+                external_processing_mode="ACADEMIC_AUTO",
+                duplicate_detection_enabled=True,
+                duplicate_gemini_enabled=True,
+            )
+            runtime = ClassificationModelRuntime(auto_cfg)
+            runtime.load_startup_bundle()
+            catalog = CostCatalog.load(DEFAULT_COST_CATALOG_PATH)
+
+            sev_calls = {"n": 0}
+            dup_calls = {"n": 0}
+
+            def mock_sev(*_args):
+                sev_calls["n"] += 1
+                return _valid_gemini_json(severity="HIGH")
+
+            def mock_dup(*_args):
+                dup_calls["n"] += 1
+                return _valid_dup_json("LIKELY_DUPLICATE", "Probable doublon du même incident.")
+
+            nearby_consented = [
+                NearbyReportCandidate(
+                    report_id=rid_cand,
+                    distance_meters=12.0,
+                    created_at="2026-12-23T11:55:00Z",
+                    status="AWAITING_VALIDATION",
+                    category_code="POTHOLE",
+                    citizen_category_code="POTHOLE",
+                    description=desc_cand,
+                    image_keys=(key_cand,),
+                    external_processing_approved=True,
+                    external_approval_basis="ACADEMIC_TEST_PARTICIPANT_CONSENT",
+                )
+            ]
+            photo_reader = FakePhotoReader({key_src: (img_src, "image/jpeg"), key_cand: (img_cand, "image/jpeg")})
+            worker_auto = AIAnalysisWorker(
+                settings=auto_cfg,
+                runtime=runtime,
+                photo_reader=photo_reader,
+                severity_provider=GeminiSeverityProvider(auto_cfg, generate_fn=mock_sev),
+                cost_estimator=LocalCostEstimator(catalog),
+                ledger=EventLedger(None),
+                duplicate_service=DuplicateDetectionService(
+                    settings=auto_cfg,
+                    nearby_reader=FakeNearbyReader(nearby_consented),
+                    photo_reader=photo_reader,
+                    comparator=GeminiDuplicateComparator(auto_cfg, generate_fn=mock_dup),
+                ),
+            )
+
+            ev_consented = str(uuid.uuid4())
+            msg_consented = _make_report_created_msg(
+                event_id=ev_consented,
+                report_id=rid_src,
+                image_keys=[key_src],
+                citizen_category_code="POTHOLE",
+                description=desc_src,
+                delivery_tag=1,
+                external_processing_approved=True,
+                external_approval_basis="ACADEMIC_TEST_PARTICIPANT_CONSENT",
+            )
+            ch_auto = FakeBrokerChannel([msg_consented])
+            self.assertEqual(worker_auto.poll_once(ch_auto), "DONE")
+            self.assertEqual(sev_calls["n"], 1)
+            self.assertEqual(dup_calls["n"], 1)
+            env_auto = json.loads(ch_auto.published[0]["body"].decode("utf-8"))
+            self.assertEqual(env_auto["data"]["externalProcessingMode"], "ACADEMIC_AUTO")
+            self.assertEqual(env_auto["data"]["predictedSeverity"]["level"], "HIGH")
+            self.assertEqual(env_auto["data"]["severityAssessment"]["externalApprovalBasis"], "ACADEMIC_TEST_PARTICIPANT_CONSENT")
+            self.assertTrue(env_auto["data"]["costEstimate"]["available"])
+            self.assertEqual(env_auto["data"]["duplicateCandidates"][0]["geminiAssessment"], "LIKELY_DUPLICATE")
+            self.assertTrue(env_auto["data"]["duplicateCandidates"][0]["geminiComparison"]["dualReportApprovalVerified"])
+
+            # 2. ACADEMIC_AUTO with DECLINED participant consent -> stays strictly local-only (0 extra Gemini calls!)
+            ev_declined = str(uuid.uuid4())
+            msg_declined = _make_report_created_msg(
+                event_id=ev_declined,
+                report_id=rid_src,
+                image_keys=[key_src],
+                citizen_category_code="POTHOLE",
+                description=desc_src,
+                delivery_tag=2,
+                external_processing_approved=False,
+                external_approval_basis=None,
+            )
+            ch_declined = FakeBrokerChannel([msg_declined])
+            self.assertEqual(worker_auto.poll_once(ch_declined), "DONE")
+            self.assertEqual(sev_calls["n"], 1)
+            self.assertEqual(dup_calls["n"], 1)
+            env_declined = json.loads(ch_declined.published[0]["body"].decode("utf-8"))
+            self.assertIsNone(env_declined["data"]["predictedSeverity"])
+            self.assertEqual(env_declined["data"]["severityAssessment"]["status"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+            self.assertEqual(env_declined["data"]["duplicateCandidates"][0]["geminiStatus"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+
+            # 3. Default MANUAL_APPROVAL mode MUST REJECT ACADEMIC_TEST_PARTICIPANT_CONSENT (fail-closed!)
+            manual_cfg = AISettings(
+                model_dir=bdir,
+                verify_checksums=True,
+                fail_fast_on_missing_model=True,
+                gemini_enabled=True,
+                gemini_api_key="dummy-key",
+                gemini_max_retries=0,
+                worker_allow_external_gemini=True,
+                external_processing_mode="MANUAL_APPROVAL",
+                duplicate_detection_enabled=True,
+                duplicate_gemini_enabled=True,
+            )
+            worker_manual = AIAnalysisWorker(
+                settings=manual_cfg,
+                runtime=runtime,
+                photo_reader=photo_reader,
+                severity_provider=GeminiSeverityProvider(manual_cfg, generate_fn=mock_sev),
+                cost_estimator=LocalCostEstimator(catalog),
+                ledger=EventLedger(None),
+                duplicate_service=DuplicateDetectionService(
+                    settings=manual_cfg,
+                    nearby_reader=FakeNearbyReader(nearby_consented),
+                    photo_reader=photo_reader,
+                    comparator=GeminiDuplicateComparator(manual_cfg, generate_fn=mock_dup),
+                ),
+            )
+            ch_manual = FakeBrokerChannel([msg_consented])
+            self.assertEqual(worker_manual.poll_once(ch_manual), "DONE")
+            self.assertEqual(sev_calls["n"], 1)
+            self.assertEqual(dup_calls["n"], 1)
+            env_manual = json.loads(ch_manual.published[0]["body"].decode("utf-8"))
+            self.assertEqual(env_manual["data"]["externalProcessingMode"], "MANUAL_APPROVAL")
+            self.assertIsNone(env_manual["data"]["predictedSeverity"])
+            self.assertEqual(env_manual["data"]["severityAssessment"]["status"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+            self.assertEqual(env_manual["data"]["duplicateCandidates"][0]["geminiStatus"], "EXTERNAL_PROCESSING_NOT_APPROVED")
+
+            # 4. Isolated retry return routing key 'ai-analysis' parses cleanly for attempt 2
+            parsed_retry = parse_report_created_message(
+                body=msg_consented["body"],
+                content_type="application/json",
+                delivery_mode=2,
+                message_id=ev_consented,
+                headers={"civicsignal-attempt": 2},
+                exchange="civicsignal.retry.return",
+                routing_key="ai-analysis",
+            )
+            self.assertEqual(parsed_retry.attempt, 2)
+            self.assertTrue(parsed_retry.external_processing_approved)
+            self.assertEqual(parsed_retry.external_approval_basis, "ACADEMIC_TEST_PARTICIPANT_CONSENT")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,6 +35,25 @@ ALLOWED_EXTERNAL_APPROVAL_BASES: frozenset[str] = frozenset(
     }
 )
 
+ACADEMIC_CONSENT_APPROVAL_BASIS = "ACADEMIC_TEST_PARTICIPANT_CONSENT"
+
+ACADEMIC_AUTO_APPROVAL_BASES: frozenset[str] = ALLOWED_EXTERNAL_APPROVAL_BASES | frozenset(
+    {ACADEMIC_CONSENT_APPROVAL_BASIS}
+)
+
+
+def allowed_approval_bases_for_mode(mode: str | None) -> frozenset[str]:
+    """Return allowed external-processing approval bases for the configured processing mode.
+
+    In default ``MANUAL_APPROVAL`` mode, only operator-approved synthetic fixtures or manually
+    reviewed non-sensitive inputs are accepted. ``ACADEMIC_TEST_PARTICIPANT_CONSENT`` is accepted
+    exclusively when ``AI_EXTERNAL_PROCESSING_MODE=ACADEMIC_AUTO`` is explicitly configured for
+    controlled local academic testing with non-sensitive data.
+    """
+    if isinstance(mode, str) and mode.strip().upper() == "ACADEMIC_AUTO":
+        return ACADEMIC_AUTO_APPROVAL_BASES
+    return ALLOWED_EXTERNAL_APPROVAL_BASES
+
 PRIVACY_LIMITATIONS_NOTICE = (
     "Metadata stripping (EXIF/GPS/XMP/IPTC) and regex text redaction do NOT provide complete "
     "anonymization: visible faces, license plates, personal names, and other identifying details "

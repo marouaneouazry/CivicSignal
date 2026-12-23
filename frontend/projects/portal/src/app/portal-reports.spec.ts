@@ -56,6 +56,7 @@ describe('Citizen report pages', () => {
   it('sends the approved JSON and photo parts, reports progress, and shows the persisted result', async () => {
     const page = TestBed.createComponent(SubmissionPage).componentInstance;
     http.expectOne(api + '/categories').flush([{ code: 'POTHOLE', label: 'Nid-de-poule', active: true }]);
+    http.expectOne(api + '/reports/ai-processing-policy').flush({ mode: 'MANUAL_APPROVAL', academicAutoEnabled: false });
     page.submit();
     expect(page.error()).toContain('une à cinq');
     http.expectNone(api + '/reports');
@@ -92,6 +93,7 @@ describe('Citizen report pages', () => {
   it('limits the batch, allows an unavailable catalog and preserves the draft on network failure', async () => {
     const page = TestBed.createComponent(SubmissionPage).componentInstance;
     http.expectOne(api + '/categories').flush({}, { status: 503, statusText: 'Unavailable' });
+    http.expectOne(api + '/reports/ai-processing-policy').flush({}, { status: 503, statusText: 'Unavailable' });
     expect(page.categoryUnavailable()).toBe(true);
     page.description.set(detail.description);
     page.location.set(new LatLng(33.57, -7.58));
@@ -116,6 +118,52 @@ describe('Citizen report pages', () => {
     page.submit();
     http.expectOne(api + '/reports').flush({}, { status: 413, statusText: 'Too large' });
     expect(page.error()).toContain('taille autorisée');
+  });
+
+  it('displays the academic external AI notice and submits informed permission in ACADEMIC_AUTO mode', async () => {
+    const fixture = TestBed.createComponent(SubmissionPage);
+    const page = fixture.componentInstance;
+    http.expectOne(api + '/categories').flush([{ code: 'POTHOLE', label: 'Nid-de-poule', active: true }]);
+    http.expectOne(api + '/reports/ai-processing-policy').flush({
+      mode: 'ACADEMIC_AUTO',
+      academicAutoEnabled: true,
+      consentBasis: 'ACADEMIC_TEST_PARTICIPANT_CONSENT',
+    });
+    fixture.detectChanges();
+
+    const notice = fixture.nativeElement.querySelector('[data-testid="academic-external-ai-notice"]');
+    expect(notice).not.toBeNull();
+    expect(notice.textContent).toContain('Environnement de test académique');
+    expect(notice.textContent).toContain('Gemini');
+    expect(page.externalAiConsent()).toBe(false);
+
+    page.description.set('Nid-de-poule sur la route');
+    page.category.set('POTHOLE');
+    page.location.set(new LatLng(33.57, -7.58));
+    page.confirmLocation(true);
+    const photo = new File(['fixture'], 'route.png', { type: 'image/png' });
+    page.previews.set([{ name: photo.name, file: photo, url: 'blob:auto', compressed: false }]);
+
+    // Consent unchecked -> submits externalAiConsent: false (local-only fallback)
+    page.submit();
+    const declinedReq = http.expectOne({ method: 'POST', url: api + '/reports' });
+    const declinedMeta = JSON.parse(await ((declinedReq.request.body as FormData).get('report') as Blob).text());
+    expect(declinedMeta.externalAiConsent).toBe(false);
+    declinedReq.flush(detail, { status: 201, statusText: 'Created' });
+
+    // Consent checked -> submits externalAiConsent: true
+    page.submitted.set(null);
+    page.description.set('Nid-de-poule non sensible');
+    page.category.set('POTHOLE');
+    page.location.set(new LatLng(33.57, -7.58));
+    page.confirmLocation(true);
+    page.previews.set([{ name: photo.name, file: photo, url: 'blob:auto2', compressed: false }]);
+    page.externalAiConsent.set(true);
+    page.submit();
+    const consentedReq = http.expectOne({ method: 'POST', url: api + '/reports' });
+    const consentedMeta = JSON.parse(await ((consentedReq.request.body as FormData).get('report') as Blob).text());
+    expect(consentedMeta.externalAiConsent).toBe(true);
+    consentedReq.flush(detail, { status: 201, statusText: 'Created' });
   });
 
   it('loads paginated results, cancels outdated pages, and displays empty and unavailable states', () => {

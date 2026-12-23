@@ -34,6 +34,7 @@ LOG = logging.getLogger("civicsignal.ai.severity")
 from .anonymizer import (
     ALLOWED_EXTERNAL_APPROVAL_BASES,
     PRIVACY_LIMITATIONS_NOTICE,
+    allowed_approval_bases_for_mode,
     sanitize_citizen_text,
     strip_image_metadata_and_resize,
 )
@@ -503,13 +504,14 @@ class GeminiSeverityProvider:
             )
 
         # Fail closed unless input is explicitly approved for external multimodal processing
-        # with an allowed non-sensitive basis (metadata stripping does not remove faces/plates/names).
+        # with an allowed basis for the active mode (metadata stripping does not remove faces/plates/names).
+        allowed_bases = allowed_approval_bases_for_mode(self._settings.external_processing_mode)
         normalized_basis = (
             external_approval_basis.strip().upper()
             if isinstance(external_approval_basis, str) and external_approval_basis.strip()
             else None
         )
-        if (external_processing_approved is not True) or (normalized_basis not in ALLOWED_EXTERNAL_APPROVAL_BASES):
+        if (external_processing_approved is not True) or (normalized_basis not in allowed_bases):
             return build_unavailable_severity_assessment(
                 status="EXTERNAL_PROCESSING_NOT_APPROVED",
                 diagnostic_code="EXTERNAL_PROCESSING_NOT_APPROVED",

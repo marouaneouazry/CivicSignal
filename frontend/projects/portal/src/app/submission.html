@@ -36,6 +36,20 @@
     <portal-incident-location [(location)]="location" [confirmed]="locationConfirmed()"
       (confirmedChange)="confirmLocation($event)" [locked]="uploading()" />
     <div class="stack form-footer">
+      @if (academicAutoEnabled()) {
+        <div class="card stack" data-testid="academic-external-ai-notice">
+          <p><strong>Environnement de test académique (données non sensibles uniquement)</strong></p>
+          <p class="muted">Dans ce mode de test local, les photographies (métadonnées EXIF/GPS supprimées) et la description des signalements autorisés sont analysées automatiquement par notre modèle local et par un service d’IA externe (Gemini) pour estimer la gravité, l’intervention et les doublons potentiels. N’ajoutez aucune donnée personnelle (visages, plaques d’immatriculation, noms ou coordonnées privées).</p>
+          <label>
+            <input type="checkbox" [checked]="externalAiConsent()" [disabled]="uploading()"
+              (change)="externalAiConsent.set($any($event.target).checked)">
+            J’autorise l’analyse automatique par IA externe (Gemini) pour ce signalement de test non sensible.
+          </label>
+          @if (!externalAiConsent()) {
+            <p class="muted" role="status">Analyse locale uniquement : ce signalement sera classé localement sans transmission à un service externe.</p>
+          }
+        </div>
+      }
       <div class="actions"><button mat-flat-button type="submit" [disabled]="uploading() || preparing()">Envoyer le signalement</button></div>
       @if (uploading()) {
         <mat-progress-bar [mode]="progress() === null ? 'indeterminate' : 'determinate'" [value]="progress() ?? 0"
