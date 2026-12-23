@@ -80,7 +80,7 @@ $allHealthy = (
     @($infra.Values | Where-Object { $_ -ne 'healthy' }).Count -eq 0 -and
     @($services.Values | Where-Object { -not ($_.healthy -and $_.eurekaUp) }).Count -eq 0 -and
     @($frontends.Values | Where-Object { -not $_.healthy }).Count -eq 0 -and
-    $ai.serviceHealthy -and $ai.modelReady -and $ai.workerManaged
+    $ai.pipelineReady
 )
 
 $report = [pscustomobject]@{
@@ -120,7 +120,12 @@ if ($Json) {
     Write-Host ("  {0,-22} port=8002  healthy={1,-5} managed={2} (pid={3})" -f 'ai-service (FastAPI)', $ai.serviceHealthy, $ai.serviceManaged, ($ai.servicePid ?? '-'))
     Write-Host ("  {0,-22} ready={1,-5} version={2} checksumsVerified={3}" -f 'EfficientNet ONNX', $ai.modelReady, ($ai.modelVersion ?? 'unloaded'), $ai.checksumsVerified)
     Write-Host ("  {0,-22} available={1,-5} model={2} duplicateGemini={3} mode={4} (envEnabled={5}, keySet={6})" -f 'Gemini Provider', $ai.geminiAvailable, ($ai.geminiModel ?? 'disabled'), $ai.duplicateGeminiEnabled, ($ai.externalProcessingMode ?? 'MANUAL_APPROVAL'), ($ai.geminiEnabledInEnv ?? '-'), ($ai.geminiKeyConfigured ?? '-'))
-    Write-Host ("  {0,-22} running={1,-5} pid={2} queue={3}" -f 'ai-worker (RabbitMQ)', $ai.workerManaged, ($ai.workerPid ?? '-'), $ai.workerQueue)
+    Write-Host ("  {0,-22} ready={1,-5} running={2,-5} queueDeclared={3,-5} pending={4} pid={5} queue={6}" -f 'ai-worker (RabbitMQ)', $ai.workerReady, $ai.workerManaged, ($ai.workerQueueDeclared ?? '-'), ($ai.workerMessagesReady ?? '-'), ($ai.workerPid ?? '-'), $ai.workerQueue)
+    Write-Host ("  {0,-22} ready={1}" -f 'AI Async Pipeline', $ai.pipelineReady)
+    if ($ai.warnings -and $ai.warnings.Count -gt 0) {
+        Write-Host '  Configuration notes:'
+        foreach ($w in $ai.warnings) { Write-Host "    - $w" }
+    }
     Write-Host ''
     Write-Host 'Frontend Applications:'
     foreach ($k in $frontends.Keys) {

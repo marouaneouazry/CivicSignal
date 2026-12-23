@@ -130,13 +130,16 @@ function Get-AppEnvironment([string]$Name, $Config) {
         $names += 'RABBITMQ_USER', 'RABBITMQ_PASSWORD', 'RABBITMQ_HOST', 'RABBITMQ_PORT', 'RABBITMQ_VHOST'
     }
     switch ($Name) {
+        'api-gateway' {
+            $values['AI_SERVICE_URL'] = "http://127.0.0.1:$($Apps['ai-service'])"
+        }
         'auth-service' {
             # Browser HTTP exception is confined to this loopback Auth child process.
             $values['AUTH_REFRESH_COOKIE_SECURE'] = 'false'
             $values['WORKFLOW_DIRECTORY_ENABLED'] = 'true'
             $values['CIVICSIGNAL_NOTIFICATION_DIRECTORY_ENABLED'] = 'true'
             $values['AUTH_WORKFLOW_URL'] = 'http://127.0.0.1:8083'
-            $values['AUTH_EMAIL_ENABLED'] = if ($Config['AUTH_EMAIL_ENABLED']) { [string]$Config['AUTH_EMAIL_ENABLED'] } else { 'true' }
+            $values['AUTH_EMAIL_ENABLED'] = if (-not [string]::IsNullOrWhiteSpace([string]$Config['AUTH_EMAIL_ENABLED'])) { [string]$Config['AUTH_EMAIL_ENABLED'] } else { 'true' }
             $values['AUTH_PORTAL_BASE_URL'] = if ($Config['AUTH_PORTAL_BASE_URL']) { [string]$Config['AUTH_PORTAL_BASE_URL'] } else { 'http://localhost:4200' }
             $values['AUTH_DASHBOARD_BASE_URL'] = if ($Config['AUTH_DASHBOARD_BASE_URL']) { [string]$Config['AUTH_DASHBOARD_BASE_URL'] } else { 'http://localhost:4201' }
             $values['AUTH_PASSWORD_RESET_EXPIRY_MINUTES'] = if ($Config['AUTH_PASSWORD_RESET_EXPIRY_MINUTES']) { [string]$Config['AUTH_PASSWORD_RESET_EXPIRY_MINUTES'] } else { '30' }
@@ -182,20 +185,43 @@ function Get-AppEnvironment([string]$Name, $Config) {
     $values
 }
 
+function Get-BackendSourceHash([string]$Directory) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $items = [Collections.Generic.List[IO.FileInfo]]::new()
+        $pom = Get-Item -LiteralPath (Join-Path $Directory 'pom.xml') -ErrorAction SilentlyContinue
+        if ($pom) { $items.Add($pom) }
+        $srcMain = Join-Path $Directory 'src/main'
+        if (Test-Path -LiteralPath $srcMain) {
+            foreach ($f in (Get-ChildItem -LiteralPath $srcMain -Recurse -File | Sort-Object FullName)) {
+                $items.Add($f)
+            }
+        }
+        $builder = [Text.StringBuilder]::new()
+        foreach ($f in $items) {
+            $rel = [IO.Path]::GetRelativePath($Directory, $f.FullName).Replace('\', '/')
+            $fileHash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+            [void]$builder.AppendLine("${rel}:${fileHash}")
+        }
+        $bytes = [Text.Encoding]::UTF8.GetBytes($builder.ToString())
+        [Convert]::ToHexString($sha.ComputeHash($bytes)).ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
 function Test-BackendJarCurrent([string]$Name, [string]$Directory) {
     $targetDir = Join-Path $Directory 'target'
     if (-not (Test-Path -LiteralPath $targetDir)) { return $null }
-    $jars = @(Get-ChildItem -Path $targetDir -Filter "$Name-*.jar" -File)
+    $jars = @(Get-ChildItem -LiteralPath $targetDir -Filter "$Name-*.jar" -File)
     if ($jars.Count -ne 1) { return $null }
-    $jarTime = $jars[0].LastWriteTimeUtc
-    $pom = Get-Item -LiteralPath (Join-Path $Directory 'pom.xml') -ErrorAction SilentlyContinue
-    if ($pom -and $pom.LastWriteTimeUtc -gt $jarTime) { return $null }
-    $srcDir = Join-Path $Directory 'src'
-    if (Test-Path -LiteralPath $srcDir) {
-        $newer = Get-ChildItem -Path $srcDir -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $jarTime } | Select-Object -First 1
-        if ($newer) { return $null }
+    $stampPath = Join-Path $State "$Name-build.sha256"
+    if (-not (Test-Path -LiteralPath $stampPath -PathType Leaf)) { return $null }
+    $expected = "$(Get-BackendSourceHash $Directory) $((Get-FileHash -LiteralPath $jars[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+    if ([IO.File]::ReadAllText($stampPath).Trim() -eq $expected) {
+        return $jars[0].FullName
     }
-    $jars[0].FullName
+    $null
 }
 
 function Build-BackendApp([string]$Name, [string]$Directory, [switch]$Offline, [switch]$Rebuild) {
@@ -206,7 +232,7 @@ function Build-BackendApp([string]$Name, [string]$Directory, [switch]$Offline, [
     $log = Join-Path $State "$Name-build.log"
     $mavenArgs = @('-B', '-ntp', '-DskipTests', 'package')
     if ($Offline) { $mavenArgs = @('-o') + $mavenArgs }
-    Push-Location $Directory
+    Push-Location -LiteralPath $Directory
     try {
         & .\mvnw.cmd @mavenArgs *> $log
         if ($LASTEXITCODE) {
@@ -216,9 +242,37 @@ function Build-BackendApp([string]$Name, [string]$Directory, [switch]$Offline, [
     } finally {
         Pop-Location
     }
-    $jars = @(Get-ChildItem -Path (Join-Path $Directory 'target') -Filter "$Name-*.jar" -File)
+    $jars = @(Get-ChildItem -LiteralPath (Join-Path $Directory 'target') -Filter "$Name-*.jar" -File)
     if ($jars.Count -ne 1) { throw "Expected one runnable jar for $Name. Check the module's target directory." }
+    $stamp = "$(Get-BackendSourceHash $Directory) $((Get-FileHash -LiteralPath $jars[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
+    [IO.File]::WriteAllText((Join-Path $State "$Name-build.sha256"), $stamp)
     $jars[0].FullName
+}
+
+function Build-AllBackends([switch]$Offline, [switch]$Rebuild) {
+    $built = 0
+    $runningSkipped = 0
+    foreach ($name in $BackendServices) {
+        $directory = Join-Path $Root "backend/$name"
+        if (Get-ManagedProcess $name) {
+            $runningSkipped++
+            continue
+        }
+        $before = if (-not $Rebuild) { Test-BackendJarCurrent $name $directory } else { $null }
+        if (-not $before) {
+            Write-Host "Packaging $name via Maven wrapper..."
+            $built++
+        }
+        [void](Build-BackendApp $name $directory -Offline:$Offline -Rebuild:$Rebuild)
+    }
+    if ($runningSkipped -gt 0) {
+        Write-Host "Skipped repackaging $runningSkipped running Java service(s) to avoid Windows JAR locks (use Restart.ps1 -Rebuild to rebuild)."
+    }
+    if ($built -eq 0 -and $runningSkipped -eq 0) {
+        Write-Host 'All six Java service JARs are already up to date.'
+    } elseif ($built -gt 0) {
+        Write-Host "Prepared $built Java service JAR(s)."
+    }
 }
 
 function Test-SharedAngularCurrent {
@@ -231,7 +285,7 @@ function Test-SharedAngularCurrent {
     }
     $sharedSrc = Join-Path $frontend 'projects/shared/src'
     if (Test-Path -LiteralPath $sharedSrc) {
-        $newer = Get-ChildItem -Path $sharedSrc -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $distTime } | Select-Object -First 1
+        $newer = Get-ChildItem -LiteralPath $sharedSrc -Recurse -File | Where-Object { $_.LastWriteTimeUtc -gt $distTime } | Select-Object -First 1
         if ($newer) { return $false }
     }
     $true
@@ -242,8 +296,9 @@ function Build-SharedAngular([switch]$Rebuild) {
     $frontend = Join-Path $Root 'frontend'
     $cli = Join-Path $frontend 'node_modules/@angular/cli/bin/ng.js'
     $log = Join-Path $State 'angular-shared-build.log'
-    Push-Location $frontend
+    Push-Location -LiteralPath $frontend
     try {
+        Write-Host 'Building shared Angular library...'
         & $Node $cli build shared *> $log
         if ($LASTEXITCODE) { throw "Shared Angular library build failed. Check $log." }
     } finally {
@@ -273,6 +328,28 @@ function Start-ManagedApp([string]$Name, [string]$Executable, [string[]]$Argumen
     }
 }
 
+function Get-RabbitQueueInfo($Config, [string]$QueueName) {
+    if (-not $Config) { return $null }
+    $user = [string]$Config['RABBITMQ_USER']
+    $pass = [string]$Config['RABBITMQ_PASSWORD']
+    if ([string]::IsNullOrWhiteSpace($user) -or [string]::IsNullOrWhiteSpace($pass)) { return $null }
+    $vhost = if ($Config['RABBITMQ_VHOST']) { [string]$Config['RABBITMQ_VHOST'] } else { '/' }
+    $vhostEsc = [uri]::EscapeDataString($vhost)
+    $queueEsc = [uri]::EscapeDataString($QueueName)
+    $token = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${user}:${pass}"))
+    try {
+        $resp = Invoke-RestMethod -Uri "http://127.0.0.1:15672/api/queues/$vhostEsc/$queueEsc" `
+            -Headers @{ Authorization = "Basic $token" } -TimeoutSec 3 -NoProxy
+        return [pscustomobject]@{
+            exists = $true
+            messagesReady = [int]($resp.messages_ready ?? 0)
+            messagesUnacked = [int]($resp.messages_unacknowledged ?? 0)
+            consumers = [int]($resp.consumers ?? 0)
+        }
+    } catch { }
+    [pscustomobject]@{ exists = $false; messagesReady = $null; messagesUnacked = $null; consumers = $null }
+}
+
 function Get-AiStatusSnapshot($Config = $null) {
     $port = [int]$Apps['ai-service']
     $serviceProc = Get-ManagedProcess 'ai-service'
@@ -286,6 +363,7 @@ function Get-AiStatusSnapshot($Config = $null) {
     $geminiModel = $null
     $duplicateGeminiEnabled = $false
     $externalProcessingMode = if ($Config -and $Config['AI_EXTERNAL_PROCESSING_MODE']) { ([string]$Config['AI_EXTERNAL_PROCESSING_MODE']).Trim().ToUpperInvariant() } else { 'MANUAL_APPROVAL' }
+    $workerQueue = if ($Config -and $Config['AI_WORKER_QUEUE']) { [string]$Config['AI_WORKER_QUEUE'] } else { 'civicsignal.ai-analysis.events' }
 
     $geminiEnabledConfig = if ($Config) { Test-Truthy $Config['GEMINI_ENABLED'] $false } else { $null }
     $geminiKeySetConfig = if ($Config) {
@@ -333,6 +411,37 @@ function Get-AiStatusSnapshot($Config = $null) {
         } catch { }
     }
 
+    $queueInfo = Get-RabbitQueueInfo $Config $workerQueue
+    $workerQueueDeclared = if ($queueInfo) { [bool]$queueInfo.exists } else { $null }
+    $workerMessagesReady = if ($queueInfo) { $queueInfo.messagesReady } else { $null }
+    $workerLogStarted = $false
+    $workerLedgerPath = if ($Config -and $Config['AI_WORKER_STATE_DB']) { [string]$Config['AI_WORKER_STATE_DB'] } else { (Join-Path $State 'ai-worker.sqlite3') }
+    $workerLedgerExists = Test-Path -LiteralPath $workerLedgerPath -PathType Leaf
+    if ($workerProc) {
+        $combined = ''
+        foreach ($logFile in @((Join-Path $State 'ai-worker-error.log'), (Join-Path $State 'ai-worker.log'))) {
+            if (Test-Path -LiteralPath $logFile) {
+                $combined += (Get-Content -LiteralPath $logFile -Raw -ErrorAction SilentlyContinue)
+            }
+        }
+        $workerLogStarted = ($combined -match 'Starting CivicSignal AI worker on queue')
+    }
+    $workerQueueOk = if ($null -ne $workerQueueDeclared) { $workerQueueDeclared } else { $true }
+    $workerReady = [bool]$workerProc -and $workerQueueOk -and ($workerLogStarted -or $workerLedgerExists)
+
+    $warnings = [Collections.Generic.List[string]]::new()
+    if (-not $modelReady) {
+        $warnings.Add("EfficientNet ONNX model is not ready ($($modelDetail ?? 'configure AI_MODEL_DIR and verify checksums')).")
+    }
+    if ($geminiEnabledConfig -eq $true -and $geminiKeySetConfig -eq $false) {
+        $warnings.Add('GEMINI_ENABLED=true but GEMINI_API_KEY is missing or placeholder; local classification and manual severity fallback remain active.')
+    }
+    if ($workerProc -and -not $workerQueueOk) {
+        $warnings.Add("ai-worker queue '$workerQueue' is not declared in RabbitMQ. Run Setup.ps1 to declare isolated lanes.")
+    } elseif ($workerProc -and -not $workerReady) {
+        $warnings.Add("ai-worker process is running (pid=$($workerProc.Id)) but has not confirmed startup initialization.")
+    }
+
     [pscustomobject]@{
         serviceManaged = [bool]$serviceProc
         servicePid = if ($serviceProc) { $serviceProc.Id } else { $null }
@@ -349,7 +458,13 @@ function Get-AiStatusSnapshot($Config = $null) {
         externalProcessingMode = $externalProcessingMode
         workerManaged = [bool]$workerProc
         workerPid = if ($workerProc) { $workerProc.Id } else { $null }
-        workerQueue = if ($Config -and $Config['AI_WORKER_QUEUE']) { [string]$Config['AI_WORKER_QUEUE'] } else { 'civicsignal.ai-analysis.events' }
+        workerQueue = $workerQueue
+        workerQueueDeclared = $workerQueueDeclared
+        workerMessagesReady = $workerMessagesReady
+        workerLedgerReady = $workerLedgerExists
+        workerReady = $workerReady
+        pipelineReady = ($healthOk -and $modelReady -and $workerReady)
+        warnings = $warnings.ToArray()
     }
 }
 

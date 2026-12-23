@@ -1,215 +1,155 @@
 # CivicSignal
 
-CivicSignal is an academic engineering project for reporting urban issues and coordinating municipal interventions in Casablanca. The citizen portal is designed to collect descriptions, photos and locations. The municipal dashboard is designed to help staff review reports, assign interventions and track resolution. The project also plans to evaluate AI-assisted classification, severity prediction and duplicate detection.
+CivicSignal is an academic engineering platform for reporting urban infrastructure issues and coordinating municipal interventions in Casablanca. Citizens submit geo-located reports with private photos and track resolution; municipal administrators, managers, and field agents triage, validate, assign, and resolve cases through role-based dashboards and interactive maps.
 
-The project includes French-language Angular interfaces, Java service discovery, local infrastructure and an AI health endpoint. Citizen identity, citizen reporting and the municipal dashboard use Gateway APIs. See [development progress](docs/PROGRESS.md).
+The platform combines a **local CPU EfficientNet-B0 ONNX image classifier** (`efficientnet_b0_cls_v1`) with an optional, fail-closed **Gemini multimodal Flash** provider (`gemini-3.5-flash-lite`) for severity assessment, indicative repair cost estimation in Moroccan dirhams (MAD), and duplicate report comparison alongside PostGIS spatial lookup and exact SHA-256 photo matching.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Portal["Citizen portal · Angular"] -- "Citizen identity and reports" --> Gateway["API Gateway · 8080"]
-    Dashboard["Municipal dashboard · Angular"] -. "Planned API integration" .-> Gateway
-    Shared["Shared Angular library"] --> Portal
+    Portal["Citizen Portal · Angular · 4200"] -->|"/api"| Gateway["API Gateway · 8080"]
+    Dashboard["Municipal Dashboard · Angular · 4201"] -->|"/api"| Gateway
+    Shared["Shared Angular Library"] --> Portal
     Shared --> Dashboard
-    Gateway <-->|Service discovery| Eureka["Eureka · 8761"]
-    Gateway -->|Configured routes| Auth["Auth · 8081"]
+    Gateway <-->|Discovery| Eureka["Eureka · 8761"]
+    Gateway --> Auth["Auth · 8081"]
     Gateway --> Report["Report · 8082"]
     Gateway --> Workflow["Workflow · 8083"]
     Gateway --> Notification["Notification · 8084"]
+    Gateway --> AI["FastAPI AI · 8002"]
     Auth --> AuthDB[("auth_db")]
+    Auth -->|SMTP · 1025| Mailpit["Mailpit · 8025"]
     Report --> ReportDB[("report_db · PostGIS")]
+    Report -->|Private S3| MinIO["MinIO · 9000"]
     Workflow --> WorkflowDB[("workflow_db")]
     Notification --> NotificationDB[("notification_db")]
-    Report -. "Planned attachments" .-> MinIO["MinIO"]
-    Report -. "Planned events" .-> RabbitMQ["RabbitMQ"]
-    RabbitMQ -. "Planned event delivery" .-> Workflow
-    RabbitMQ -. "Planned event delivery" .-> Notification
-    RabbitMQ -. "Planned analysis" .-> AI["FastAPI · 8000"]
+    Report -->|Events| RabbitMQ["RabbitMQ · 5672"]
+    RabbitMQ --> Workflow
+    RabbitMQ --> Notification
+    RabbitMQ --> Report
+    RabbitMQ -->|Isolated AI lane| Worker["AI Worker · Python"]
+    Worker -->|Read-only S3| MinIO
+    Worker -->|RS256 nearby / reassessment| Report
+    Worker --> Workflow
+    Worker -->|ONNX CPU + optional Gemini| AI
 ```
 
-Solid lines show configured dependencies. The Gateway and all four Java business services register with Eureka. FastAPI runs separately. Dashed lines show planned integration work.
+Java services register with Eureka and own separate PostgreSQL databases with Flyway migrations. FastAPI and the asynchronous AI worker stay outside Eureka and communicate through authenticated internal APIs and isolated RabbitMQ queues (`civicsignal.ai-analysis.*`).
 
-## Repository
+## Required Software (Windows)
 
-```text
-backend/
-  eureka-server/          Service registry
-  api-gateway/            REST routing under /api
-  auth-service/           Accounts and roles
-  report-service/         Report content, attachments and geospatial data
-  workflow-service/       Status, priority, assignment and AI analysis ownership
-  notification-service/   Notification delivery and preferences
-frontend/
-  projects/portal/        Citizen web application
-  projects/dashboard/     Municipal web application
-  projects/shared/        Report types, demonstration fixtures and shared theme
-ai-service/
-  app/ training/ datasets/ models/ tests/
-infrastructure/
-  postgres/               Database bootstrap script
-  minio/                  Pinned MinIO source build
-  local-dev/              Windows setup and application lifecycle scripts
-docs/                     Original project specifications
+| Tool | Required version | Notes |
+| --- | --- | --- |
+| Windows | Windows 10 / 11 (NTFS volume) | Works from any drive letter, username, or path containing spaces |
+| PowerShell | 7.4 or newer (`pwsh`) | Run scripts via `pwsh -NoProfile -File ...` |
+| Git | Current Git for Windows | Used for repository clone and branch management |
+| Java JDK | Java 21 (`java` and `javac`) | `JAVA_HOME`, if set, must match Java 21. Each service includes `./mvnw.cmd` |
+| Python | Python 3.12 | Used for local provisioning and `ai-service/.venv` (CPU inference only; no GPU needed) |
+| Node.js & npm | Node.js 26.x and npm 11.x | CI uses Node 26.13.1 and npm 11.20.0 |
+| Docker Desktop | Linux containers (WSL2) + Compose 2.24+ | Must be running before setup and startup |
+
+Verify prerequisites on any Windows machine without modifying files:
+
+```powershell
+pwsh -NoProfile -File .\infrastructure\local-dev\Setup.ps1 -CheckOnly
 ```
 
-Root files include `AGENTS.md` for development conventions, `.env.example` for local configuration, `.gitignore` and `docker-compose.yml`.
+## Quick Start (Fresh Windows Workstation)
 
-## Technology
-
-| Area | Version |
-| --- | --- |
-| Backend | Java 21, Maven Wrapper 3.3.4 and Maven 3.10.1, Spring Boot 4.1.2, Spring Cloud 2025.1.2, springdoc 3.2.1 |
-| Frontend | Angular and CLI 22.3.0, Angular Material and CDK 22.2.0, TypeScript 6.0.3, Leaflet 1.9.4 |
-| Local tooling | Node.js 26.13.1, npm 11.20.0, Python 3.12.10, Git 2.56.0 |
-| AI service | FastAPI 0.165.0, Uvicorn 0.54.0 |
-| Infrastructure | PostgreSQL 17.12 and PostGIS 3.7.0, RabbitMQ 4.2.9 Management, MinIO RELEASE.2025-10-15T17-29-55Z |
-
-## Prerequisites
-
-- Git, Java 21 and Node.js 26 with npm 11. Each Java project includes a Maven wrapper.
-- Python 3.12 for FastAPI.
-- Docker with Compose and a running Linux engine. Verification used Docker Desktop with WSL2.
-- Internet access for the initial dependency downloads, Docker pulls and MinIO source build.
-
-Clone the repository before running the setup commands.
+### 1. Clone the repository
 
 ```powershell
 git clone https://github.com/marouaneouazry/CivicSignal.git
 Set-Location CivicSignal
+git switch develop
 ```
 
-## Windows local development
+### 2. Obtain the EfficientNet-B0 ONNX model bundle
 
-Open PowerShell 7.4 or newer, start Docker Desktop, and run these commands from the repository root.
+Model weights are kept outside Git. Obtain the authorized team bundle from Google Drive:
+
+- **Google Drive folder:** `MyDrive/CivicSignal/models/classification/v1` (`efficientnet_b0_cls_v1`)
+- **Required files:** `model.onnx`, `class_mapping.json`, `preprocessing.json`, `model_metadata.json`, `artifact_checksums.sha256` (recommended: `MODEL_CARD.md`)
+- **Expected `model.onnx` SHA-256:** `400800ad4c842a0efc8cf1bca634895873b9853c6ff677a933a3cd78500ab739`
+- **Portable default location:** `%LOCALAPPDATA%\CivicSignal\models\classification\v1` (or any local folder outside the repository)
+
+Extract the bundle there (or keep it as a `.zip` archive to import during setup). Never commit model weights or private credentials.
+
+### 3. Run one-time setup
 
 ```powershell
-.\infrastructure\local-dev\Setup.ps1
-.\infrastructure\local-dev\Start.ps1
-# Stop the applications and keep infrastructure running
-.\infrastructure\local-dev\Stop.ps1
-# Or stop both the applications and infrastructure while retaining volumes
-.\infrastructure\local-dev\Stop.ps1 -Infrastructure
+# Interactive setup (checks tools, creates .env with random credentials, verifies model bundle,
+# optionally stores GEMINI_API_KEY once via hidden input, provisions Docker/DB/RabbitMQ/MinIO/keys,
+# installs Python & Angular deps, and packages the six Java services)
+pwsh -NoProfile -File .\infrastructure\local-dev\Setup.ps1
+
+# Or pass an extracted folder or local .zip archive directly:
+pwsh -NoProfile -File .\infrastructure\local-dev\Setup.ps1 -ModelDir "C:\path\to\classification\v1"
+pwsh -NoProfile -File .\infrastructure\local-dev\Setup.ps1 -ModelArchive "C:\Downloads\classification-v1.zip"
 ```
 
-The scripts verify the service databases, provision RabbitMQ topology, private MinIO access and persistent signing keys, then launch the six Java services and both Angular apps. Use [the Windows local development guide](docs/LOCAL-DEVELOPMENT.md) for prerequisites, existing `.env` and key adoption, and troubleshooting. The following sections describe manual startup.
+- **Gemini is optional:** You can skip the API key and run CivicSignal offline with local EfficientNet-B0 classification and manual municipal severity review. If you configure `GEMINI_API_KEY` during setup (or once in the ignored root `.env`), it is stored locally with user-only NTFS permissions and loaded automatically on every startup.
+- **External AI modes:** `MANUAL_APPROVAL` is the safe default (manager 3-checkbox review before any external Gemini call). `ACADEMIC_AUTO` is an explicit opt-in for controlled local academic testing with non-sensitive data and citizen consent.
+- **Existing workstations:** Re-running `Setup.ps1` preserves existing `.env` credentials, Gemini keys, signing keys, Docker volumes, and databases.
 
-## Run the web interfaces
-
-From the repository root in PowerShell:
+### 4. Provision the first municipal administrator (fresh install only)
 
 ```powershell
-Set-Location frontend
-npm ci
-npm run build
-npm run portal
-# In another terminal, from frontend
-npm run dashboard
+pwsh -NoProfile -File .\infrastructure\local-dev\Bootstrap-Admin.ps1
 ```
 
-Open the citizen portal at [localhost:4200](http://localhost:4200) and the municipal dashboard at [localhost:4201](http://localhost:4201). For citizen sign-in, start PostgreSQL, Eureka, Auth and Gateway. The portal uses the Gateway on port 8080 locally and a same-origin `/api` in deployment. Keep the portal origin in the Gateway and Auth allowed-origin settings. See the [Auth setup](backend/auth-service/README.md) for signing keys and cookie settings. OpenStreetMap tiles require network access.
+This runs Auth Service's interactive `bootstrap-admin` CLI against `auth_db` with hidden password input (no hardcoded password, no database backdoor; refuses if any admin already exists).
 
-### Supervisor walkthrough
-
-1. Open the portal and inspect the issue categories and reporting steps.
-2. Register and sign in as a citizen. Reload the page to restore the session from the HttpOnly cookie.
-3. Start Report Service with private MinIO storage enabled. Submit a description, location and photo through the portal, then reload Mes signalements to verify the saved record. See the [Report setup guide](backend/report-service/README.md#private-photo-storage).
-4. Sign in to the dashboard with a provisioned staff account to view the Workflow queue.
-
-### Citizen report browser smoke test
-
-Run the [write smoke script](frontend/tests/portal-reports.smoke.cjs) against a separate disposable stack. Serve the built portal on a loopback port such as 14200. Proxy its same-origin `/api` to a separate Gateway backed by disposable Auth, Report, PostgreSQL/PostGIS, RabbitMQ and MinIO. On that proxy, serve a per-run token as plain text at `/_civicsignal-smoke-fixture`. The script verifies that marker before creating the synthetic citizen and report, and blocks API calls to a different origin. Configure the proxy against the fixture services and databases before exposing the marker. The default development ports are refused.
-
-Allow the fixture origin in Auth and Gateway and apply the Auth HTTP cookie setup only to that local fixture. [Auth development settings](backend/auth-service/README.md)
-
-To exercise category selection, set `CIVICSIGNAL_SMOKE_CATEGORY_LABEL` and `CIVICSIGNAL_SMOKE_CATEGORY_CODE` to the label and code of an active test category.
-
-From the repository root in PowerShell, configure a local Playwright package and a browser executable:
+### 5. Start CivicSignal
 
 ```powershell
-npm install --prefix .verification/report-browser --no-save --no-package-lock playwright-core
-$env:CIVICSIGNAL_PLAYWRIGHT_DIR = (Resolve-Path .verification/report-browser).Path
-$env:CIVICSIGNAL_BROWSER_EXECUTABLE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-$env:CIVICSIGNAL_PORTAL_URL = 'http://127.0.0.1:14200'
-$env:CIVICSIGNAL_SMOKE_FIXTURE_TOKEN = '<token returned by the disposable proxy>'
-node frontend/tests/portal-reports.smoke.cjs
+pwsh -NoProfile -File .\infrastructure\local-dev\Start.ps1
 ```
 
-## Run the infrastructure
+Subsequent sessions require only `Start.ps1`.
 
-Start Docker Desktop. On a fresh checkout, copy [the environment template](.env.example) to `.env` and replace its placeholder passwords with distinct local values. Preserve any existing `.env`. Compose and the database-backed Java apps read this file.
+### 6. Initial municipal setup (fresh database)
+
+1. Open the **Municipal Dashboard** at [http://localhost:4201](http://localhost:4201) and sign in with the administrator account created in Step 4.
+2. Open **Administration** to create municipal **departments**, import or configure starter **categories** (`POTHOLE`, `WASTE`, `STREETLIGHT`), and issue **staff invitations** for `MANAGER` and `AGENT` accounts (assigning each to an active department before activating).
+3. Citizens self-register directly through the **Citizen Portal** at [http://localhost:4200](http://localhost:4200).
+
+## Daily Lifecycle Commands
 
 ```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-# Set local credentials in .env before continuing.
-docker compose config --quiet
-docker compose pull postgres rabbitmq
-docker compose up -d --build --wait
-docker compose ps
+pwsh -NoProfile -File .\infrastructure\local-dev\Start.ps1                 # Start full stack (idempotent)
+pwsh -NoProfile -File .\infrastructure\local-dev\Status.ps1                # Full health, model, Gemini & worker status
+pwsh -NoProfile -File .\infrastructure\local-dev\Status.ps1 -Json          # Machine-readable status
+pwsh -NoProfile -File .\infrastructure\local-dev\Restart.ps1               # Graceful restart (reuses built artifacts)
+pwsh -NoProfile -File .\infrastructure\local-dev\Restart.ps1 -Rebuild      # Rebuild Maven JARs + Angular shared lib
+pwsh -NoProfile -File .\infrastructure\local-dev\Stop.ps1                  # Stop apps (retains Docker & data)
+pwsh -NoProfile -File .\infrastructure\local-dev\Stop.ps1 -Infrastructure  # Also stop Docker containers (retains volumes)
 ```
 
-Compose builds the MinIO Community Edition image locally from the pinned [upstream source release](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z), using `infrastructure/minio/Dockerfile`. The first build needs internet access to fetch the Go and Alpine base images, MinIO source and Go dependencies. Later starts can reuse the local image.
+## Local Application URLs
 
-PostgreSQL is available on port 5432, RabbitMQ on 5672 and its management UI on 15672. MinIO uses 9000 for the API and 9001 for the console. Published services bind to localhost. The PostgreSQL script provisions `auth_db`, `report_db`, `workflow_db` and `notification_db`, each with its own owner. It runs on first initialization of the PostgreSQL volume. PostGIS is enabled in `report_db`.
+| Component | Address | Purpose |
+| --- | --- | --- |
+| Citizen Portal | [http://localhost:4200](http://localhost:4200) | Citizen registration, reporting, maps, tracking, profile & password recovery |
+| Municipal Dashboard | [http://localhost:4201](http://localhost:4201) | Admin, Manager & Agent review, AI analysis, duplicate review, maps & profile |
+| API Gateway | [http://localhost:8080/api](http://localhost:8080/api) | Unified authenticated API entry point (`/actuator/health`) |
+| Eureka Discovery | [http://localhost:8761](http://localhost:8761) | Java microservice registry |
+| FastAPI AI Service | [http://localhost:8002/ai/ready](http://localhost:8002/ai/ready) | Local EfficientNet-B0 ONNX + optional Gemini severity/cost/duplicates |
+| Mailpit Web UI | [http://localhost:8025](http://localhost:8025) | Local inbox capturing password-recovery emails (SMTP `127.0.0.1:1025`) |
+| RabbitMQ Management | [http://localhost:15672](http://localhost:15672) | Broker queues (`civicsignal.ai-analysis.*`, `civicsignal.report-projection.*`) |
+| MinIO Console | [http://localhost:9001](http://localhost:9001) | Private report photo bucket (`civicsignal-report-photos`) |
 
-## Run Java services
+## Local Password Recovery (Mailpit)
 
-From each service directory, run `.\mvnw.cmd spring-boot:run` in a separate terminal. On macOS or Linux use `sh ./mvnw spring-boot:run`. Start Eureka first, then Auth, the other database-backed services and the Gateway. The Gateway and database-backed services load the root `.env` when started from their project directories.
+1. Click **« Mot de passe oublié ? »** on `http://localhost:4200/connexion` (citizen) or `http://localhost:4201/connexion` (municipal staff) and submit the account email.
+2. Open [http://localhost:8025](http://localhost:8025) to view the captured French CivicSignal password recovery email.
+3. Follow the single-use reset link, set a new password (12–72 characters), and sign in.
 
-| Directory under backend | Port | Local check |
-| --- | ---: | --- |
-| eureka-server | 8761 | `/` |
-| api-gateway | 8080 | `/actuator/health` |
-| auth-service | 8081 | `/actuator/health`, `/.well-known/jwks.json` |
-| report-service | 8082 | `/actuator/health` |
-| workflow-service | 8083 | `/actuator/health` |
-| notification-service | 8084 | `/actuator/health` |
+## Documentation & Troubleshooting
 
-The Gateway strips `/api` when forwarding to the owning service. Configure Auth's signing key before startup and keep the issuer, audience and browser origins consistent across processes. The [Auth setup guide](backend/auth-service/README.md) documents JWKS, key rollover and Angular CORS. Run `.\mvnw.cmd verify` from each project to compile, test and package it.
-
-## Run FastAPI
-
-```powershell
-Set-Location ai-service
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
-```
-
-Check [GET /ai/health](http://localhost:8000/ai/health) or open [FastAPI docs](http://localhost:8000/docs). The AI README describes the planned ResNet50 and EfficientNet evaluation, severity prediction and multimodal duplicate detection.
-
-## Local addresses
-
-| Component | Address |
-| --- | --- |
-| Citizen portal | [localhost:4200](http://localhost:4200) |
-| Municipal dashboard | [localhost:4201](http://localhost:4201) |
-| Eureka registry | [localhost:8761](http://localhost:8761) |
-| API Gateway health | [localhost:8080/actuator/health](http://localhost:8080/actuator/health) |
-| PostgreSQL | `localhost:5432` |
-| RabbitMQ | `localhost:5672`, [management UI](http://localhost:15672) |
-| MinIO | `localhost:9000`, [console](http://localhost:9001) |
-| FastAPI | [localhost:8000/docs](http://localhost:8000/docs) |
-
-## Project documentation
-
-- [UML and architecture v2.1](docs/CivicSignal_Conception_UML_Architecture_PFA_EMSI.pdf) governs the architecture, service contracts and Angular workspace.
-- [Cahier des charges v2.0](docs/CivicSignal_Cahier_des_charges_PFA_EMSI%20%281%29.pdf) provides functional background.
-- [Verified development history](docs/PROGRESS.md) and [roadmap](docs/ROADMAP.md)
-- [Contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md)
-- [Angular workspace](frontend/README.md) and [AI service](ai-service/README.md)
-
-## Verification
-
-- Angular production builds and the shared status presentation test passed. Edge smoke checks covered all eight pages, photo preview, location selection with tiles unavailable, report filtering and 375 px layouts.
-- Maven's test phase compiled all six Java projects with Java 21. The skeletons have no Java test cases yet.
-- FastAPI returned HTTP 200 for `/ai/health`. Its HTTP smoke test passed on port 18087.
-- Compose started all three infrastructure containers and reported them healthy on Docker Desktop with WSL2. All four dedicated PostgreSQL owners authenticated over TCP and were denied access to each other's databases. PostGIS was confirmed in `report_db`. The RabbitMQ management UI and authenticated API, the MinIO console and a signed S3 bucket listing responded successfully.
-
-## Remaining development
-
-- Add migrations, identity and role enforcement, report storage and MinIO attachments.
-- Implement workflow transitions, validation, assignment and status updates.
-- Define and integrate RabbitMQ event publication, retry handling, notifications, SSE and email.
-- Curate datasets, train and evaluate PyTorch models, and integrate predictions with human review.
-- Connect the Angular apps to the APIs and add integration tests and deployment packaging.
+- [Windows Local Development, Model Portability & Smartphone Testing Guide](docs/LOCAL-DEVELOPMENT.md) — detailed setup, model relocation, existing-workstation adoption, safe smartphone LAN testing, and troubleshooting
+- [Hybrid AI Setup & Privacy Guide](ai-service/docs/HYBRID_AI_SETUP.md) — EfficientNet-B0 runtime invariants, Gemini configuration, `MANUAL_APPROVAL` vs `ACADEMIC_AUTO`, and isolated RabbitMQ worker details
+- [API & Event Contracts](docs/API-CONTRACTS.md) — REST endpoints, authentication, and RabbitMQ event schemas
+- [Architecture UML v2.1 (PDF)](docs/CivicSignal_Conception_UML_Architecture_PFA_EMSI.pdf) and [Cahier des charges v2.0 (PDF)](docs/CivicSignal_Cahier_des_charges_PFA_EMSI%20%281%29.pdf)
+- [Team Responsibilities](docs/TEAM.md), [Contribution Guide](CONTRIBUTING.md), and [Agent Instructions](AGENTS.md)
