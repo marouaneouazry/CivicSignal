@@ -2,6 +2,7 @@ package ma.civicsignal.workflowservice.controller;
 
 import static ma.civicsignal.workflowservice.dto.WorkflowDtos.*;
 import ma.civicsignal.workflowservice.service.WorkflowDuplicateService;
+import ma.civicsignal.workflowservice.service.WorkflowExternalAiService;
 import ma.civicsignal.workflowservice.service.WorkflowReviewService;
 import ma.civicsignal.workflowservice.service.WorkflowStateMachine.Status;
 import java.util.List;
@@ -17,9 +18,12 @@ import org.springframework.web.bind.annotation.*;
 public class WorkflowReviewController {
     private final WorkflowReviewService review;
     private final WorkflowDuplicateService duplicates;
-    public WorkflowReviewController(WorkflowReviewService review, WorkflowDuplicateService duplicates) {
+    private final WorkflowExternalAiService externalAi;
+    public WorkflowReviewController(WorkflowReviewService review, WorkflowDuplicateService duplicates,
+                                    WorkflowExternalAiService externalAi) {
         this.review = review;
         this.duplicates = duplicates;
+        this.externalAi = externalAi;
     }
 
     @GetMapping("/workflow/pending-validation")
@@ -81,6 +85,20 @@ public class WorkflowReviewController {
     @GetMapping("/workflow/cases/{id}/duplicates")
     public ResponseEntity<CaseDuplicatesResponse> duplicates(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
         return noStore(duplicates.listForCase(jwt, id));
+    }
+    @GetMapping("/workflow/cases/{id}/external-ai-approval")
+    public ResponseEntity<ExternalAiApprovalView> externalAiApproval(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return noStore(externalAi.getForCase(jwt, id));
+    }
+    @PostMapping("/workflow/cases/{id}/external-ai-approval")
+    public ResponseEntity<ExternalAiApprovalView> approveExternalAi(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,
+                                                                    @RequestBody ExternalAiApprovalInput input) {
+        return noStore(externalAi.approve(jwt, id, input));
+    }
+    @PostMapping("/workflow/cases/{id}/external-ai-reassessment")
+    public ResponseEntity<ExternalAiApprovalView> requestExternalAiReassessment(@AuthenticationPrincipal Jwt jwt,
+                                                                                @PathVariable UUID id) {
+        return noStore(externalAi.requestReassessment(jwt, id));
     }
     @PostMapping("/workflow/duplicates/{id}/merge")
     public ResponseEntity<DuplicateResult> mergeDuplicate(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id,

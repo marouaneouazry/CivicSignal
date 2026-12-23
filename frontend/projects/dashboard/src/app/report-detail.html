@@ -37,7 +37,36 @@
     }
     <dt>Modèle</dt><dd>{{a.modelVersion}}</dd>
     <dt>Doublons possibles</dt><dd>{{a.similarReports.length}}</dd>
+    <dt i18n>{{copy.analysis.externalAi.statusLabel}}</dt><dd><strong>{{externalAiStateLabel()}}</strong></dd>
   </dl>
+  @if(api.manager() && externalAi();as ext){
+    <section class="stack" data-testid="external-ai-approval-panel">
+      <h3>{{copy.analysis.externalAi.heading}}</h3>
+      @if(ext.displayState==='AWAITING_APPROVAL'){<p class="muted">{{copy.analysis.externalAi.awaitingNotice}}</p>}
+      @else if(ext.displayState==='PENDING_ANALYSIS'){<p role="status">{{copy.analysis.externalAi.pendingNotice}}</p><button type="button" (click)="load()">{{copy.analysis.externalAi.refresh}}</button>}
+      @else if(ext.displayState==='COMPLETED'){<p class="muted">{{copy.analysis.externalAi.completedNotice}}</p>}
+      @else if(ext.displayState==='INVALIDATED_CONTENT_CHANGED'){<p role="alert">{{copy.analysis.externalAi.invalidatedNotice}}</p>}
+      @else if(ext.displayState==='UNAVAILABLE'){<p class="muted">{{copy.analysis.externalAi.unavailableNotice}}</p>}
+      @if(externalAiFeedback()){<p role="status">{{externalAiFeedback()}}</p>}
+      @if(externalAiError()){<p role="alert">{{externalAiError()}}</p>}
+      @if(ext.canApprove){
+        <label><input type="checkbox" [checked]="confirmedAllPhotos()" (change)="confirmedAllPhotos.set($any($event.target).checked)"> {{copy.analysis.externalAi.confirmAllPhotos}}</label>
+        <label><input type="checkbox" [checked]="confirmedDescription()" (change)="confirmedDescription.set($any($event.target).checked)"> {{copy.analysis.externalAi.confirmDescription}}</label>
+        <label><input type="checkbox" [checked]="confirmedNoSensitive()" (change)="confirmedNoSensitive.set($any($event.target).checked)"> {{copy.analysis.externalAi.confirmNoSensitive}}</label>
+        <label>{{copy.analysis.externalAi.basisLabel}}
+          <select [ngModel]="approvalBasis()" (ngModelChange)="approvalBasis.set($event)">
+            <option value="MANUALLY_REVIEWED_NON_SENSITIVE">{{copy.analysis.externalAi.basisManual}}</option>
+            <option value="SYNTHETIC_FIXTURE">{{copy.analysis.externalAi.basisSynthetic}}</option>
+          </select>
+        </label>
+        <label>{{copy.analysis.externalAi.reasonLabel}}<input type="text" [ngModel]="approvalReason()" (ngModelChange)="approvalReason.set($event)" maxlength="500"></label>
+        <button type="button" [disabled]="!canSubmitExternalApproval()" (click)="approveExternalAi()">{{copy.analysis.externalAi.approveAndRun}}</button>
+      }
+      @if(ext.canRequestReassessment){
+        <button type="button" [disabled]="externalAiBusy()" (click)="retryExternalAiReassessment()">{{copy.analysis.externalAi.retryAnalysis}}</button>
+      }
+    </section>
+  }
   @if(a.costEstimate;as cost){
     <div class="stack">
       <h3 i18n>{{copy.analysis.costHeading}}</h3>

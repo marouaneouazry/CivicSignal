@@ -113,8 +113,10 @@ class AISettings:
     duplicate_max_candidates: int = 3
     duplicate_gemini_enabled: bool = False
     report_service_url: str = ""
+    workflow_service_url: str = ""
     ai_workload_private_jwk_file: Path | None = None
     report_timeout_seconds: float = 10.0
+    workflow_timeout_seconds: float = 10.0
 
 
 def load_settings() -> AISettings:
@@ -182,6 +184,8 @@ def load_settings() -> AISettings:
         duplicate_max_candidates=min(10, _env_int("DUPLICATE_MAX_CANDIDATES", 3, minimum=1)),
         duplicate_gemini_enabled=_env_bool("DUPLICATE_GEMINI_ENABLED", False),
         report_service_url=(os.environ.get("AI_REPORT_URL") or "").strip().rstrip("/"),
+        workflow_service_url=(os.environ.get("AI_WORKFLOW_URL") or "").strip().rstrip("/"),
         ai_workload_private_jwk_file=ai_workload_private_jwk_file,
         report_timeout_seconds=_env_float("AI_REPORT_TIMEOUT_SECONDS", 10.0, minimum=0.5),
+        workflow_timeout_seconds=_env_float("AI_WORKFLOW_TIMEOUT_SECONDS", 10.0, minimum=0.5),
     )

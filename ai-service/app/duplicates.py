@@ -38,6 +38,7 @@ from .anonymizer import (
     ALLOWED_EXTERNAL_APPROVAL_BASES,
     ApprovedSyntheticFixtureRegistry,
     PRIVACY_LIMITATIONS_NOTICE,
+    compute_description_sha256,
     sanitize_citizen_text,
     strip_image_metadata_and_resize,
 )
@@ -202,8 +203,13 @@ def _b64url_encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-def sign_ai_workload_jwt(private_jwk_path: Path, *, scope: str = "reports:nearby") -> str:
-    """Sign a short-lived RS256 machine JWT for internal Report Service calls."""
+def sign_ai_workload_jwt(
+    private_jwk_path: Path,
+    *,
+    scope: str = "reports:nearby",
+    audience: str = "civicsignal-report-ai",
+) -> str:
+    """Sign a short-lived RS256 machine JWT for internal CivicSignal service calls."""
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
@@ -228,7 +234,7 @@ def sign_ai_workload_jwt(private_jwk_path: Path, *, scope: str = "reports:nearby
     header = {"alg": "RS256", "typ": "JWT", "kid": kid}
     claims = {
         "iss": "https://civicsignal.internal/ai",
-        "aud": "civicsignal-report-ai",
+        "aud": audience,
         "sub": "ai-service",
         "scope": scope,
         "iat": now,
@@ -848,6 +854,7 @@ class DuplicateDetectionService:
         source_predicted_category: str | None,
         source_external_approved: bool = False,
         source_approval_basis: str | None = None,
+        extra_approved_candidates: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Find, rank, hash-compare, and optionally Gemini-compare nearby duplicate candidates."""
         if not self._settings.duplicate_detection_enabled:
@@ -911,12 +918,26 @@ class DuplicateDetectionService:
 
             cand_approved = bool(cand.external_processing_approved)
             cand_basis = cand.external_approval_basis
-            if (
-                not cand_approved
-                and self._settings.worker_allow_external_gemini
-                and self._approved_registry is not None
-            ):
-                cand_approved, cand_basis = self._approved_registry.match(cand_hashes, cand.description)
+            if not cand_approved and self._settings.worker_allow_external_gemini:
+                if self._approved_registry is not None:
+                    cand_approved, cand_basis = self._approved_registry.match(cand_hashes, cand.description)
+                if not cand_approved and extra_approved_candidates and cand.report_id in extra_approved_candidates:
+                    entry = extra_approved_candidates[cand.report_id]
+                    e_basis = str(entry.get("approvalBasis") or "").strip().upper()
+                    e_photos = sorted(
+                        str(h).strip().lower()
+                        for h in (entry.get("approvedPhotoSha256s") or [])
+                        if isinstance(h, str) and len(h.strip()) == 64
+                    )
+                    e_desc = str(entry.get("approvedDescriptionSha256") or "").strip().lower()
+                    if (
+                        e_basis in ALLOWED_EXTERNAL_APPROVAL_BASES
+                        and cand_hashes
+                        and sorted(cand_hashes) == e_photos
+                        and compute_description_sha256(cand.description) == e_desc
+                    ):
+                        cand_approved = True
+                        cand_basis = e_basis
 
             gemini_cmp = self._comparator.compare(
                 source_images=source_images,

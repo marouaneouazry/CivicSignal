@@ -57,4 +57,16 @@ public final class WorkflowDtos {
                                          List<DuplicateAuditEntry> auditHistory) {}
     public record CaseDuplicatesResponse(UUID caseId, UUID reportId, DuplicateLinkView canonicalLink,
                                          List<DuplicateCandidateView> candidates) {}
+
+    public record ExternalAiApprovalInput(String approvalBasis, Boolean confirmedAllPhotosReviewed,
+                                          Boolean confirmedDescriptionReviewed, Boolean confirmedNoSensitiveData,
+                                          List<String> reviewedPhotoSha256s, String reviewedDescriptionSha256,
+                                          String reason, Boolean requestAnalysis) {}
+    public record ExternalAiApprovalView(UUID caseId, UUID reportId, String displayState,
+                                         boolean canApprove, boolean canRequestReassessment,
+                                         List<String> currentPhotoSha256s, String currentDescriptionSha256,
+                                         UUID approvalId, String approvalBasis, UUID approvedBy,
+                                         String approvedByRole, OffsetDateTime approvedAt, String approvalReason,
+                                         String approvalStatus, OffsetDateTime requestedAt,
+                                         OffsetDateTime completedAt, String lastOutcomeStatus) {}
 }

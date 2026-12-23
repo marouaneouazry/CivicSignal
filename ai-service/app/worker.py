@@ -26,9 +26,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from .anonymizer import ALLOWED_EXTERNAL_APPROVAL_BASES, ApprovedSyntheticFixtureRegistry
+from .anonymizer import (
+    ALLOWED_EXTERNAL_APPROVAL_BASES,
+    ApprovedSyntheticFixtureRegistry,
+    compute_description_sha256,
+)
 from .cost_estimation import CostCatalog, LocalCostEstimator
-from .duplicates import DuplicateDetectionService, GeminiDuplicateComparator, ReportNearbyClient
+from .duplicates import (
+    DuplicateDetectionService,
+    GeminiDuplicateComparator,
+    ReportNearbyClient,
+    sign_ai_workload_jwt,
+)
 from .errors import AIProblemError
 from .events import (
     InvalidEventError,
@@ -40,8 +49,14 @@ from .events import (
 )
 from .model_runtime import ClassificationModelRuntime
 from .settings import AISettings, load_settings
-from .severity import GeminiSeverityProvider, SeverityProvider
+from .severity import (
+    GeminiSeverityProvider,
+    SeverityProvider,
+    build_unavailable_severity_assessment,
+)
 from .storage import MinioPhotoReader, PhotoObjectReader, validate_report_object_key
+
+import httpx
 
 LOG = logging.getLogger("civicsignal.ai.worker")
 
@@ -222,6 +237,45 @@ class PikaBrokerChannel:
             pass
 
 
+class WorkflowReassessmentReader(Protocol):
+    """Source of operator-approved external AI reassessment tasks (HTTP client or unit-test fake)."""
+
+    def fetch_pending(self, *, limit: int = 5) -> dict[str, Any]: ...
+
+
+class WorkflowReassessmentClient:
+    """RS256 machine-authenticated HTTP client polling Workflow for operator-approved reassessments."""
+
+    def __init__(self, settings: AISettings) -> None:
+        self._settings = settings
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(
+            self._settings.workflow_service_url
+            and self._settings.ai_workload_private_jwk_file is not None
+            and self._settings.ai_workload_private_jwk_file.is_file()
+        )
+
+    def fetch_pending(self, *, limit: int = 5) -> dict[str, Any]:
+        if not self.is_configured or self._settings.ai_workload_private_jwk_file is None:
+            return {"tasks": [], "approvedCandidates": {}}
+        token = sign_ai_workload_jwt(
+            self._settings.ai_workload_private_jwk_file,
+            scope="workflow:ai-reassessment",
+            audience="civicsignal-workflow-ai",
+        )
+        resp = httpx.get(
+            f"{self._settings.workflow_service_url}/internal/workflow/external-ai-requests/pending",
+            params={"limit": str(max(1, min(20, int(limit))))},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=self._settings.workflow_timeout_seconds,
+        )
+        resp.raise_for_status()
+        body = resp.json()
+        return body if isinstance(body, dict) else {"tasks": [], "approvedCandidates": {}}
+
+
 class AIAnalysisWorker:
     """Processes ``ReportCreated`` messages with bounded retries, idempotency, and safe fallbacks."""
 
@@ -272,6 +326,12 @@ class AIAnalysisWorker:
             citizen_category_code=event.citizen_category_code,
         )
 
+        source_hashes = [hashlib.sha256(raw).hexdigest() for raw in raw_bytes_list if raw]
+        content_hashes = {
+            "photoSha256s": sorted(source_hashes),
+            "descriptionSha256": compute_description_sha256(event.description),
+        }
+
         # Optional Gemini severity assessment: strictly fail-closed unless BOTH the worker policy
         # explicitly permits external Gemini AND either:
         # (a) the event itself carries explicit approval with a valid non-sensitive fixture basis, OR
@@ -288,7 +348,6 @@ class AIAnalysisWorker:
                 allow_external = True
                 approval_basis = event.external_approval_basis
             elif self._approved_registry is not None:
-                source_hashes = [hashlib.sha256(raw).hexdigest() for raw in raw_bytes_list if raw]
                 allow_external, approval_basis = self._approved_registry.match(source_hashes, event.description)
         severity_assessment = self._severity.assess(
             images_bytes=raw_bytes_list,
@@ -350,7 +409,241 @@ class AIAnalysisWorker:
             severity_assessment=severity_assessment,
             cost_estimate=cost_estimate,
             duplicate_result=duplicate_result,
+            content_hashes=content_hashes,
         )
+
+    def _run_approved_reassessment_pipeline(
+        self,
+        *,
+        task: dict[str, Any],
+        approved_candidates: dict[str, dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Run hash-verified authorized Gemini reassessment without altering EfficientNet or weakening privacy."""
+        report_id = str(task["reportId"])
+        approval_id = str(task["approvalId"])
+        request_event_id = str(task.get("requestEventId") or approval_id)
+        approval_basis = str(task.get("approvalBasis") or "").strip().upper()
+        approved_photos = sorted(
+            str(h).strip().lower()
+            for h in (task.get("approvedPhotoSha256s") or [])
+            if isinstance(h, str) and len(h.strip()) == 64
+        )
+        approved_desc_hash = str(task.get("approvedDescriptionSha256") or "").strip().lower()
+        description = str(task.get("description") or "")
+        image_keys = tuple(str(k) for k in (task.get("imageKeys") or []) if isinstance(k, str) and k.strip())
+        citizen_cat = task.get("citizenCategoryCode")
+
+        synthetic_event = ParsedReportCreated(
+            event_id=request_event_id,
+            report_id=report_id,
+            correlation_id=report_id,
+            user_id=str(task.get("userId") or report_id),
+            image_keys=image_keys,
+            description=description,
+            citizen_category_code=str(citizen_cat).strip().upper() if isinstance(citizen_cat, str) and citizen_cat.strip() else None,
+            attempt=1,
+            raw_body=b"{}",
+            latitude=float(task.get("latitude", 0.0)),
+            longitude=float(task.get("longitude", 0.0)),
+            created_at=str(task.get("createdAt") or ""),
+            external_processing_approved=True,
+            external_approval_basis=approval_basis,
+        )
+
+        images: list[tuple[bytes, str | None, str]] = []
+        raw_bytes_list: list[bytes] = []
+        total_bytes = 0
+        for key in image_keys:
+            clean = validate_report_object_key(key, expected_report_id=report_id)
+            raw_bytes, content_type = self._photo_reader.fetch_photo(clean, max_bytes=self._settings.max_image_bytes)
+            total_bytes += len(raw_bytes)
+            if total_bytes > self._settings.max_total_upload_bytes:
+                raise AIProblemError(
+                    status=413,
+                    code="PAYLOAD_TOO_LARGE",
+                    title="Combined images exceed limit",
+                    detail="Combined report images exceed 26 MiB limit.",
+                )
+            images.append((raw_bytes, content_type, clean))
+            raw_bytes_list.append(raw_bytes)
+
+        classification = self._runtime.predict_images(
+            images,
+            report_id=report_id,
+            citizen_category_code=synthetic_event.citizen_category_code,
+        )
+
+        live_photo_hashes = sorted(hashlib.sha256(raw).hexdigest() for raw in raw_bytes_list if raw)
+        live_desc_hash = compute_description_sha256(description)
+        content_hashes = {
+            "photoSha256s": live_photo_hashes,
+            "descriptionSha256": live_desc_hash,
+        }
+
+        hashes_match = (
+            bool(approved_photos)
+            and live_photo_hashes == approved_photos
+            and len(approved_desc_hash) == 64
+            and live_desc_hash == approved_desc_hash
+            and approval_basis in ALLOWED_EXTERNAL_APPROVAL_BASES
+        )
+
+        if not hashes_match:
+            LOG.warning(
+                "External AI approval invalidated for report %s (approvalId=%s): live content hashes differ from reviewed hashes.",
+                report_id,
+                approval_id,
+            )
+            severity_assessment = build_unavailable_severity_assessment(
+                status="APPROVAL_INVALIDATED_CONTENT_CHANGED",
+                diagnostic_code="APPROVAL_INVALIDATED_CONTENT_CHANGED",
+                failure_stage="privacy_gate",
+                reason=(
+                    "Le contenu du signalement a été modifié après son approbation ; l’autorisation d’analyse externe "
+                    "a été invalidée automatiquement. Une nouvelle revue manuelle est requise."
+                ),
+                provider="gemini",
+                model=self._settings.gemini_model,
+                missing_information=[
+                    "Revoir les photographies et la description actuelles avant toute nouvelle approbation."
+                ],
+                external_processing_approved=False,
+                external_approval_basis=None,
+            )
+            cost_estimate = self._cost.estimate(
+                intervention_type="INSPECTION_ONLY",
+                proposed_materials=[],
+                missing_information=severity_assessment.get("missingInformation"),
+                category_code=classification["predictedCategory"]["code"],
+            )
+            return build_analysis_completed_envelope(
+                source_event=synthetic_event,
+                classification_result=classification,
+                severity_assessment=severity_assessment,
+                cost_estimate=cost_estimate,
+                duplicate_result={"enabled": False, "possibleDuplicate": False, "similarReports": [], "duplicateCandidates": [], "status": "SKIPPED"},
+                content_hashes=content_hashes,
+                reassessment=True,
+                approval_id=approval_id,
+            )
+
+        allow_external = bool(self._settings.worker_allow_external_gemini)
+        severity_assessment = self._severity.assess(
+            images_bytes=raw_bytes_list,
+            predicted_category=classification["predictedCategory"]["code"],
+            classification_confidence=classification["predictedCategory"]["confidence"],
+            citizen_category_code=synthetic_event.citizen_category_code,
+            description=description,
+            external_processing_approved=allow_external,
+            external_approval_basis=approval_basis if allow_external else None,
+        )
+        cost_estimate = self._cost.estimate(
+            intervention_type=severity_assessment.get("interventionType"),
+            proposed_materials=severity_assessment.get("proposedMaterials"),
+            missing_information=severity_assessment.get("missingInformation"),
+            category_code=classification["predictedCategory"]["code"],
+        )
+
+        duplicate_result: dict[str, Any] = {
+            "enabled": self._settings.duplicate_detection_enabled,
+            "possibleDuplicate": False,
+            "similarReports": [],
+            "duplicateCandidates": [],
+            "status": "SKIPPED",
+        }
+        if self._duplicates is not None and self._settings.duplicate_detection_enabled:
+            try:
+                duplicate_result = self._duplicates.detect_for_report(
+                    report_id=report_id,
+                    latitude=synthetic_event.latitude,
+                    longitude=synthetic_event.longitude,
+                    created_at=synthetic_event.created_at,
+                    source_images=raw_bytes_list,
+                    source_description=description,
+                    source_citizen_category=synthetic_event.citizen_category_code,
+                    source_predicted_category=classification["predictedCategory"]["code"],
+                    source_external_approved=allow_external,
+                    source_approval_basis=approval_basis if allow_external else None,
+                    extra_approved_candidates=approved_candidates,
+                )
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning(
+                    "Duplicate detection failed during reassessment for report %s (%s); preserving severity/cost.",
+                    report_id,
+                    type(exc).__name__,
+                )
+                duplicate_result = {
+                    "enabled": True,
+                    "possibleDuplicate": False,
+                    "similarReports": [],
+                    "duplicateCandidates": [],
+                    "status": "FAILED_SAFELY",
+                }
+
+        return build_analysis_completed_envelope(
+            source_event=synthetic_event,
+            classification_result=classification,
+            severity_assessment=severity_assessment,
+            cost_estimate=cost_estimate,
+            duplicate_result=duplicate_result,
+            content_hashes=content_hashes,
+            reassessment=True,
+            approval_id=approval_id,
+        )
+
+    def poll_reassessment_once(
+        self,
+        channel: MessageBrokerChannel,
+        reader: WorkflowReassessmentReader,
+        *,
+        limit: int = 5,
+    ) -> str | None:
+        """Poll Workflow for operator-approved reassessment tasks and publish v1 AIAnalysisCompleted."""
+        payload = reader.fetch_pending(limit=limit)
+        tasks = payload.get("tasks") or []
+        approved_candidates = payload.get("approvedCandidates") or {}
+        if not tasks:
+            return None
+
+        for task in tasks:
+            req_id = str(task.get("requestEventId") or task.get("approvalId") or "").strip()
+            if not req_id:
+                continue
+            ledger_key = f"reassess:{req_id}"
+            prior = self._ledger.get(ledger_key)
+            if prior is not None and prior.disposition == "DONE":
+                continue
+
+            body_hash = hashlib.sha256(json.dumps(task, sort_keys=True).encode("utf-8")).hexdigest()
+            self._ledger.claim(ledger_key, body_hash, 1)
+            try:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    fut = pool.submit(
+                        self._run_approved_reassessment_pipeline,
+                        task=task,
+                        approved_candidates=approved_candidates,
+                    )
+                    completed_env = fut.result(timeout=self._settings.worker_job_timeout_seconds)
+                payload_bytes = json.dumps(completed_env, separators=(",", ":")).encode("utf-8")
+                channel.publish(
+                    exchange="civicsignal.events",
+                    routing_key="ai.analysis.completed",
+                    body=payload_bytes,
+                    message_id=completed_env["eventId"],
+                    attempt=1,
+                )
+                self._ledger.mark(
+                    ledger_key,
+                    "DONE",
+                    result_routing_key="ai.analysis.completed",
+                    result_body=payload_bytes.decode("utf-8"),
+                )
+                return "REASSESSMENT_DONE"
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning("Approved reassessment failed for request %s (%s).", req_id, type(exc).__name__)
+                self._ledger.mark(ledger_key, "FAILED")
+                return "REASSESSMENT_FAILED"
+        return None
 
     def _run_with_timeout(self, event: ParsedReportCreated) -> dict[str, Any]:
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -498,6 +791,7 @@ def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
     approved_registry = ApprovedSyntheticFixtureRegistry.from_file(settings.approved_synthetic_manifest_file)
     photo_reader = MinioPhotoReader(settings)
     nearby_client = ReportNearbyClient(settings)
+    reassessment_client = WorkflowReassessmentClient(settings)
     dup_service = (
         DuplicateDetectionService(
             settings=settings,
@@ -521,21 +815,30 @@ def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
     )
 
     LOG.info(
-        "Starting CivicSignal AI worker on queue '%s' (model=%s, gemini_enabled=%s, duplicate_gemini_enabled=%s, approved_fixtures=%d)",
+        "Starting CivicSignal AI worker on queue '%s' (model=%s, gemini_enabled=%s, duplicate_gemini_enabled=%s, approved_fixtures=%d, workflow_reassessment=%s)",
         settings.worker_queue,
         runtime.metadata.model_version if runtime.metadata else "unknown",
         settings.gemini_enabled,
         settings.duplicate_gemini_enabled,
         len(approved_registry),
+        reassessment_client.is_configured,
     )
     channel = PikaBrokerChannel(settings)
     try:
         while True:
             outcome = worker.poll_once(channel)
-            if outcome is None:
-                time.sleep(poll_interval_seconds)
-            else:
+            if outcome is not None:
                 LOG.info("Processed message with outcome=%s", outcome)
+                continue
+            if reassessment_client.is_configured:
+                try:
+                    re_outcome = worker.poll_reassessment_once(channel, reassessment_client)
+                    if re_outcome is not None:
+                        LOG.info("Processed approved reassessment with outcome=%s", re_outcome)
+                        continue
+                except Exception as exc:  # noqa: BLE001
+                    LOG.warning("Workflow reassessment poll failed (%s).", type(exc).__name__)
+            time.sleep(poll_interval_seconds)
     except KeyboardInterrupt:
         LOG.info("AI worker interrupted; shutting down cleanly.")
     finally:

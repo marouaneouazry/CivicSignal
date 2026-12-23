@@ -187,7 +187,18 @@ class GatewayAuthorizationTest {
             assertDenied(send(http, request(gateway, caseDuplicates, agent)), 403);
             assertThat(send(http, request(gateway, caseDuplicates, manager)).statusCode()).isEqualTo(204);
 
-            assertThat(forwarded).hasValue(20);
+            String externalApproval = "/api/workflow/cases/00000000-0000-4000-8000-000000000001/external-ai-approval";
+            String externalReassess = "/api/workflow/cases/00000000-0000-4000-8000-000000000001/external-ai-reassessment";
+            assertDenied(send(http, request(gateway, externalApproval, citizen)), 403);
+            assertDenied(send(http, request(gateway, externalApproval, agent)), 403);
+            assertDenied(send(http, request(gateway, externalApproval, citizen).POST(HttpRequest.BodyPublishers.noBody())), 403);
+            assertDenied(send(http, request(gateway, externalReassess, agent).POST(HttpRequest.BodyPublishers.noBody())), 403);
+            assertDenied(send(http, request(gateway, "/api/internal/workflow/external-ai-requests/pending", admin)), 403);
+            assertThat(send(http, request(gateway, externalApproval, manager)).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, externalApproval, admin).POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+            assertThat(send(http, request(gateway, externalReassess, manager).POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
+
+            assertThat(forwarded).hasValue(23);
         } finally {
             upstream.stop(0);
         }
