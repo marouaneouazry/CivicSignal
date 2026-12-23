@@ -1,7 +1,7 @@
 # Chore — Portable Workstation Setup & Final Local Development Integration
 
 - Issue URL (or reason none): Chore (portability, reproducibility, configuration, documentation, and final local development integration following merged PRs #77–#80; no separate feature issue)
-- PR URL (branch/compare until opened; update afterward): `https://github.com/marouaneouazry/CivicSignal/compare/develop...chore/portable-local-setup`
+- PR URL: `https://github.com/marouaneouazry/CivicSignal/pull/81`
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`) / Yazid (`@yazidixon`)
 - Branch and base develop SHA: `chore/portable-local-setup` based on `origin/develop` (`b85bdbe`, including merged PRs #79 and #80)
 - Status and date (verify live): Implemented, isolated fresh-checkout (path with spaces) + existing-workstation preservation + live E2E + automated tests verified; PR open for review (2026-12-23)
@@ -91,7 +91,17 @@ Executed against a fresh checkout at `C:\Users\marsh\AppData\Local\Temp\CivicSig
 - **Python AI (`ai-service/`)**: **74/74** offline unit tests + **1/1** live `/ai/health` smoke test (`AI_TEST_URL=http://127.0.0.1:8002`) passed.
 - **RabbitMQ contracts (`infrastructure/rabbitmq/test_contracts.py`)**: **6/6** passed.
 - **Angular (`frontend/`)**: **72/72** unit tests passed (`shared` 3/3, `portal` 35/35, `dashboard` 34/34).
-- **Hosted CI**: Pending PR creation (will update with PR URL and all 10 live CI check results).
+- **Hosted CI (PR #81, commit `c043fb6` — 10/10 passed)**:
+  - `Angular build and unit tests`: pass (47s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51449662870/job/158987644079
+  - `FastAPI checks and HTTP smoke test`: pass (33s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51449662917/job/158987644252
+  - `GitGuardian Security Checks`: pass (1s)
+  - `Maven / api-gateway`: pass (26s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51449663086/job/158987644047
+  - `Maven / auth-service`: pass (1m10s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51449663086/job/158987644687
+  - `Maven / eureka-server`: pass (18s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51449663086/job/158987645189
+  - `Maven / notification-service`: pass (1m20s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51449663086/job/158987644749
+  - `Maven / report-service`: pass (1m35s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51449663086/job/158987644550
+  - `Maven / workflow-service`: pass (1m36s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51449663086/job/158987644614
+  - `contracts-and-broker`: pass (1m4s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51449662871/job/158987644301
 
 ## Security considerations
 
