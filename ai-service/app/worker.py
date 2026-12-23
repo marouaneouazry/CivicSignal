@@ -687,9 +687,10 @@ class AIAnalysisWorker:
 
         next_attempt = event.attempt + 1
         self._ledger.mark(event.event_id, "RETRY")
+        retry_prefix = (self._settings.worker_retry_prefix or "ai").strip() or "ai"
         channel.publish(
             exchange="civicsignal.retry",
-            routing_key=f"ai.{next_attempt}",
+            routing_key=f"{retry_prefix}.{next_attempt}",
             body=event.raw_body,
             message_id=event.event_id,
             attempt=next_attempt,
@@ -815,8 +816,9 @@ def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
     )
 
     LOG.info(
-        "Starting CivicSignal AI worker on queue '%s' (model=%s, gemini_enabled=%s, duplicate_gemini_enabled=%s, approved_fixtures=%d, workflow_reassessment=%s)",
+        "Starting CivicSignal AI worker on queue '%s' (retry_prefix=%s, model=%s, gemini_enabled=%s, duplicate_gemini_enabled=%s, approved_fixtures=%d, workflow_reassessment=%s)",
         settings.worker_queue,
+        settings.worker_retry_prefix,
         runtime.metadata.model_version if runtime.metadata else "unknown",
         settings.gemini_enabled,
         settings.duplicate_gemini_enabled,

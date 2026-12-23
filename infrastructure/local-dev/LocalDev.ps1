@@ -15,6 +15,9 @@ $Apps = [ordered]@{
     'report-service' = 8082
     'notification-service' = 8084
     'api-gateway' = 8080
+    'ai-service' = 8002
+    # Background asynchronous consumer; does not bind a TCP port.
+    'ai-worker' = 0
     'portal' = 4200
     'dashboard' = 4201
 }
@@ -23,13 +26,33 @@ $InfraRequired = @('POSTGRES_USER', 'POSTGRES_PASSWORD', 'AUTH_DB_USER', 'AUTH_D
     'NOTIFICATION_DB_USER', 'NOTIFICATION_DB_PASSWORD', 'RABBITMQ_USER', 'RABBITMQ_PASSWORD',
     'MINIO_ROOT_USER', 'MINIO_ROOT_PASSWORD', 'REPORT_PHOTO_ACCESS_KEY', 'REPORT_PHOTO_SECRET_KEY')
 $ConfigNames = $InfraRequired + @('DB_HOST', 'DB_PORT', 'RABBITMQ_HOST', 'RABBITMQ_PORT', 'RABBITMQ_VHOST',
-    'REPORT_PHOTO_ENDPOINT', 'REPORT_PHOTO_BUCKET', 'REPORT_PHOTO_REGION',
+    'REPORT_PHOTO_ENDPOINT', 'REPORT_PHOTO_BUCKET', 'REPORT_PHOTO_REGION', 'REPORT_PROJECTION_ENABLED',
     'AUTH_JWT_PRIVATE_KEY_LOCATION', 'AUTH_JWT_RETIRED_PUBLIC_KEYS', 'AUTH_JWT_ISSUER', 'AUTH_JWT_AUDIENCE',
     'AUTH_ELIGIBILITY_PRIVATE_JWK_FILE', 'AUTH_ELIGIBILITY_PUBLIC_JWK_FILE',
     'WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE', 'WORKFLOW_DIRECTORY_PUBLIC_JWK_FILE',
     'NOTIFICATION_DIRECTORY_PRIVATE_JWK_FILE', 'NOTIFICATION_DIRECTORY_PUBLIC_JWK_FILE',
+    'AI_WORKLOAD_PRIVATE_JWK_FILE', 'AI_WORKLOAD_PUBLIC_JWK_FILE',
+    'CIVICSIGNAL_AI_NEARBY_ENABLED', 'CIVICSIGNAL_AI_REASSESSMENT_ENABLED',
+    'AI_MODEL_DIR', 'AI_VERIFY_CHECKSUMS', 'AI_FAIL_FAST_ON_MISSING_MODEL',
+    'AI_ORT_INTRA_OP_THREADS', 'AI_ORT_INTER_OP_THREADS',
+    'AI_MINIO_ENABLED', 'AI_MINIO_ENDPOINT', 'AI_MINIO_BUCKET', 'AI_MINIO_ACCESS_KEY', 'AI_MINIO_SECRET_KEY', 'AI_MINIO_REGION',
+    'GEMINI_ENABLED', 'GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_TIMEOUT_SECONDS', 'GEMINI_MAX_RETRIES',
+    'AI_COST_CATALOG_PATH', 'AI_COST_ALLOW_DEMO_FALLBACK',
+    'AI_RABBITMQ_HOST', 'AI_RABBITMQ_PORT', 'AI_RABBITMQ_VHOST', 'AI_RABBITMQ_USER', 'AI_RABBITMQ_PASSWORD',
+    'AI_WORKER_QUEUE', 'AI_WORKER_RETRY_PREFIX', 'AI_WORKER_STATE_DB',
+    'AI_WORKER_ALLOW_EXTERNAL_GEMINI', 'AI_APPROVED_SYNTHETIC_MANIFEST_FILE',
+    'DUPLICATE_DETECTION_ENABLED', 'DUPLICATE_GEMINI_ENABLED', 'DUPLICATE_RADIUS_METERS',
+    'DUPLICATE_TIME_WINDOW_DAYS', 'DUPLICATE_MAX_CANDIDATES',
+    'AI_REPORT_URL', 'AI_WORKFLOW_URL',
     'NOTIFICATION_EMAIL_ENABLED', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_FROM', 'SMTP_USERNAME', 'SMTP_PASSWORD',
     'SMTP_STARTTLS_REQUIRED')
+
+function Test-Truthy($Value, [bool]$Default = $false) {
+    if ($null -eq $Value) { return $Default }
+    $text = ([string]$Value).Trim().ToLowerInvariant()
+    if (-not $text) { return $Default }
+    $text -in @('1', 'true', 'yes', 'on')
+}
 
 function Get-Tool([string]$Name, [string]$Install) {
     $command = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -110,6 +133,7 @@ function Enter-LocalRun {
 }
 
 function Get-LocalConfiguration {
+    if (Test-Path -LiteralPath $DotEnv -PathType Leaf) { Protect-LocalPath $DotEnv }
     # Parse exactly the supported variables with Compose's own dotenv syntax and precedence.
     # Render a synthetic service without creating containers or printing its environment.
     $request = @{ services = @{ config = @{ image = 'scratch'; environment = $ConfigNames } } } |

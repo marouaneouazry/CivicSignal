@@ -989,6 +989,46 @@ class AsyncWorkerTests(unittest.TestCase):
             self.assertEqual(env_ok["data"]["predictedSeverity"]["level"], "HIGH")
             self.assertTrue(env_ok["data"]["costEstimate"]["available"])
 
+    def test_isolated_worker_retry_routing_prefix_never_routes_back_to_legacy_ai_queue(self) -> None:
+        from app.settings import derive_worker_retry_prefix
+
+        self.assertEqual(derive_worker_retry_prefix("civicsignal.ai-analysis.events"), "ai-analysis")
+        self.assertEqual(derive_worker_retry_prefix("civicsignal.ai.events"), "ai")
+        self.assertEqual(derive_worker_retry_prefix("custom.queue", "custom-lane"), "custom-lane")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bdir = create_disposable_bundle(Path(tmp), temperature=1.90588, confidence_threshold=0.40)
+            cfg = AISettings(
+                model_dir=bdir,
+                worker_queue="civicsignal.ai-analysis.events",
+                worker_retry_prefix="ai-analysis",
+                gemini_enabled=False,
+            )
+            runtime = ClassificationModelRuntime(cfg)
+            runtime.load_startup_bundle()
+            catalog = CostCatalog.load(DEFAULT_COST_CATALOG_PATH)
+
+            class FailingStorage:
+                def fetch_photo(self, _key: str, *, max_bytes: int = 5 * 1024 * 1024) -> tuple[bytes, str]:
+                    raise RuntimeError("Transient MinIO outage")
+
+            worker = AIAnalysisWorker(
+                settings=cfg,
+                runtime=runtime,
+                photo_reader=FailingStorage(),
+                severity_provider=GeminiSeverityProvider(cfg),
+                cost_estimator=LocalCostEstimator(catalog),
+                ledger=EventLedger(None),
+            )
+            rid = str(uuid.uuid4())
+            key = f"reports/{rid}/{uuid.uuid4()}.jpg"
+            ch = FakeBrokerChannel([_make_report_created_msg(report_id=rid, image_keys=[key], delivery_tag=1)])
+            self.assertEqual(worker.poll_once(ch), "RETRY")
+            self.assertEqual(len(ch.published), 1)
+            self.assertEqual(ch.published[0]["exchange"], "civicsignal.retry")
+            self.assertEqual(ch.published[0]["routing_key"], "ai-analysis.2")
+            self.assertEqual(ch.published[0]["attempt"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

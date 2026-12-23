@@ -1,4 +1,4 @@
-function Initialize-DotEnv {
+﻿function Initialize-DotEnv {
     if (Test-Path -LiteralPath $DotEnv -PathType Leaf) { return }
     $existing = & $Docker volume ls --quiet --filter 'label=com.docker.compose.project=civicsignal' 2>$null
     if ($LASTEXITCODE -or $existing) {
@@ -9,9 +9,12 @@ function Initialize-DotEnv {
         throw 'Restore the existing ignored root .env from your secure backup before using these containers.'
     }
     $contents = [IO.File]::ReadAllText((Join-Path $Root '.env.example'))
-    foreach ($name in $InfraRequired | Where-Object { $_ -like '*PASSWORD' -or $_ -like 'REPORT_PHOTO_*KEY' }) {
+    foreach ($name in ($InfraRequired + @('AI_MINIO_ACCESS_KEY', 'AI_MINIO_SECRET_KEY')) |
+            Where-Object { $_ -like '*PASSWORD' -or $_ -like '*_KEY' }) {
         $value = if ($name -eq 'REPORT_PHOTO_ACCESS_KEY') {
             'report-' + [guid]::NewGuid().ToString('N')
+        } elseif ($name -eq 'AI_MINIO_ACCESS_KEY') {
+            'ai-reader-' + [guid]::NewGuid().ToString('N')
         } else {
             [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
         }
@@ -41,6 +44,38 @@ function Get-ProvisioningPython {
     }
     & $venvPython -m pip --disable-pip-version-check install -r $requirements *> $null
     if ($LASTEXITCODE) { throw 'Python dependency installation failed. Check package-index connectivity and retry setup.' }
+    [IO.File]::WriteAllText($stamp, $hash)
+    $venvPython
+}
+
+function Get-AiPython {
+    $python = Get-Tool python.exe 'Install Python 3.12 and add it to PATH.'
+    if ((& $python --version) -notmatch '^Python 3\.12\.') { throw 'Use Python 3.12 for the AI service virtual environment.' }
+    $aiDir = Join-Path $Root 'ai-service'
+    $venvPath = Join-Path $aiDir '.venv'
+    $venvPython = Join-Path $venvPath 'Scripts/python.exe'
+    if (-not (Test-Path -LiteralPath $venvPython)) {
+        Write-Host 'Creating ai-service Python 3.12 virtual environment...'
+        & $python -m venv $venvPath 2>&1 | Out-Null
+        if ($LASTEXITCODE) { throw 'Unable to create the ai-service Python virtual environment.' }
+    }
+    $requirements = Join-Path $aiDir 'requirements.txt'
+    $hash = (Get-FileHash $requirements).Hash
+    $stamp = Join-Path $State 'ai-requirements.sha256'
+    if ((Test-Path -LiteralPath $stamp) -and [IO.File]::ReadAllText($stamp) -eq $hash) {
+        & $venvPython -c 'import fastapi, uvicorn, onnxruntime, PIL, pika, httpx, google.genai, cryptography' *> $null
+        if (-not $LASTEXITCODE) { return $venvPython }
+    }
+    # If an existing manually prepared ai-service/.venv already satisfies all required imports, stamp and reuse it.
+    & $venvPython -c 'import fastapi, uvicorn, onnxruntime, PIL, pika, httpx, google.genai, cryptography' *> $null
+    if (-not $LASTEXITCODE) {
+        [IO.File]::WriteAllText($stamp, $hash)
+        return $venvPython
+    }
+    Write-Host 'Installing ai-service Python dependencies from ai-service/requirements.txt...'
+    $log = Join-Path $State 'ai-pip-install.log'
+    & $venvPython -m pip --disable-pip-version-check install -r $requirements *> $log
+    if ($LASTEXITCODE) { throw "AI Python dependency installation failed. Check $log and retry." }
     [IO.File]::WriteAllText($stamp, $hash)
     $venvPython
 }
@@ -89,15 +124,16 @@ function Initialize-LocalInfrastructure {
     Test-ServiceDatabases
     $vars = @{}
     foreach ($name in @('RABBITMQ_USER', 'RABBITMQ_PASSWORD', 'RABBITMQ_HOST', 'RABBITMQ_PORT', 'RABBITMQ_VHOST',
-            'MINIO_ROOT_USER', 'MINIO_ROOT_PASSWORD', 'REPORT_PHOTO_BUCKET', 'REPORT_PHOTO_ACCESS_KEY', 'REPORT_PHOTO_SECRET_KEY')) {
-        $vars[$name] = $config[$name]
+            'MINIO_ROOT_USER', 'MINIO_ROOT_PASSWORD', 'REPORT_PHOTO_BUCKET', 'REPORT_PHOTO_ACCESS_KEY',
+            'REPORT_PHOTO_SECRET_KEY', 'AI_MINIO_ACCESS_KEY', 'AI_MINIO_SECRET_KEY')) {
+        if ($config[$name]) { $vars[$name] = [string]$config[$name] }
     }
     Invoke-WithEnvironment $vars {
-        & $python (Join-Path $Root 'infrastructure/rabbitmq/topology.py') *> $null
+        & $python (Join-Path $Root 'infrastructure/rabbitmq/topology.py') --include-isolated-lanes *> $null
         if ($LASTEXITCODE) {
             throw 'RabbitMQ topology provisioning failed. Check the credentials, vhost and queue compatibility. See infrastructure/rabbitmq/README.md before changing existing queues.'
         }
-        Write-Host 'RabbitMQ topology declared without removing queues or messages.'
+        Write-Host 'RabbitMQ topology declared (including isolated report-projection and ai-analysis lanes) without removing queues or messages.'
         & $python "$PSScriptRoot/provision_minio.py" | Write-Host
         if ($LASTEXITCODE) { throw 'MinIO provisioning did not complete. See the preceding diagnostic.' }
     }

@@ -10,6 +10,7 @@ try {
     Assert-LocalDocker
     Assert-AppTools
     Initialize-LocalInfrastructure | Out-Null
+    Get-AiPython | Out-Null
     Install-AngularDependencies
     Write-Host 'Setup complete. Run infrastructure/local-dev/Start.ps1 to launch the applications.'
 } finally {

@@ -19,7 +19,22 @@ cd ai-service
 python -m pip install -r requirements.txt
 ```
 
-## 2. Configure Local Environment Variables (PowerShell / Ignored `.env`)
+## 2. Standard Unified Local Configuration (Root `.env` + `Start.ps1`)
+
+For normal local development, configure all AI settings once in the ignored repository root `.env` file (see [`.env.example`](../../.env.example) and [`docs/LOCAL-DEVELOPMENT.md`](../../docs/LOCAL-DEVELOPMENT.md)) and start the complete stack with:
+
+```powershell
+pwsh -NoProfile -File .\infrastructure\local-dev\Start.ps1
+pwsh -NoProfile -File .\infrastructure\local-dev\Status.ps1
+pwsh -NoProfile -File .\infrastructure\local-dev\Restart.ps1
+pwsh -NoProfile -File .\infrastructure\local-dev\Stop.ps1
+```
+
+`Start.ps1` automatically manages the `ai-service/.venv` Python 3.12 virtual environment, provisions the dedicated RS256 AI workload keypair (`.local-dev/ai-workload-{private,public}.jwk`) and read-only MinIO user (`AI_MINIO_ACCESS_KEY`), declares the isolated RabbitMQ AI lane (`civicsignal.ai-analysis.{events,retry.2,retry.3,dlq}`), starts FastAPI on **`http://localhost:8002`**, and starts `python -m app.worker` as a managed background process. `GEMINI_API_KEY` is read from root `.env` and passed **only** to server-side AI processes (never printed or forwarded to Java/Angular).
+
+## 3. Standalone FastAPI Manual Run (Optional Diagnostics)
+
+To run FastAPI standalone outside `Start.ps1`, set the same environment variables in PowerShell:
 
 ```powershell
 # 1. Verified EfficientNet-B0 ONNX classifier (required for classification)
@@ -28,15 +43,10 @@ $env:AI_VERIFY_CHECKSUMS = "true"
 $env:AI_FAIL_FAST_ON_MISSING_MODEL = "true"
 
 # 2. Optional Gemini severity provider (DISABLED by default)
-$env:GEMINI_ENABLED = "false"                # Set "true" only when GEMINI_API_KEY is configured
+$env:GEMINI_ENABLED = "false"                # Set "true" only when GEMINI_API_KEY is configured in root .env
 $env:GEMINI_MODEL = "gemini-3.5-flash-lite"  # Verified with google-genai>=1.0; gemini-2.5-flash may return 404 for new keys
 $env:GEMINI_TIMEOUT_SECONDS = "20"
 $env:GEMINI_MAX_RETRIES = "2"
-
-# Safe PowerShell 5.1 key capture (never echo, never commit, and verify length > 20):
-# $sec = Read-Host -AsSecureString "Enter GEMINI_API_KEY"
-# $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new("", $sec).Password.Trim()
-# Write-Host "GEMINI_API_KEY length:" $env:GEMINI_API_KEY.Length
 
 # 3. Local MAD cost catalog (optional override; defaults to bundled demonstration synthetic catalog)
 $env:AI_COST_CATALOG_PATH = ""
@@ -49,25 +59,24 @@ $env:DUPLICATE_TIME_WINDOW_DAYS = "30"
 $env:DUPLICATE_MAX_CANDIDATES = "3"
 $env:DUPLICATE_GEMINI_ENABLED = "false"      # External duplicate comparison disabled by default; requires dual-report approval
 $env:AI_REPORT_URL = "http://127.0.0.1:8082"
-$env:AI_WORKLOAD_PRIVATE_JWK_FILE = ""       # RS256 private JWK paired with report-service AI_WORKLOAD_PUBLIC_JWK_FILE
+$env:AI_WORKFLOW_URL = "http://127.0.0.1:8083"
+$env:AI_WORKLOAD_PRIVATE_JWK_FILE = ""       # RS256 private JWK paired with report/workflow AI_WORKLOAD_PUBLIC_JWK_FILE
 ```
 
-## 3. Start FastAPI and Verify with Non-Sensitive Fixtures
-
 ```powershell
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8002
 ```
 
 Verify liveness, readiness, and hybrid metadata:
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8000/ai/health
-Invoke-RestMethod http://127.0.0.1:8000/ai/ready
-Invoke-RestMethod http://127.0.0.1:8000/ai/models | ConvertTo-Json -Depth 6
+Invoke-RestMethod http://127.0.0.1:8002/ai/health
+Invoke-RestMethod http://127.0.0.1:8002/ai/ready
+Invoke-RestMethod http://127.0.0.1:8002/ai/models | ConvertTo-Json -Depth 6
 ```
 
 Test hybrid classification + optional Gemini severity + indicative MAD cost using a **non-sensitive synthetic or manually reviewed** fixture (never private citizen photos):
 ```powershell
-curl.exe -sS -X POST "http://127.0.0.1:8000/ai/classify/upload" `
+curl.exe -sS -X POST "http://127.0.0.1:8002/ai/classify/upload" `
   -F "photos=@C:\path\to\non_sensitive_pothole.jpg;type=image/jpeg" `
   -F "citizenCategoryCode=POTHOLE" `
   -F "description=Nid-de-poule profond sur la chaussée" `
@@ -77,9 +86,9 @@ curl.exe -sS -X POST "http://127.0.0.1:8000/ai/classify/upload" `
   -F "externalProcessingApprovalBasis=SYNTHETIC_FIXTURE"
 ```
 
-## 4. Opt-In Issue #23 RabbitMQ Worker (Disposable Broker First!)
+## 4. Isolated RabbitMQ AI Lane (`civicsignal.ai-analysis.*`)
 
-> **WARNING:** Do **NOT** point the worker at any contaminated persistent RabbitMQ queue until that backlog has been inspected/cleared per operator policy. Always test first against a **disposable** RabbitMQ instance and MinIO bucket.
+> **WARNING:** Never point the worker at the legacy `civicsignal.ai.events` queue when historical unconsumed messages exist. Always use the isolated lane `civicsignal.ai-analysis.events` with `AI_WORKER_RETRY_PREFIX=ai-analysis` so retries (`ai-analysis.2` / `ai-analysis.3`) and dead-letter rejections (`civicsignal.ai-analysis.dlq`) stay completely isolated from legacy `civicsignal.ai.*` queues.
 
 ```powershell
 $env:AI_MINIO_ENABLED = "true"
@@ -91,8 +100,9 @@ $env:AI_RABBITMQ_HOST = "127.0.0.1"
 $env:AI_RABBITMQ_PORT = "5672"
 $env:AI_RABBITMQ_USER = "<rabbitmq-user>"
 $env:AI_RABBITMQ_PASSWORD = "<rabbitmq-password>"
-$env:AI_WORKER_QUEUE = "civicsignal.ai.events"
-$env:AI_WORKER_STATE_DB = "D:\CivicSignal\state\ai_worker_ledger.sqlite3"
+$env:AI_WORKER_QUEUE = "civicsignal.ai-analysis.events"
+$env:AI_WORKER_RETRY_PREFIX = "ai-analysis"
+$env:AI_WORKER_STATE_DB = "D:\Dev\CivicSignal\.local-dev\ai-worker.sqlite3"
 
 python -m app.worker
 ```

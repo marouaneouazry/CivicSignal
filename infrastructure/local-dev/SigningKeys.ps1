@@ -119,8 +119,9 @@ function Initialize-SigningKeys($Config) {
     $workflowModulus = Initialize-WorkloadKey $Config 'WORKFLOW_DIRECTORY' 'workflow'
     $notificationModulus = Initialize-WorkloadKey $Config 'NOTIFICATION_DIRECTORY' 'notification'
     $eligibilityModulus = Initialize-WorkloadKey $Config 'AUTH_ELIGIBILITY' 'auth-eligibility'
-    if ((@($authModulus, $workflowModulus, $notificationModulus, $eligibilityModulus) |
-            Sort-Object -CaseSensitive -Unique).Count -ne 4) {
-        throw 'Auth access tokens and each of the three workload keypairs must use distinct RSA signing identities.'
+    $aiWorkloadModulus = Initialize-WorkloadKey $Config 'AI_WORKLOAD' 'ai-workload'
+    if ((@($authModulus, $workflowModulus, $notificationModulus, $eligibilityModulus, $aiWorkloadModulus) |
+            Sort-Object -CaseSensitive -Unique).Count -ne 5) {
+        throw 'Auth access tokens and each of the four workload keypairs must use distinct RSA signing identities.'
     }
 }
