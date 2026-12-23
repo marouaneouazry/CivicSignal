@@ -11,9 +11,9 @@ from test_contracts import fixture
 from broker_fixture import connect_disposable
 from report_projection_cutover import initialize_fresh, provision, publish, verify_batch
 from topology import (
-    CONSUMERS, EVENTS, EVENT_EXCHANGE, RETRY_EXCHANGE, RETRY_DELAYS_MS,
+    AI_ANALYSIS, CONSUMERS, EVENTS, EVENT_EXCHANGE, RETRY_EXCHANGE, RETRY_DELAYS_MS,
     PROJECTION_REPLAY_EXCHANGE, REPORT_PROJECTION, declare, declare_lane, dead_queue,
-    queue_name, retry_key, retry_queue,
+    provision_ai_analysis, queue_name, retry_key, retry_queue,
 )
 
 
@@ -194,6 +194,53 @@ class BrokerTest(unittest.TestCase):
         self.assertEqual(props.headers["civicsignal-attempt"], 3)
         self.assertEqual(props.headers["x-death"][0]["reason"], "rejected")
         self.ack(method)
+        self.assert_empty()
+
+    def test_isolated_ai_analysis_lane_keeps_retries_and_dlq_separate_from_legacy_ai(self):
+        # Seed a legacy message on civicsignal.ai.events before provisioning the isolated lane.
+        legacy_event = fixture("ReportCreated")
+        route = EVENTS["ReportCreated"]["routingKey"]
+        self.publish(legacy_event, EVENT_EXCHANGE, route)
+        wf_msg, _, _ = self.take(queue_name("workflow"))
+        self.ack(wf_msg)
+        self.assertEqual(self.count(queue_name("ai")), 1)
+
+        provision_ai_analysis(self.channel)
+        provision_ai_analysis(self.channel)  # Idempotent
+        self.assertEqual(self.count(queue_name(AI_ANALYSIS)), 0)
+        self.assertEqual(self.count(queue_name("ai")), 1)  # Legacy untouched
+
+        # New ReportCreated reaches the isolated AI lane; retries and DLQ never cross into legacy ai.*
+        new_event = fixture("ReportCreated")
+        self.publish(new_event, EVENT_EXCHANGE, route)
+        wf2, _, _ = self.take(queue_name("workflow"))
+        self.ack(wf2)
+        method, props, got = self.take(queue_name(AI_ANALYSIS))
+        self.assertEqual(got, new_event)
+        self.assertEqual(props.headers["civicsignal-attempt"], 1)
+
+        # Simulate retry tier 2 -> must return ONLY to civicsignal.ai-analysis.events
+        self.publish(new_event, RETRY_EXCHANGE, retry_key(AI_ANALYSIS, 2), 2)
+        self.ack(method)
+        self.assertEqual(self.count(retry_queue(AI_ANALYSIS, 2)), 1)
+        self.assertEqual(self.count(retry_queue("ai", 2)), 0)
+        method, props, got = self.take(queue_name(AI_ANALYSIS), timeout=RETRY_DELAYS_MS[2] / 1000 + 10)
+        self.assertEqual(got, new_event)
+        self.assertEqual(props.headers["civicsignal-attempt"], 2)
+        self.assertEqual(props.headers["x-death"][0]["queue"], retry_queue(AI_ANALYSIS, 2))
+
+        # Terminal reject -> must dead-letter ONLY to civicsignal.ai-analysis.dlq, never civicsignal.ai.dlq
+        self.channel.basic_reject(method.delivery_tag, requeue=False)
+        dlq_method, dlq_props, dlq_got = self.take(dead_queue(AI_ANALYSIS))
+        self.assertEqual(dlq_got, new_event)
+        self.assertEqual(dlq_props.headers["x-death"][0]["reason"], "rejected")
+        self.assertEqual(self.count(dead_queue("ai")), 0)
+        self.ack(dlq_method)
+
+        # Clean up legacy test messages in the disposable broker
+        for _ in range(2):
+            m, _, _ = self.take(queue_name("ai"))
+            self.ack(m)
         self.assert_empty()
 
 

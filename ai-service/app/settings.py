@@ -97,6 +97,7 @@ class AISettings:
     rabbitmq_password: str = ""
     rabbitmq_vhost: str = "/"
     worker_queue: str = "civicsignal.ai.events"
+    worker_retry_prefix: str = "ai"
     worker_state_db: Path | None = None
     worker_job_timeout_seconds: float = 45.0
     # Fail-closed gate: async worker never sends citizen reports to external Gemini unless explicitly enabled
@@ -117,6 +118,23 @@ class AISettings:
     ai_workload_private_jwk_file: Path | None = None
     report_timeout_seconds: float = 10.0
     workflow_timeout_seconds: float = 10.0
+
+
+def derive_worker_retry_prefix(worker_queue: str, explicit_prefix: str | None = None) -> str:
+    """Resolve the RabbitMQ retry routing prefix matching the configured worker queue lane.
+
+    Ensures isolated queues such as ``civicsignal.ai-analysis.events`` retry via
+    ``ai-analysis.2`` / ``ai-analysis.3`` instead of routing back into historical ``ai.*`` queues.
+    """
+    cleaned_explicit = (explicit_prefix or "").strip()
+    if cleaned_explicit:
+        return cleaned_explicit
+    q = (worker_queue or "").strip()
+    if q.startswith("civicsignal.") and q.endswith(".events"):
+        lane = q[len("civicsignal.") : -len(".events")].strip()
+        if lane:
+            return lane
+    return "ai"
 
 
 def load_settings() -> AISettings:
@@ -172,8 +190,11 @@ def load_settings() -> AISettings:
         rabbitmq_port=_env_int("AI_RABBITMQ_PORT", 5672, minimum=1),
         rabbitmq_user=(os.environ.get("AI_RABBITMQ_USER") or os.environ.get("RABBITMQ_USER") or "").strip(),
         rabbitmq_password=(os.environ.get("AI_RABBITMQ_PASSWORD") or os.environ.get("RABBITMQ_PASSWORD") or "").strip(),
-        rabbitmq_vhost=(os.environ.get("AI_RABBITMQ_VHOST") or "/").strip(),
-        worker_queue=(os.environ.get("AI_WORKER_QUEUE") or "civicsignal.ai.events").strip(),
+        rabbitmq_vhost=(os.environ.get("AI_RABBITMQ_VHOST") or os.environ.get("RABBITMQ_VHOST") or "/").strip(),
+        worker_queue=(worker_queue := (os.environ.get("AI_WORKER_QUEUE") or "civicsignal.ai.events").strip()),
+        worker_retry_prefix=derive_worker_retry_prefix(
+            worker_queue, os.environ.get("AI_WORKER_RETRY_PREFIX")
+        ),
         worker_state_db=worker_state_db,
         worker_job_timeout_seconds=_env_float("AI_WORKER_JOB_TIMEOUT_SECONDS", 45.0, minimum=5.0),
         worker_allow_external_gemini=_env_bool("AI_WORKER_ALLOW_EXTERNAL_GEMINI", False),

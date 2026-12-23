@@ -1,4 +1,5 @@
 """Declare only infrastructure; no consumer or business retry implementation."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,9 @@ RETRY_EXCHANGE = "civicsignal.retry"
 RETURN_EXCHANGE = "civicsignal.retry.return"
 DEAD_EXCHANGE = "civicsignal.dead"
 REPORT_PROJECTION = "report-projection"
+AI_ANALYSIS = "ai-analysis"
 PROJECTION_REPLAY_EXCHANGE = "civicsignal.report-projection.replay"
+ISOLATED_LANES = (REPORT_PROJECTION, AI_ANALYSIS)
 MAX_ATTEMPTS = 3
 # One initial processing attempt, followed by exactly two eligible retry tiers.
 RETRY_DELAYS_MS = {2: 5000, 3: 10000}
@@ -22,13 +25,13 @@ def queue_name(consumer):
 
 
 def retry_queue(consumer, next_attempt):
-    if consumer not in (*CONSUMERS, REPORT_PROJECTION) or next_attempt not in RETRY_DELAYS_MS:
+    if consumer not in (*CONSUMERS, *ISOLATED_LANES) or next_attempt not in RETRY_DELAYS_MS:
         raise ValueError("Unknown consumer or retry attempt")
     return f"civicsignal.{consumer}.retry.{next_attempt}"
 
 
 def retry_key(consumer, next_attempt):
-    if consumer not in (*CONSUMERS, REPORT_PROJECTION) or next_attempt not in RETRY_DELAYS_MS:
+    if consumer not in (*CONSUMERS, *ISOLATED_LANES) or next_attempt not in RETRY_DELAYS_MS:
         raise ValueError("Unknown consumer or retry attempt")
     return f"{consumer}.{next_attempt}"
 
@@ -107,11 +110,45 @@ def connect():
     return pika.BlockingConnection(params)
 
 
+def provision_ai_analysis(channel):
+    """Idempotently declare the isolated AI lane (main, retry 2/3, DLQ) without touching legacy civicsignal.ai.* queues."""
+    declare_lane(channel, AI_ANALYSIS)
+    channel.queue_bind(
+        queue=queue_name(AI_ANALYSIS),
+        exchange=EVENT_EXCHANGE,
+        routing_key=EVENTS["ReportCreated"]["routingKey"],
+    )
+
+
+def provision_isolated_lanes(channel):
+    """Declare standard topology plus the isolated report-projection and ai-analysis lanes non-destructively."""
+    declare(channel)
+    declare_lane(channel, REPORT_PROJECTION)
+    channel.exchange_declare(exchange=PROJECTION_REPLAY_EXCHANGE, exchange_type="direct", durable=True)
+    for event_name in ("ReportStatusChanged", "ReportValidated", "ReportAssigned"):
+        route = EVENTS[event_name]["routingKey"]
+        for exchange in (EVENT_EXCHANGE, PROJECTION_REPLAY_EXCHANGE):
+            channel.queue_bind(queue=queue_name(REPORT_PROJECTION), exchange=exchange, routing_key=route)
+    provision_ai_analysis(channel)
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Declare CivicSignal RabbitMQ topology non-destructively.")
+    parser.add_argument(
+        "--include-isolated-lanes",
+        action="store_true",
+        help="Also declare isolated report-projection and ai-analysis lanes without touching legacy queues.",
+    )
+    args = parser.parse_args()
     connection = connect()
     try:
-        declare(connection.channel())
-        print("CivicSignal RabbitMQ topology declared.")
+        channel = connection.channel()
+        if args.include_isolated_lanes:
+            provision_isolated_lanes(channel)
+            print("CivicSignal RabbitMQ topology (including isolated report-projection and ai-analysis lanes) declared.")
+        else:
+            declare(channel)
+            print("CivicSignal RabbitMQ topology declared.")
     finally:
         connection.close()
 
