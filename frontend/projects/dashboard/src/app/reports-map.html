@@ -2,7 +2,9 @@
   <header class="section-title"><h1 i18n>Carte des signalements</h1>
     <p class="muted" i18n>Explorez les signalements accessibles dans la zone affichée.</p>
   </header>
-  <form class="card map-filters" (ngSubmit)="apply()" aria-label="Filtres de la carte" i18n-aria-label>
+  <button type="button" class="filter-toggle" aria-controls="map-filters" [attr.aria-expanded]="filtersOpen()"
+    (click)="filtersOpen.set(!filtersOpen())" i18n>Filtres de la carte</button>
+  <form id="map-filters" [class.expanded]="filtersOpen()" class="card map-filters" (ngSubmit)="apply()" aria-label="Filtres de la carte" i18n-aria-label>
     <label><span id="map-category-label" i18n>Catégorie</span><select name="category" aria-labelledby="map-category-label" [(ngModel)]="filters.categoryCode">
       <option value="" i18n>Toutes</option>@for (entry of categories(); track entry.code) { <option [value]="entry.code">{{ entry.label }}</option> }
     </select></label>
@@ -14,7 +16,7 @@
     </select></label>
     @if (api.manager()) {
       <label><span id="map-department-label" i18n>Service</span><select name="department" aria-labelledby="map-department-label" [(ngModel)]="filters.departmentId">
-        <option value="" i18n>Tous les services autorisés</option>@for (entry of departments(); track entry.id) { <option [value]="entry.id">{{ entry.name }}</option> }
+        <option value="" i18n>Tous</option>@for (entry of departments(); track entry.id) { <option [value]="entry.id">{{ entry.name }}</option> }
       </select></label>
     }
     <label><span i18n>Du</span><input type="date" name="from" [(ngModel)]="filters.from"></label>

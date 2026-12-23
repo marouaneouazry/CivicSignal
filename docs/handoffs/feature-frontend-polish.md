@@ -1,6 +1,6 @@
 # Frontend refinement · 23 December 2026
 
-Requested directly by Marouane, with Yazid (@yazidixon) as reviewer. Branch `feature/frontend-polish` starts at `8e7dccb` on develop after the squash merge of account work in #79. [Compare with develop](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/frontend-polish).
+Requested directly by Marouane, with Yazid (@yazidixon) as reviewer. Branch `feature/frontend-polish` starts at `8e7dccb` on develop after the squash merge of account work in #79. [Draft PR #80](https://github.com/marouaneouazry/CivicSignal/pull/80), review requested from @yazidixon.
 
 ## Findings and decisions
 
@@ -19,7 +19,7 @@ Changed under `frontend/projects`:
 
 - shared theme, public barrel and report-labels.ts
 - portal index and styles, app shell/routes, portal-auth destination allowlist, citizen-inbox and notifications, home, public/casablanca.webp, submission, incident-location, my-reports and citizen-report-detail, portal report/session specs
-- dashboard index and styles, app shell, overview, reports, report-table, reports-map styles, notifications, report-detail template, presentation helpers and tests, report-location-map, report-photo-gallery and report-duplicates
+- dashboard index and styles, app shell, overview, reports, report-table, reports-map component, styles and spec, notifications, report-detail template, presentation helpers and tests, report-location-map, report-photo-gallery and report-duplicates
 
 ## Verification
 
@@ -28,6 +28,14 @@ Local evidence stays in ignored `.verification/polish/`. Compare with `.verifica
 - `npm run build` in frontend built shared, portal and dashboard. Angular reports the existing Leaflet CommonJS and library builder warnings.
 - `npm test -- <project> --watch=false` exercises standalone Angular tests with HTTP doubles. Includes multipart, consent, map coordinates, duplicate decisions, role controls, assignment, authentication, unread state, camera and gallery formats, French units and costs.
 - Edge via Playwright against the standard Angular servers and Gateway. Citizen test sign-in succeeded. Submission, center selection and confirmation, and tracking fit 320, 360, 390, 430, 768 and 1440 px. A simulated denied GPS response retained manual controls. Selected and removed a local image, visited inbox, history and profile and confirmed Escape restored account focus. Public sign-in, registration, forgotten password and reset entry rendered. The signed-out session probe returned HTTP 401. Browser verification avoided persistent submissions, read-state changes, password resets, external inference and municipal decisions.
+
+### Browser evidence and CI
+
+- Standard citizen measurements are in `measurements.json`. Before/after pairs include mobile-first-screen-320, mobile-submission-320 and mobile-tracking-390 in the audit and new screenshots directories. See also gps-denied, preview, profile and account-menu in the local polish folder. The initial protected navigation run revealed low contrast on the active action. The corrected 320 px capture is screenshots/nav-320.png.
+- The existing audit harness served the new built clients with the previous d2ee101 service packages and Gateway against a disposable copy of the retained academic data. Existing private storage served the demo photographs. The demo broker stayed stopped. The database clone was removed and the retained demo containers returned to their stopped state. These checks cover presentation with real persisted examples, not current staff authentication on the standard stack.
+- Compare audit captures 08, 10, 11, 12, 13 and 17 with their numbered counterparts under screenshots. The manager validation shortcut focused the correct section. The expanded comparison aligned both photographs. At 390 px the agent navigation measured 60 px instead of 198 px. All 41 captured page/section measurements fit the requested document width.
+- Opening a map preview initially changed Leaflet bounds and cleared the selected cluster. A fixed desktop filter/preview column preserves map width. The separate map-regression captures use the local dashboard with intercepted HTTP fixtures. Verify cluster and report previews after the viewport has settled at 320, 390, 1280 and 1440 px.
+- Initial commit f13ceb1 passed all ten hosted checks, including [Angular](https://github.com/marouaneouazry/CivicSignal/actions/runs/51424797194), [Java](https://github.com/marouaneouazry/CivicSignal/actions/runs/51424797025), [Python](https://github.com/marouaneouazry/CivicSignal/actions/runs/51424797050), [RabbitMQ](https://github.com/marouaneouazry/CivicSignal/actions/runs/51424797001) and GitGuardian. See [head checks](https://github.com/marouaneouazry/CivicSignal/pull/80/checks) for the follow-up map fix.
 
 ## Limitations
 

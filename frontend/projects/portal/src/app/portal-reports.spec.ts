@@ -178,6 +178,7 @@ describe('Citizen report pages', () => {
     const consentedMeta = JSON.parse(await ((consentedReq.request.body as FormData).get('report') as Blob).text());
     expect(consentedMeta.externalAiConsent).toBe(true);
     consentedReq.flush(detail, { status: 201, statusText: 'Created' });
+    expect(page.externalAiConsent()).toBe(false);
   });
 
   it('loads paginated results, cancels outdated pages, and displays empty and unavailable states', () => {

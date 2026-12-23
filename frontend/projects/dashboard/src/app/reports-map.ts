@@ -22,6 +22,7 @@ export class ReportsMapPage {
   private sequence = 0;
   private searchController?: AbortController;
   private addressController?: AbortController;
+  protected readonly filtersOpen = signal(false);
   protected filters = emptyFilters();
   protected query = '';
   protected readonly statuses = mapStatuses;

@@ -44,6 +44,18 @@ describe('Municipal maps', () => {
     fixture.detectChanges();
   }
 
+  it('keeps mobile filter disclosure associated with the existing scope controls', () => {
+    const fixture = TestBed.createComponent(ReportsMapPage);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    const toggle = host.querySelector<HTMLButtonElement>('.filter-toggle')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('#map-filters.expanded')).toBeTruthy();
+  });
+
   it('sends bounds and all manager filters, and shows only valid returned points', async () => {
     const fixture = TestBed.createComponent(ReportsMapPage);
     fixture.detectChanges();
