@@ -1,7 +1,7 @@
 # Feature — Professional Account Management & Password Recovery
 
 - Issue URL (or reason none): Account management & password recovery feature across Citizen Portal and Municipal Dashboard (builds on Auth #4/#5/#6 and unified local dev #77)
-- PR URL (branch/compare until opened; update afterward): `https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/account-management`
+- PR URL: `https://github.com/marouaneouazry/CivicSignal/pull/79`
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`) / Yazid (`@yazidixon`)
 - Branch and base develop SHA: `feature/account-management` based on `origin/develop` (`d2ee101`, including merged PR #78)
 - Status and date (verify live): Implemented, locally tested across Java/Angular, live 4-role + Mailpit browser E2E verified on standard local stack, PR ready for review (2026-12-23)
@@ -91,4 +91,6 @@ Implements end-to-end self-service account management (**Mon profil**, **Modifie
   - **Screenshots captured for review** (stored locally in Antigravity artifacts, not committed to Git): `portal_account_menu.png`, `portal_profile_desktop.png`, `portal_profile_mobile_390.png`, `portal_forgot_password.png`, `portal_reset_password.png`, `dashboard_profile_manager_desktop.png`, `dashboard_profile_mobile_320.png`, `mailpit_inbox.png`.
 
 ### Hosted CI
-- Pending PR creation (will update with PR URL and live CI check links once complete).
+- PR #79 (`https://github.com/marouaneouazry/CivicSignal/pull/79`):
+  - Initial commit `54baf52`: 9/10 checks passed (`Angular build and unit tests`, `FastAPI checks and HTTP smoke test`, all 6 `Maven /*` jobs, `contracts-and-broker`). `GitGuardian Security Checks` flagged a false-positive `Generic Password` on synthetic unit-test string `'NewStaffPass!456'` at `frontend/projects/dashboard/src/app/dashboard-account.spec.ts:149`.
+  - Follow-up commit replaces the synthetic test strings in `dashboard-account.spec.ts` with placeholder builders (`fixtureInput(...)`) and re-triggers all hosted CI checks.

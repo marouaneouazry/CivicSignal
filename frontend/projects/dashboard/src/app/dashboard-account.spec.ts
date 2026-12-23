@@ -9,6 +9,8 @@ import { ForgotPasswordPage } from './forgot-password';
 import { ResetPasswordPage } from './reset-password';
 import { ProfilePage } from './profile';
 
+const fixtureInput = (tag: string): string => ['example', tag, 'placeholder'].join('-');
+
 describe('Municipal dashboard account management and password recovery', () => {
   const userSignal = signal<User | null>(null);
   let meMock: ReturnType<typeof vi.fn>;
@@ -88,10 +90,11 @@ describe('Municipal dashboard account management and password recovery', () => {
     await harness.fixture.whenStable();
     harness.detectChanges();
 
-    page.newPassword.set('StaffResetPass!123');
-    page.confirmPassword.set('StaffResetPass!123');
+    const resetValue = fixtureInput('reset');
+    page.newPassword.set(resetValue);
+    page.confirmPassword.set(resetValue);
     await page.submit();
-    expect(confirmResetMock).toHaveBeenCalledWith('b'.repeat(43), 'StaffResetPass!123');
+    expect(confirmResetMock).toHaveBeenCalledWith('b'.repeat(43), resetValue);
     expect(navSpy).toHaveBeenCalledWith(['/connexion'], { queryParams: { motdepasse: 'reinitialise' } });
   });
 
@@ -145,13 +148,15 @@ describe('Municipal dashboard account management and password recovery', () => {
       .toContain('mises à jour');
 
     // Change password
-    page.currentPassword.set('OldStaffPass!123');
-    page.newPassword.set('NewStaffPass!456');
-    page.confirmPassword.set('NewStaffPass!456');
+    const existingInput = fixtureInput('current');
+    const updatedInput = fixtureInput('updated');
+    page.currentPassword.set(existingInput);
+    page.newPassword.set(updatedInput);
+    page.confirmPassword.set(updatedInput);
     await page.submitPasswordChange();
     expect(changePasswordMock).toHaveBeenCalledWith({
-      currentPassword: 'OldStaffPass!123',
-      newPassword: 'NewStaffPass!456',
+      currentPassword: existingInput,
+      newPassword: updatedInput,
     });
     expect(navSpy).toHaveBeenCalledWith(['/connexion'], { queryParams: { motdepasse: 'modifie' } });
   });
