@@ -2,7 +2,7 @@
 
 - [Issue #17](https://github.com/marouaneouazry/CivicSignal/issues/17) · [Scope coordination](https://github.com/marouaneouazry/CivicSignal/issues/17#issuecomment-7994428077)
 - Branch `feature/municipal-maps` from `85a1764`, including merged PR #74. Reviewer Yazid (@yazidixon).
-- [Pull request comparison](https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/municipal-maps)
+- [Draft PR #75](https://github.com/marouaneouazry/CivicSignal/pull/75) targets `develop`. [Hosted checks](https://github.com/marouaneouazry/CivicSignal/pull/75/checks)
 
 ## Implementation and decisions
 
