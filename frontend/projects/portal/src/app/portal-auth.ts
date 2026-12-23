@@ -7,7 +7,7 @@ import { PORTAL_API, PortalSession } from './portal-session';
 export function protectedDestination(url: string | null): string | null {
   const path = url?.split(/[?#]/, 1)[0];
   if (!path) return null;
-  return path === '/signaler' || path === '/mes-signalements' ||
+  return path === '/signaler' || path === '/mes-signalements' || path === '/mon-profil' ||
     /^\/mes-signalements\/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(path) ? path : null;
 }
 

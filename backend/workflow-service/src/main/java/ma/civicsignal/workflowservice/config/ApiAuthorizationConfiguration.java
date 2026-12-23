@@ -87,6 +87,7 @@ public class ApiAuthorizationConfiguration {
                 .authorizeHttpRequests(routes -> routes.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(publicRequests).permitAll()
                         .requestMatchers(GET, "/workflow/pending-validation", "/stats/dashboard", "/departments").hasAnyRole("MANAGER", "ADMIN")
+                        .requestMatchers(GET, "/departments/my").hasAnyRole("AGENT", "MANAGER", "ADMIN")
                         .requestMatchers(GET, "/workflow/cases").hasAnyRole("MANAGER", "ADMIN", "AGENT")
                         .requestMatchers(POST, "/internal/workflow/report-map-scope").hasAnyRole("MANAGER", "ADMIN", "AGENT")
                         .requestMatchers(GET, "/workflow/cases/{id}/duplicates").hasAnyRole("MANAGER", "ADMIN")

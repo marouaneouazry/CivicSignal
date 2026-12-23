@@ -18,5 +18,5 @@
   </aside>
   }
 <div class="workspace">
-@if(api.user();as user){<header class="topbar"><span>Espace municipal</span><span>{{user.firstName}} {{user.lastName}} · <button type="button" (click)="logout()">Déconnexion</button></span></header>}
+@if(api.user();as user){<header class="topbar"><span>Espace municipal</span><cs-account-menu [firstName]="user.firstName" [lastName]="user.lastName" [roles]="user.roles" [signingOut]="signingOut()" [logoutFailed]="!!logoutError()" (signOut)="logout()" /></header>}
 <main class="workspace-content">@if(logoutError()){<p role="alert">{{logoutError()}} <button (click)="logout()">Réessayer</button></p>}<router-outlet /></main></div></div>

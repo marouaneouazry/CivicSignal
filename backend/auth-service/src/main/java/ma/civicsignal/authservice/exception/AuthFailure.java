@@ -5,6 +5,9 @@ import org.springframework.http.HttpStatus;
 public final class AuthFailure extends RuntimeException {
     public enum Reason {
         INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "Invalid email or password"),
+        INVALID_CURRENT_PASSWORD(HttpStatus.BAD_REQUEST, "Current password is incorrect"),
+        PASSWORD_UNCHANGED(HttpStatus.BAD_REQUEST, "New password must differ from current password"),
+        INVALID_RESET_TOKEN(HttpStatus.BAD_REQUEST, "Password reset link is invalid or has expired"),
         INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "Refresh session is invalid"),
         ACCOUNT_NOT_FOUND(HttpStatus.NOT_FOUND, "Account was not found"),
         EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "An account already uses this email"),

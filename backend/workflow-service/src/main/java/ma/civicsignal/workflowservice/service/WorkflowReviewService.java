@@ -401,6 +401,18 @@ public class WorkflowReviewService {
                 (rs,n) -> new Department(rs.getObject("id",UUID.class),rs.getString("name"),rs.getString("description"),rs.getBoolean("active")), args);
         return page(items,page,size,total);
     }
+    @Transactional(readOnly = true)
+    public Department myDepartment(Jwt jwt) {
+        var actor = principal(jwt, Role.ADMIN, Role.MANAGER, Role.AGENT);
+        if (actor.department() == null) {
+            return null;
+        }
+        var rows = db.query("SELECT id,name,description,active FROM workflow.departments WHERE id = ?",
+                (rs, n) -> new Department(rs.getObject("id", UUID.class), rs.getString("name"),
+                        rs.getString("description"), rs.getBoolean("active")), actor.department());
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     @Transactional
     public Department createDepartment(Jwt jwt, DepartmentWrite input) {
         var actor = principal(jwt, Role.ADMIN);

@@ -75,7 +75,10 @@ public class ApiAuthorizationConfiguration {
                 paths.matcher(GET, "/actuator/info"),
                 paths.matcher(GET, "/.well-known/jwks.json"), paths.matcher(POST, "/auth/register"),
                 paths.matcher(POST, "/auth/login"), paths.matcher(POST, "/auth/refresh"),
-                paths.matcher(POST, "/auth/logout"), paths.matcher(POST, "/auth/invitations/accept"));
+                paths.matcher(POST, "/auth/logout"), paths.matcher(POST, "/auth/invitations/accept"),
+                paths.matcher(POST, "/auth/password-reset/request"),
+                paths.matcher(POST, "/auth/password-reset/validate"),
+                paths.matcher(POST, "/auth/password-reset/confirm"));
         var bearer = new DefaultBearerTokenResolver();
         var authorities = new JwtGrantedAuthoritiesConverter();
         authorities.setAuthoritiesClaimName("roles");
@@ -94,6 +97,8 @@ public class ApiAuthorizationConfiguration {
                 .authorizeHttpRequests(routes -> routes.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(publicRequests).permitAll()
                         .requestMatchers(GET, "/users/me").authenticated()
+                        .requestMatchers(PUT, "/users/me").authenticated()
+                        .requestMatchers(POST, "/users/me/password").authenticated()
                         .requestMatchers(GET, "/users", "/users/{id}", "/users/invitations").hasRole("ADMIN")
                         .requestMatchers(POST, "/users/invitations", "/users/invitations/{id}/reissue",
                                 "/users/{id}/sessions/revoke").hasRole("ADMIN")

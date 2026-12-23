@@ -20,6 +20,8 @@ export class AccountPage {
   readonly register = this.route.snapshot.data['register'] === true;
   readonly destination = protectedDestination(this.route.snapshot.queryParamMap.get('retour'));
   readonly registered = this.route.snapshot.queryParamMap.get('inscrit') === '1';
+  readonly passwordStatus = this.route.snapshot.queryParamMap.get('motdepasse');
+  readonly showPassword = signal(false);
   readonly submitting = signal(false);
   readonly error = signal('');
   readonly form = inject(FormBuilder).nonNullable.group({

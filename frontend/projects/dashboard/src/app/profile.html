@@ -1,0 +1,169 @@
+<section class="cs-profile-shell">
+  @if (loading() && !profile()) {
+    <p role="status" class="muted">Chargement de votre profil…</p>
+  } @else if (loadError()) {
+    <article class="cs-settings-card">
+      <p class="notice notice--error" role="alert">{{ loadError() }}</p>
+      <div class="actions"><button type="button" (click)="loadProfile()">Réessayer</button></div>
+    </article>
+  } @else if (profile(); as user) {
+    <header class="cs-profile-header" data-testid="profile-header">
+      <span class="cs-avatar cs-avatar--lg" aria-hidden="true">{{ initials() }}</span>
+      <div class="cs-profile-identity">
+        <h1>{{ fullName() }}</h1>
+        <div class="cs-profile-meta">
+          <span class="pill" data-tone="info">{{ roleLabel() }}</span>
+          <span class="pill" [attr.data-tone]="user.enabled ? 'success' : 'danger'">
+            {{ user.enabled ? 'Compte actif' : 'Compte désactivé' }}
+          </span>
+          @if (memberSince(); as since) {
+            <span>Membre depuis le {{ since }}</span>
+          }
+        </div>
+      </div>
+    </header>
+
+    <article class="cs-settings-card" data-testid="profile-info-card">
+      <div class="cs-settings-head">
+        <div>
+          <h2>Informations personnelles</h2>
+          <p>Consultez et mettez à jour vos coordonnées au sein de l’espace municipal.</p>
+        </div>
+        @if (!editing()) {
+          <button type="button" data-testid="edit-profile-btn" (click)="startEditing()">
+            Modifier mes informations
+          </button>
+        }
+      </div>
+
+      @if (profileSuccess()) {
+        <p class="notice notice--success" role="status" data-testid="profile-success">{{ profileSuccess() }}</p>
+      }
+      @if (profileError()) {
+        <p class="notice notice--error" role="alert">{{ profileError() }}</p>
+      }
+
+      @if (!editing()) {
+        <dl class="cs-info-grid">
+          <div class="cs-info-item"><dt>Prénom</dt><dd>{{ user.firstName }}</dd></div>
+          <div class="cs-info-item"><dt>Nom</dt><dd>{{ user.lastName }}</dd></div>
+          <div class="cs-info-item"><dt>Adresse e-mail</dt><dd>{{ user.email || '—' }}</dd></div>
+          <div class="cs-info-item"><dt>Téléphone</dt><dd>{{ user.phone || 'Non renseigné' }}</dd></div>
+          <div class="cs-info-item"><dt>Rôle</dt><dd>{{ roleLabel() }}</dd></div>
+          <div class="cs-info-item"><dt>Statut du compte</dt><dd>{{ user.enabled ? 'Actif' : 'Désactivé' }}</dd></div>
+          @if (showDepartmentField()) {
+            <div class="cs-info-item" data-testid="profile-department">
+              <dt>Service municipal</dt>
+              <dd>{{ department()?.name || (user.departmentId ? (departmentLoaded() ? 'Service attribué' : 'Chargement…') : 'Non affecté') }}</dd>
+            </div>
+          }
+          @if (memberSince(); as since) {
+            <div class="cs-info-item"><dt>Membre depuis</dt><dd>{{ since }}</dd></div>
+          }
+        </dl>
+      } @else {
+        @if (hasUnsavedChanges()) {
+          <p class="notice" role="status">Vous avez des modifications non enregistrées.</p>
+        }
+        <form class="stack" (ngSubmit)="saveProfile()" [attr.aria-busy]="savingProfile()">
+          <div class="cs-form-grid">
+            <label>Prénom
+              <input name="firstName" type="text" [ngModel]="firstNameDraft()" (ngModelChange)="firstNameDraft.set($event)" required maxlength="100" autocomplete="given-name">
+            </label>
+            <label>Nom
+              <input name="lastName" type="text" [ngModel]="lastNameDraft()" (ngModelChange)="lastNameDraft.set($event)" required maxlength="100" autocomplete="family-name">
+            </label>
+            <label>Téléphone (facultatif)
+              <input name="phone" type="tel" [ngModel]="phoneDraft()" (ngModelChange)="phoneDraft.set($event)" maxlength="32" autocomplete="tel" placeholder="+212 6 00 00 00 00">
+            </label>
+            <label>Adresse e-mail
+              <input type="email" [value]="user.email || ''" disabled>
+              <span class="cs-field-hint">L’adresse e-mail est gérée par l’administration municipale.</span>
+            </label>
+          </div>
+          <div class="actions">
+            <button type="submit" class="admin-primary" data-testid="save-profile-btn" [disabled]="savingProfile()">
+              {{ savingProfile() ? 'Enregistrement…' : 'Enregistrer les modifications' }}
+            </button>
+            <button type="button" data-testid="cancel-profile-btn" [disabled]="savingProfile()" (click)="cancelEditing()">
+              Annuler
+            </button>
+          </div>
+        </form>
+      }
+    </article>
+
+    <article id="securite" class="cs-settings-card" data-testid="profile-security-card">
+      <div class="cs-settings-head">
+        <div>
+          <h2>Sécurité du compte — Modifier mon mot de passe</h2>
+          <p>La modification révoque vos sessions actives et nécessite une nouvelle connexion.</p>
+        </div>
+      </div>
+
+      @if (passwordError()) {
+        <p class="notice notice--error" role="alert" data-testid="password-change-error">{{ passwordError() }}</p>
+      }
+
+      <form class="stack" (ngSubmit)="submitPasswordChange()" [attr.aria-busy]="changingPassword()">
+        <label>Mot de passe actuel
+          <div class="cs-password-input-row">
+            <input name="currentPassword" [type]="showCurrent() ? 'text' : 'password'"
+              [ngModel]="currentPassword()" (ngModelChange)="currentPassword.set($event)"
+              required autocomplete="current-password">
+            <button type="button" class="cs-password-toggle"
+              [attr.aria-label]="showCurrent() ? 'Masquer le mot de passe actuel' : 'Afficher le mot de passe actuel'"
+              (click)="showCurrent.set(!showCurrent())">
+              <mat-icon fontSet="material-symbols-outlined">{{ showCurrent() ? 'visibility_off' : 'visibility' }}</mat-icon>
+            </button>
+          </div>
+        </label>
+
+        <div class="cs-form-grid">
+          <label>Nouveau mot de passe
+            <div class="cs-password-input-row">
+              <input name="newPassword" [type]="showNew() ? 'text' : 'password'"
+                [ngModel]="newPassword()" (ngModelChange)="newPassword.set($event)"
+                required autocomplete="new-password">
+              <button type="button" class="cs-password-toggle"
+                [attr.aria-label]="showNew() ? 'Masquer le nouveau mot de passe' : 'Afficher le nouveau mot de passe'"
+                (click)="showNew.set(!showNew())">
+                <mat-icon fontSet="material-symbols-outlined">{{ showNew() ? 'visibility_off' : 'visibility' }}</mat-icon>
+              </button>
+            </div>
+          </label>
+
+          <label>Confirmer le nouveau mot de passe
+            <div class="cs-password-input-row">
+              <input name="confirmPassword" [type]="showConfirm() ? 'text' : 'password'"
+                [ngModel]="confirmPassword()" (ngModelChange)="confirmPassword.set($event)"
+                required autocomplete="new-password">
+              <button type="button" class="cs-password-toggle"
+                [attr.aria-label]="showConfirm() ? 'Masquer la confirmation' : 'Afficher la confirmation'"
+                (click)="showConfirm.set(!showConfirm())">
+                <mat-icon fontSet="material-symbols-outlined">{{ showConfirm() ? 'visibility_off' : 'visibility' }}</mat-icon>
+              </button>
+            </div>
+          </label>
+        </div>
+
+        <ul class="cs-policy-list" aria-label="Exigences du mot de passe">
+          <li [class.met]="passwordPolicy().minLength">
+            <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">{{ passwordPolicy().minLength ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
+            Au moins 12 caractères
+          </li>
+          <li [class.met]="passwordPolicy().maxBytes && passwordPolicy().noNull">
+            <mat-icon fontSet="material-symbols-outlined" aria-hidden="true">{{ passwordPolicy().maxBytes && passwordPolicy().noNull ? 'check_circle' : 'radio_button_unchecked' }}</mat-icon>
+            Maximum 72 octets UTF-8, sans caractère nul
+          </li>
+        </ul>
+
+        <div class="actions">
+          <button type="submit" class="admin-primary" data-testid="change-password-btn" [disabled]="changingPassword()">
+            {{ changingPassword() ? 'Modification en cours…' : 'Modifier mon mot de passe' }}
+          </button>
+        </div>
+      </form>
+    </article>
+  }
+</section>

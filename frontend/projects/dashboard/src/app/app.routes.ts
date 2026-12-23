@@ -8,7 +8,10 @@ export const admin: CanActivateFn = () => {
 };
 export const routes:Routes=[
   {path:'connexion',loadComponent:()=>import('./login').then(p=>p.LoginPage),title:'Connexion · CivicSignal'},
+  {path:'mot-de-passe-oublie',loadComponent:()=>import('./forgot-password').then(p=>p.ForgotPasswordPage),title:'Mot de passe oublié · CivicSignal'},
+  {path:'reinitialiser-mot-de-passe',loadComponent:()=>import('./reset-password').then(p=>p.ResetPasswordPage),title:'Réinitialiser le mot de passe · CivicSignal'},
   {path:'invitation',loadComponent:()=>import('./invitation-redemption').then(p=>p.InvitationRedemption),title:'Invitation · CivicSignal'},
+  {path:'mon-profil',canActivate:[staff],loadComponent:()=>import('./profile').then(p=>p.ProfilePage),title:'Mon profil · CivicSignal'},
   {path:'administration',canActivate:[admin],canActivateChild:[admin],
     loadComponent:()=>import('./administration').then(p=>p.Administration),children:[
       {path:'',pathMatch:'full',redirectTo:'services'},

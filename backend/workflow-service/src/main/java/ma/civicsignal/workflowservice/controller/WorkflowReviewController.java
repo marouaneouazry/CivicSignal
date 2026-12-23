@@ -120,6 +120,11 @@ public class WorkflowReviewController {
             @RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size,@RequestParam(required=false) String sort) {
         return noStore(review.departments(jwt,page,size,sort));
     }
+    @GetMapping("/departments/my")
+    public ResponseEntity<Department> myDepartment(@AuthenticationPrincipal Jwt jwt) {
+        var dept = review.myDepartment(jwt);
+        return dept == null ? ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build() : noStore(dept);
+    }
     @PostMapping("/departments")
     public ResponseEntity<Department> department(@AuthenticationPrincipal Jwt jwt,@RequestBody DepartmentWrite input) {
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(review.createDepartment(jwt,input));

@@ -16,7 +16,7 @@ try {
 }
 
 $infra = [ordered]@{}
-foreach ($svc in @('postgres', 'rabbitmq', 'minio')) {
+foreach ($svc in @('postgres', 'rabbitmq', 'minio', 'mailpit')) {
     $containerState = 'stopped'
     try {
         $healthText = (& $Docker @ComposeArgs ps --format '{{.Health}}' $svc 2>$null | Out-String).Trim()
@@ -93,6 +93,7 @@ $report = [pscustomobject]@{
         ai = 'http://localhost:8002'
         rabbitmqManagement = 'http://localhost:15672'
         minioConsole = 'http://localhost:9001'
+        mailpit = 'http://localhost:8025'
     }
     infrastructure = $infra
     backend = $services

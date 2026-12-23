@@ -8,7 +8,17 @@ export const severities = ['LOW','MEDIUM','HIGH','CRITICAL'] as const;
 export const priorities = ['P1','P2','P3','P4'] as const;
 export const statusLabel: Record<string,string> = { SUBMITTED:'Soumis',UNDER_ANALYSIS:'En analyse',AWAITING_VALIDATION:'À valider',ASSIGNED:'Affecté',IN_PROGRESS:'En cours',RESOLVED:'Résolu',REJECTED:'Rejeté' };
 export const severityLabel: Record<string,string> = { LOW:'Faible',MEDIUM:'Moyenne',HIGH:'Élevée',CRITICAL:'Critique' };
-export interface User { id:string; firstName:string; lastName:string; enabled:boolean; roles:string[] }
+export interface User {
+  id: string;
+  email?: string;
+  firstName: string;
+  lastName: string;
+  phone?: string | null;
+  departmentId?: string | null;
+  createdAt?: string | null;
+  enabled: boolean;
+  roles: string[];
+}
 export interface Page<T> { items:T[]; page:number; size:number; totalItems:number; totalPages:number }
 export interface Category { code:string; label:string; active:boolean }
 export interface Assignment { id:string; caseId:string; reportId:string; departmentId:string; agentId:string; assignedAt:string; dueDate?:string }
@@ -226,6 +236,7 @@ export class DashboardApi {
   }
   agent():boolean { return !this.manager() && !!this.user()?.roles.includes('AGENT'); }
   private clear():void { this.version++; this.token=null; this.user.set(null); }
+  clearAfterPasswordChange(): void { this.clear(); }
   private async identify():Promise<void> {
     const version=this.version;
     const user=await this.raw<User>('GET','/users/me');
@@ -318,6 +329,48 @@ export class DashboardApi {
     return connect(this.token);
   }
   categories() { return this.request<Category[]>('GET','/categories'); }
+  async me(): Promise<User> {
+    const user = await this.request<User>('GET', '/users/me');
+    this.user.set(user);
+    return user;
+  }
+  async updateProfile(input: { firstName: string; lastName: string; phone: string | null }): Promise<User> {
+    const updated = await this.request<User>('PUT', '/users/me', input);
+    this.user.set(updated);
+    return updated;
+  }
+  async changePassword(input: { currentPassword: string; newPassword: string }): Promise<void> {
+    const sent = this.token, version = this.version;
+    const send = () => firstValueFrom(this.http.post<void>(gateway + '/users/me/password', input, {
+      withCredentials: true,
+      headers: this.token ? { Authorization: 'Bearer ' + this.token } : {},
+    }));
+    try {
+      await send();
+    } catch (e) {
+      if (!(e instanceof HttpErrorResponse) || e.status !== 401 || version !== this.version || !this.user()) throw e;
+      if (sent === this.token) await this.refresh();
+      await send();
+    }
+    this.clear();
+  }
+  async myDepartment(): Promise<Department | null> {
+    try {
+      const dept = await this.request<Department | null>('GET', '/departments/my');
+      return dept && dept.id ? dept : null;
+    } catch {
+      return null;
+    }
+  }
+  requestPasswordReset(email: string): Promise<{ message: string }> {
+    return firstValueFrom(this.http.post<{ message: string }>(gateway + '/auth/password-reset/request', { email }));
+  }
+  validateResetToken(token: string): Promise<{ valid: boolean; loginTarget: string }> {
+    return firstValueFrom(this.http.post<{ valid: boolean; loginTarget: string }>(gateway + '/auth/password-reset/validate', { token }));
+  }
+  confirmPasswordReset(token: string, newPassword: string): Promise<{ loginTarget: string }> {
+    return firstValueFrom(this.http.post<{ loginTarget: string }>(gateway + '/auth/password-reset/confirm', { token, newPassword }, { withCredentials: true }));
+  }
   acceptInvitation(input: { token: string; password: string; firstName: string; lastName: string; phone?: string }) {
     return firstValueFrom(this.http.post<void>(gateway + '/auth/invitations/accept', input));
   }

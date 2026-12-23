@@ -34,10 +34,20 @@ public class AuthProblemHandler {
     ResponseEntity<ProblemDetail> invalidFields(MethodArgumentNotValidException error) {
         var body = problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Request fields are invalid");
         body.setProperty("violations", error.getBindingResult().getFieldErrors().stream()
-                .map(issue -> new Violation("passwordLengthValid".equals(issue.getField()) ? "password" : issue.getField(),
+                .map(issue -> new Violation(normalizeField(issue.getField()),
                         "INVALID_FIELD", issue.getDefaultMessage()))
                 .toList());
         return response(body);
+    }
+
+    private static String normalizeField(String field) {
+        if ("passwordLengthValid".equals(field)) {
+            return "password";
+        }
+        if ("newPasswordLengthValid".equals(field)) {
+            return "newPassword";
+        }
+        return field;
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
