@@ -14,7 +14,7 @@ interface Preferences { inAppEnabled:boolean; emailEnabled:boolean }
     @if(!live()){<p role="status">Connexion temps réel en attente.</p>}
     @if(result();as page){
       @for(n of page.items;track n.id){
-        <article class="card stack"><div class="row"><h2>{{n.title}}</h2><time [attr.datetime]="n.createdAt">{{n.createdAt|date:'dd/MM/yyyy HH:mm'}}</time></div>
+        <article class="card stack inbox-row"><div class="row"><h2>{{n.title}}</h2><time [attr.datetime]="n.createdAt">{{n.createdAt|date:'dd/MM/yyyy HH:mm'}}</time></div>
         <p>{{n.message}}</p>@if(!n.read){<button [disabled]="mutating()" (click)="mark(n)">Marquer comme lue</button>}</article>
       }@empty{<p>Aucune notification.</p>}
       @if(page.totalPages>1){<div class="row"><button [disabled]="page.page===0" (click)="load(page.page-1)">Précédent</button>

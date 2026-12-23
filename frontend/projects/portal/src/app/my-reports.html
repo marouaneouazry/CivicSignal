@@ -32,8 +32,11 @@
             <time [attr.datetime]="report.createdAt">{{ date(report.createdAt) }}</time>
             <span class="pill" [attr.data-tone]="tone(report.status)">{{ labels[report.status] }}</span>
           </div>
+          @if (report.categoryCode || report.citizenCategoryCode) {
+            <h2>{{ categoryName(report.categoryCode || report.citizenCategoryCode) }}</h2>
+          }
           <p class="report-excerpt">{{ report.description }}</p>
-          <div><a mat-stroked-button [routerLink]="['/mes-signalements', report.id]">Consulter le signalement</a></div>
+          <div><a mat-stroked-button [routerLink]="['/mes-signalements', report.id]">Voir le suivi</a></div>
         </article>
       }
     </div>

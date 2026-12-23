@@ -41,7 +41,7 @@
             <dt>{{ copy.comparativeAnalysis }}</dt>
             <dd>
               <strong>{{ assessmentLabel(cand.geminiAssessment) }}</strong>
-              @if (cand.modelVersion) { · <span class="muted">{{ cand.modelVersion }}</span> }
+
             </dd>
             <dt>Statut de revue</dt>
             <dd>{{ reviewStatusLabel(cand.reviewStatus) }}</dd>
@@ -96,12 +96,25 @@
               <p role="alert">{{ candidateErrors()[cand.otherReportId] }}</p>
             }
             @if (candidateDetails()[cand.otherReportId]; as detail) {
-              <div class="stack">
-                <p>{{ detail.description }}</p>
+              <div class="comparison">
+                @if (current(); as source) {
+                  <section class="stack">
+                    <h4>Signalement actuel</h4>
+                    <dashboard-report-photos [photos]="source.attachments" [renewing]="false" (renew)="renew.emit()" />
+                    <p>{{source.description}}</p>
+                    <p>Catégorie déclarée · {{categoryName(source.citizenCategoryCode)}}</p>
+                    @if (prediction()) { <p>Proposition IA · {{categoryName(prediction())}}</p> }
+                  </section>
+                }
+                <section class="stack">
+                  <h4>Signalement similaire</h4>
                 <dashboard-report-photos
                   [photos]="detail.attachments"
                   [renewing]="!!candidateLoading()[cand.otherReportId]"
                   (renew)="inspectCandidate(cand.otherReportId)" />
+                  <p>{{detail.description}}</p>
+                  <p>Catégorie déclarée · {{categoryName(detail.citizenCategoryCode)}}</p>
+                </section>
               </div>
             }
           </div>

@@ -1,14 +1,18 @@
 <div [class.shell]="!!api.user()">
-@if (api.user(); as user) {<aside class="sidebar">
+@if (api.user(); as user) {<aside class="sidebar" (keydown.escape)="menuOpen.set(false); toggle.focus()">
+    <button #toggle type="button" class="menu-toggle" aria-controls="municipal-nav"
+      [attr.aria-expanded]="menuOpen()" (click)="menuOpen.set(!menuOpen())">
+      <mat-icon fontSet="material-symbols-outlined">menu</mat-icon> Menu
+    </button>
     <a class="brand" routerLink="/"><span class="brand-mark"><mat-icon fontSet="material-symbols-outlined">location_city</mat-icon></span>CivicSignal</a>
     <p class="sidebar-label">Espace municipal</p>
-    <nav aria-label="Navigation municipale">
-      <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{exact:true}"><mat-icon fontSet="material-symbols-outlined">space_dashboard</mat-icon> Vue d’ensemble</a>
-      <a routerLink="/signalements" routerLinkActive="active"><mat-icon fontSet="material-symbols-outlined">flag</mat-icon> Signalements</a>
-      <a routerLink="/carte" routerLinkActive="active"><mat-icon fontSet="material-symbols-outlined" aria-hidden="true">map</mat-icon><span i18n>Carte des signalements</span></a>
-      <a routerLink="/notifications" routerLinkActive="active"><mat-icon fontSet="material-symbols-outlined">notifications</mat-icon> Notifications</a>
+    <nav id="municipal-nav" [class.expanded]="menuOpen()" (click)="menuOpen.set(false)" aria-label="Navigation municipale">
+      <a routerLink="/" routerLinkActive="active" ariaCurrentWhenActive="page" [routerLinkActiveOptions]="{exact:true}"><mat-icon fontSet="material-symbols-outlined">space_dashboard</mat-icon> Vue d’ensemble</a>
+      <a routerLink="/signalements" routerLinkActive="active" ariaCurrentWhenActive="page"><mat-icon fontSet="material-symbols-outlined">flag</mat-icon> Signalements</a>
+      <a routerLink="/carte" routerLinkActive="active" ariaCurrentWhenActive="page"><mat-icon fontSet="material-symbols-outlined" aria-hidden="true">map</mat-icon><span i18n>Carte des signalements</span></a>
+      <a routerLink="/notifications" routerLinkActive="active" ariaCurrentWhenActive="page"><mat-icon fontSet="material-symbols-outlined">notifications</mat-icon> Notifications</a>
       @if(api.admin()){
-        <a routerLink="/administration" routerLinkActive="active">
+        <a routerLink="/administration" routerLinkActive="active" ariaCurrentWhenActive="page">
           <mat-icon fontSet="material-symbols-outlined">admin_panel_settings</mat-icon>
           <span i18n>Administration</span>
         </a>

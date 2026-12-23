@@ -1,9 +1,12 @@
+import { categoryName } from 'shared';
 import { Component,inject,signal,computed } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { DashboardApi,Stats,CaseRow,errorText } from './dashboard-api';
 import { ReportTable } from './report-table';
 @Component({imports:[RouterLink,ReportTable],templateUrl:'./overview.html'})
 export class OverviewPage {
+  readonly categoryName = categoryName;
+
   readonly api=inject(DashboardApi);readonly stats=signal<Stats|null>(null);readonly reports=signal<CaseRow[]|null>(null);
   readonly error=signal('');readonly statsError=signal('');readonly count=signal<number|null>(null);
   readonly breakdown=computed(()=>Object.entries(this.stats()?.byCategory??{}));

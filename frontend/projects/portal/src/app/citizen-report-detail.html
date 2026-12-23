@@ -15,7 +15,7 @@
       </div>
       @if (detail.categoryCode || detail.severity || detail.priority) {
         <dl>
-          @if (detail.categoryCode) { <dt>Catégorie</dt><dd>{{ detail.categoryCode }}</dd> }
+          @if (detail.categoryCode) { <dt>Catégorie</dt><dd>{{ categoryName(detail.categoryCode) }}</dd> }
           @if (detail.severity) { <dt>Gravité</dt><dd>{{ severities[detail.severity] }}</dd> }
           @if (detail.priority) { <dt>Priorité</dt><dd>{{ detail.priority }}</dd> }
         </dl>
@@ -23,26 +23,6 @@
       <p class="report-description">{{ detail.description }}</p>
       <p class="muted">Position · {{ detail.latitude.toFixed(5) }}, {{ detail.longitude.toFixed(5) }}</p>
     </article>
-    @if (detail.attachments.length) {
-      <div class="card stack">
-        <div class="report-card-meta">
-          <h2>Photos</h2>
-        </div>
-        <div class="report-grid">
-          @for (photo of detail.attachments; track photo.id) {
-            <div class="stack">
-              @if (failedPhotos().has(photo.id)) {
-                <p class="muted">Photo indisponible. Actualisez le signalement pour réessayer.</p>
-              } @else {
-                <img class="report-photo" [src]="photo.downloadUrl" [alt]="photo.fileName"
-                  referrerpolicy="no-referrer" (error)="photoFailed(photo.id)">
-                <a class="report-photo-link" [href]="photo.downloadUrl" target="_blank" rel="noopener noreferrer">{{ photo.fileName }}</a>
-              }
-            </div>
-          }
-        </div>
-      </div>
-    }
     <div class="card stack">
       <h2>Historique du statut</h2>
       @if (!detail.statusHistory.length) {
@@ -58,5 +38,25 @@
         </ol>
       }
     </div>
+    @if (detail.attachments.length) {
+      <div class="card stack">
+        <div class="report-card-meta">
+          <h2>Photos</h2>
+        </div>
+        <div class="report-grid">
+          @for (photo of detail.attachments; track photo.id) {
+            <div class="stack">
+              @if (failedPhotos().has(photo.id)) {
+                <p class="muted">Photo indisponible. Actualisez le signalement pour réessayer.</p>
+              } @else {
+                <img loading="lazy" class="report-photo" [src]="photo.downloadUrl" [alt]="photo.fileName"
+                  referrerpolicy="no-referrer" (error)="photoFailed(photo.id)">
+                <a class="report-photo-link" [href]="photo.downloadUrl" target="_blank" rel="noopener noreferrer">{{ photo.fileName }}</a>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    }
   }
 </section>

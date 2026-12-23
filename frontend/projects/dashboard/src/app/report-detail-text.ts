@@ -150,3 +150,16 @@ const TECHNICAL_FALLBACK_PATTERN = /\b(GEMINI_ENABLED|GEMINI_API_KEY|DUPLICATE_G
 export function isTechnicalFallbackText(text: string | null | undefined): boolean {
   return !!text && TECHNICAL_FALLBACK_PATTERN.test(text);
 }
+
+const units = new Map([
+  ['half_day', 'demi-journée'], ['hour', 'heure'], ['bag', 'sac'], ['trip', 'trajet'],
+  ['unit', 'unité'], ['kit', 'kit'], ['liter', 'litre'],
+]);
+
+const symbols = new Map([['m', 'm'], ['m2', 'm²'], ['m3', 'm³']]);
+
+export function unitName(code: string, quantity: number): string {
+  const name = units.get(code);
+  if (name) return quantity >= 2 ? name + 's' : name;
+  return symbols.get(code) ?? 'unité';
+}

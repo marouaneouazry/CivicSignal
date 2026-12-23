@@ -53,6 +53,20 @@ describe('Citizen report pages', () => {
     vi.restoreAllMocks();
   });
 
+  it('offers camera and multiple gallery files with the same supported formats', () => {
+    const fixture = TestBed.createComponent(SubmissionPage);
+    http.expectOne(api + '/categories').flush([]);
+    http.expectOne(api + '/reports/ai-processing-policy').flush({ academicAutoEnabled: true });
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const camera = root.querySelector<HTMLInputElement>('input[capture="environment"]')!;
+    const gallery = root.querySelector<HTMLInputElement>('#photos')!;
+    expect(gallery.multiple).toBe(true);
+    expect(camera.accept).toBe('image/jpeg,image/png,image/webp');
+    expect(camera.accept).toBe(gallery.accept);
+    expect(root.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
+  });
+
   it('sends the approved JSON and photo parts, reports progress, and shows the persisted result', async () => {
     const page = TestBed.createComponent(SubmissionPage).componentInstance;
     http.expectOne(api + '/categories').flush([{ code: 'POTHOLE', label: 'Nid-de-poule', active: true }]);
@@ -164,6 +178,7 @@ describe('Citizen report pages', () => {
     const consentedMeta = JSON.parse(await ((consentedReq.request.body as FormData).get('report') as Blob).text());
     expect(consentedMeta.externalAiConsent).toBe(true);
     consentedReq.flush(detail, { status: 201, statusText: 'Created' });
+    expect(page.externalAiConsent()).toBe(false);
   });
 
   it('loads paginated results, cancels outdated pages, and displays empty and unavailable states', () => {
@@ -204,7 +219,7 @@ describe('Citizen report pages', () => {
     harness.detectChanges();
     expect(harness.routeNativeElement?.textContent).toContain('Intervention terminée');
     expect(harness.routeNativeElement?.textContent).toContain('Élevée');
-    expect(harness.routeNativeElement?.textContent).toContain('POTHOLE');
+    expect(harness.routeNativeElement?.textContent).toContain('Nid-de-poule');
     expect(harness.routeNativeElement?.textContent).toContain('P2');
   });
 

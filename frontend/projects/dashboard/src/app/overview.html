@@ -1,12 +1,12 @@
-<section class="stack"><div class="section-title"><h1>Vue d’ensemble</h1><p class="muted">Données Workflow dans votre périmètre.</p></div>
+<section class="stack"><div class="section-title"><h1>{{api.agent() ? 'Mes interventions' : 'Vue d’ensemble'}}</h1></div>
 @if(api.manager()){
 @if(stats();as s){<div class="kpis">
 <article class="card kpi"><strong>{{s.totals['total']}}</strong><p>Total des dossiers</p></article>
 <article class="card kpi"><strong>{{s.byStatus['AWAITING_VALIDATION']||0}}</strong><p><a routerLink="/signalements" [queryParams]="{status:'AWAITING_VALIDATION'}">À valider</a></p></article>
 <article class="card kpi"><strong>{{s.byStatus['IN_PROGRESS']||0}}</strong><p>En intervention</p></article>
 <article class="card kpi"><strong>{{s.byStatus['RESOLVED']||0}}</strong><p>Résolus</p></article></div>
-<div class="charts"><article class="card stack"><h2>Derniers jours avec signalements</h2><div class="bar-chart">@for(d of activity();track d[0]){<div class="bar-item"><strong>{{d[1]}}</strong><span class="bar-fill" [style.height.px]="120*d[1]/max()"></span><small>{{d[0]}}</small></div>}@empty{<p>Aucune activité.</p>}</div></article>
-<article class="card stack"><h2>Par catégorie</h2>@for(c of breakdown();track c[0]){<div class="breakdown"><div><span>{{c[0]}}</span><strong>{{c[1]}}</strong></div><div class="track"><span [style.width.%]="100*c[1]/(s.totals['total']||1)"></span></div></div>}@empty{<p>Aucune catégorie.</p>}</article></div>}
+<div class="charts"><article class="card stack"><h2>Derniers jours avec signalements</h2><div class="bar-chart">@for(d of activity();track d[0]){<div class="bar-item"><strong>{{d[1]}}</strong><span class="bar-fill" [style.height.px]="120*d[1]/max()"></span><small><time [attr.datetime]="d[0]">{{d[0].slice(5).split('-').reverse().join('/')}}</time></small></div>}@empty{<p>Aucune activité.</p>}</div></article>
+<article class="card stack"><h2>Par catégorie</h2>@for(c of breakdown();track c[0]){<div class="breakdown"><div><span>{{categoryName(c[0])}}</span><strong>{{c[1]}}</strong></div><div class="track"><span [style.width.%]="100*c[1]/(s.totals['total']||1)"></span></div></div>}@empty{<p>Aucune catégorie.</p>}</article></div>}
 @else if(statsError()){<p role="alert">{{statsError()}}</p><button (click)="load()">Réessayer</button>}@else{<p role="status">Chargement des indicateurs…</p>}
 }@else if(count()!==null){<article class="card kpi"><strong>{{count()}}</strong><p>Mes dossiers affectés</p></article>}
 <section class="card stack"><div class="row"><h2>Dossiers récents</h2><a routerLink="/signalements">Tout consulter</a></div>

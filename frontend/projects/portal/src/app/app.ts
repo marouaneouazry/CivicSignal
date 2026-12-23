@@ -4,6 +4,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { AccountMenuComponent } from 'shared';
 import { protectedDestination } from './portal-auth';
+import { CitizenInbox } from './citizen-inbox';
 import { PortalSession } from './portal-session';
 
 @Component({
@@ -12,6 +13,7 @@ import { PortalSession } from './portal-session';
   templateUrl: './app.html',
 })
 export class App {
+  readonly inbox = inject(CitizenInbox);
   readonly session = inject(PortalSession);
   private readonly router = inject(Router);
   readonly signingOut = signal(false);

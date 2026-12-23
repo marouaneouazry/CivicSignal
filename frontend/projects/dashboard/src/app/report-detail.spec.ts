@@ -1,3 +1,4 @@
+import { unitName } from './report-detail-text';
 import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -193,14 +194,14 @@ describe('ReportDetailPage manual review', () => {
     });
     await render(true);
     const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('WASTE');
-    expect(text).toContain('POTHOLE (94 %)');
+    expect(text).toContain('Déchets');
+    expect(text).toContain('Nid-de-poule (94 %)');
     expect(text).toContain('Désaccord entre la catégorie citoyenne et la prédiction IA');
     expect(text).toContain('Élevée');
     expect(text).toContain('Estimation assistée (non calibrée');
     expect(text).toContain('Cavité profonde sur voie circulée');
     expect(text).toContain('Rebouchage en enrobé à froid');
-    expect(text).toContain('650.00 – 1200.00 MAD');
+    expect(text.replace(/\s/g, '')).toContain('650,00–1200,00MAD');
     expect(text).toContain('ne constitue pas un budget approuvé');
   });
 
@@ -552,5 +553,14 @@ describe('ReportDetailPage manual review', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="external-ai-auto-in-progress"]')).not.toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Analyse en cours');
+  });
+});
+
+describe('Municipal cost units', () => {
+  it('localizes quantities including fractional equipment rentals', () => {
+    expect(unitName('half_day', 1)).toBe('demi-journée');
+    expect(unitName('half_day', 2)).toBe('demi-journées');
+    expect(unitName('m2', 2)).toBe('m²');
+    expect(unitName('trip', 3)).toBe('trajets');
   });
 });

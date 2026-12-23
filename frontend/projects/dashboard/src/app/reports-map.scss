@@ -1,3 +1,4 @@
+.filter-toggle { display: none; }
 .map-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 12px; align-items: end; }
 .map-actions, .map-search-controls, .map-search { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
 .map-wide { grid-column: 1 / -1; }
@@ -17,4 +18,30 @@
 .map-actions button, .map-search-controls button { min-height: 44px; }
 @media (max-width: 500px) {
   .map-results, .map-results li, .map-results button { width: 100%; }
+}
+
+.map-filters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr)); }
+.map-filters > *, .map-search > *, .map-search-controls > * { min-inline-size: 0; }
+.map-panel.card { gap: 12px; }
+.map-preview { border-inline-start: 4px solid var(--teal); }
+/* A changing map width triggers Leaflet moveend and clears the selected report. */
+@media (min-width: 1250px) {
+  .reports-map-page.stack {
+    grid-template-columns: minmax(0, 1fr) minmax(21rem, 34%);
+    grid-template-rows: auto auto auto 1fr;
+    align-items: start;
+  }
+  .reports-map-page > header { grid-column: 1 / -1; }
+  .map-panel { grid-column: 1; grid-row: 2 / span 3; }
+  .map-filters, .map-preview { grid-column: 2; }
+  .map-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .map-actions { grid-column: 1 / -1; }
+  .map-preview { max-height: 52dvh; overflow: auto; }
+}
+@media (max-width: 740px) {
+  .filter-toggle { display: block; }
+  .map-filters:not(.expanded) { display: none; }
+  .map-panel.card { padding: 0; border: 0; background: transparent; }
+  .map-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .map-actions, .map-filters label:has([type="date"]) { grid-column: 1 / -1; }
 }

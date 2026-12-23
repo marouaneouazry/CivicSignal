@@ -1,5 +1,6 @@
+import { categoryName } from 'shared';
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { Component, DestroyRef, effect, inject, input, signal } from '@angular/core';
+import { Component, DestroyRef, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import {
@@ -18,10 +19,15 @@ import { ReportPhotoGallery } from './report-photo-gallery';
   templateUrl: './report-duplicates.html',
 })
 export class ReportDuplicates {
+  readonly categoryName = categoryName;
+
   private readonly api = inject(DashboardApi);
   private sequence = 0;
   private active = true;
 
+  readonly current = input<ReportDetail | null>(null);
+  readonly prediction = input<string>();
+  readonly renew = output<void>();
   readonly caseId = input.required<string>();
   readonly reportId = input.required<string>();
   readonly copy = reportDetailText.duplicates;
