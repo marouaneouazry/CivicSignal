@@ -75,7 +75,7 @@ try {
     Write-Host '  RabbitMQ Management  : http://localhost:15672'
     Write-Host '  MinIO Console        : http://localhost:9001'
     Write-Host '  Mailpit Web UI       : http://localhost:8025'
-    Write-Host "  AI Readiness         : service=$($aiFinal.serviceHealthy) | model=$($aiFinal.modelReady) ($($aiFinal.modelVersion)) | worker=$($aiFinal.workerManaged) (queue=$($aiFinal.workerQueue)) | gemini=$($aiFinal.geminiAvailable) ($($aiFinal.geminiModel))"
+    Write-Host "  AI Readiness         : service=$($aiFinal.serviceHealthy) | model=$($aiFinal.modelReady) ($($aiFinal.modelVersion ?? 'unloaded')) | workerReady=$($aiFinal.workerReady) (queue=$($aiFinal.workerQueue)) | gemini=$($aiFinal.geminiAvailable) ($($aiFinal.geminiModel ?? 'disabled'), mode=$($aiFinal.externalProcessingMode))"
 } catch {
     $started.Reverse()
     foreach ($name in $started) {

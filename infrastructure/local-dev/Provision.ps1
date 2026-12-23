@@ -1,5 +1,60 @@
-﻿function Initialize-DotEnv {
-    if (Test-Path -LiteralPath $DotEnv -PathType Leaf) { return }
+﻿function New-RandomHexSecret([int]$Bytes = 32) {
+    [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes($Bytes)).ToLowerInvariant()
+}
+
+function Sync-DotEnvMissingKeys {
+    if (-not (Test-Path -LiteralPath $DotEnv -PathType Leaf)) { return @() }
+    $existingKeys = Get-DotEnvKeyNames $DotEnv
+    $templateLines = [IO.File]::ReadAllLines((Join-Path $Root '.env.example'))
+    $missing = [ordered]@{}
+    foreach ($line in $templateLines) {
+        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+            $name = $Matches[1]
+            $defaultVal = $Matches[2]
+            if ($existingKeys.Contains($name)) { continue }
+            # Never auto-append credentials for core infra (Postgres/RabbitMQ/MinIO root/Report) onto an existing .env.
+            if ($name -in $InfraRequired) { continue }
+            if ($name -eq 'AI_MINIO_ACCESS_KEY') {
+                $missing[$name] = 'ai-reader-' + [guid]::NewGuid().ToString('N')
+            } elseif ($name -eq 'AI_MINIO_SECRET_KEY') {
+                $missing[$name] = New-RandomHexSecret 32
+            } elseif ($name -eq 'AUTH_EMAIL_ENABLED') {
+                # Local development includes Mailpit on 127.0.0.1:1025.
+                $missing[$name] = 'true'
+            } else {
+                $missing[$name] = $defaultVal
+            }
+        }
+    }
+    if ($missing.Count -eq 0) {
+        Protect-LocalPath $DotEnv
+        return @()
+    }
+    $lines = [Collections.Generic.List[string]]::new([IO.File]::ReadAllLines($DotEnv))
+    if ($lines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($lines[$lines.Count - 1])) {
+        $lines.Add('')
+    }
+    $lines.Add('# Appended by Setup.ps1 (missing defaults from .env.example; existing values preserved)')
+    foreach ($key in $missing.Keys) {
+        $lines.Add("$key=$($missing[$key])")
+    }
+    $temp = Join-Path $State ([guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::WriteAllText($temp, ($lines -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
+        [IO.File]::Move($temp, $DotEnv, $true)
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -ErrorAction SilentlyContinue }
+    }
+    Protect-LocalPath $DotEnv
+    Write-Host "Preserved existing .env and appended $($missing.Count) missing default setting(s): $($missing.Keys -join ', ')."
+    @($missing.Keys)
+}
+
+function Initialize-DotEnv {
+    if (Test-Path -LiteralPath $DotEnv -PathType Leaf) {
+        Protect-LocalPath $DotEnv
+        return $false
+    }
     $existing = & $Docker volume ls --quiet --filter 'label=com.docker.compose.project=civicsignal' 2>$null
     if ($LASTEXITCODE -or $existing) {
         throw 'Restore the existing ignored root .env from your secure backup before using these volumes.'
@@ -16,13 +71,16 @@
         } elseif ($name -eq 'AI_MINIO_ACCESS_KEY') {
             'ai-reader-' + [guid]::NewGuid().ToString('N')
         } else {
-            [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+            New-RandomHexSecret 32
         }
         $contents = $contents -creplace "(?m)^$name=[^\r\n]*", "$name=$value"
     }
+    # Local development includes Mailpit on 127.0.0.1:1025; enable local password-recovery delivery on fresh checkouts.
+    $contents = $contents -creplace '(?m)^AUTH_EMAIL_ENABLED=false\s*$', 'AUTH_EMAIL_ENABLED=true'
     Write-NewLocalFile $DotEnv $contents
     Protect-LocalPath $DotEnv
-    Write-Host 'Created the ignored .env with new local credentials. Back it up securely.'
+    Write-Host 'Created the ignored .env with distinct local credentials and local Mailpit delivery. Back it up securely.'
+    $true
 }
 
 function Get-ProvisioningPython {
@@ -36,7 +94,7 @@ function Get-ProvisioningPython {
     }
     $requirements = Join-Path $PSScriptRoot 'requirements.txt'
     $rabbitRequirements = Join-Path $Root 'infrastructure/rabbitmq/requirements.txt'
-    $hash = "$((Get-FileHash $requirements).Hash) $((Get-FileHash $rabbitRequirements).Hash)"
+    $hash = "$((Get-FileHash -LiteralPath $requirements).Hash) $((Get-FileHash -LiteralPath $rabbitRequirements).Hash)"
     $stamp = Join-Path $State 'python-requirements.sha256'
     if ((Test-Path -LiteralPath $stamp) -and [IO.File]::ReadAllText($stamp) -eq $hash) {
         & $venvPython -c 'import minio, pika' *> $null
@@ -55,12 +113,12 @@ function Get-AiPython {
     $venvPath = Join-Path $aiDir '.venv'
     $venvPython = Join-Path $venvPath 'Scripts/python.exe'
     if (-not (Test-Path -LiteralPath $venvPython)) {
-        Write-Host 'Creating ai-service Python 3.12 virtual environment...'
+        Write-Host 'Creating ai-service Python 3.12 virtual environment (inference dependencies only; no training/GPU packages)...'
         & $python -m venv $venvPath 2>&1 | Out-Null
         if ($LASTEXITCODE) { throw 'Unable to create the ai-service Python virtual environment.' }
     }
     $requirements = Join-Path $aiDir 'requirements.txt'
-    $hash = (Get-FileHash $requirements).Hash
+    $hash = (Get-FileHash -LiteralPath $requirements).Hash
     $stamp = Join-Path $State 'ai-requirements.sha256'
     if ((Test-Path -LiteralPath $stamp) -and [IO.File]::ReadAllText($stamp) -eq $hash) {
         & $venvPython -c 'import fastapi, uvicorn, onnxruntime, PIL, pika, httpx, google.genai, cryptography' *> $null
@@ -97,12 +155,23 @@ function Test-ServiceDatabases {
     Write-Host 'Four dedicated PostgreSQL database owners and Report PostGIS verified.'
 }
 
+function Get-AdminAccountCount {
+    # Non-destructive check; returns $null if auth_db has not been migrated yet.
+    $sql = "SELECT CASE WHEN to_regclass('public.users') IS NULL THEN -1 ELSE (SELECT count(*) FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id WHERE r.name = 'ADMIN') END;"
+    $check = 'PGPASSWORD="$(printenv "$1")" psql -h 127.0.0.1 -U "$(printenv "$2")" -d auth_db -Atq -v ON_ERROR_STOP=1 -c "$3"'
+    $raw = (& $Docker @ComposeArgs exec -T postgres sh -ec $check check AUTH_DB_PASSWORD AUTH_DB_USER $sql 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -or -not ($raw -match '^-?\d+$')) { return $null }
+    $count = [int]$raw
+    if ($count -lt 0) { return $null }
+    $count
+}
+
 function Initialize-LocalInfrastructure {
-    Initialize-DotEnv
+    [void](Initialize-DotEnv)
     $config = Get-LocalConfiguration
     if (-not $config['REPORT_PHOTO_BUCKET']) { $config['REPORT_PHOTO_BUCKET'] = 'civicsignal-report-photos' }
     if ($config['REPORT_PHOTO_BUCKET'] -cnotmatch '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$') {
-        throw 'REPORT_PHOTO_BUCKET must be a 3–63 character lowercase bucket name using letters, digits or hyphens.'
+        throw 'REPORT_PHOTO_BUCKET must be a 3-63 character lowercase bucket name using letters, digits or hyphens.'
     }
     Assert-LocalEndpoint $config REPORT_PHOTO_ENDPOINT @('http://127.0.0.1:9000', 'http://localhost:9000')
     Assert-LocalEndpoint $config RABBITMQ_HOST @('127.0.0.1', 'localhost')
@@ -142,7 +211,7 @@ function Initialize-LocalInfrastructure {
 
 function Install-AngularDependencies {
     $frontend = Join-Path $Root 'frontend'
-    $hash = (Get-FileHash (Join-Path $frontend 'package-lock.json')).Hash
+    $hash = (Get-FileHash -LiteralPath (Join-Path $frontend 'package-lock.json')).Hash
     $stamp = Join-Path $State 'npm-lock.sha256'
     if ((Test-Path -LiteralPath (Join-Path $frontend 'node_modules/@angular/cli/bin/ng.js')) -and
         (Test-Path -LiteralPath $stamp) -and [IO.File]::ReadAllText($stamp) -eq $hash) { return }
@@ -151,6 +220,7 @@ function Install-AngularDependencies {
     }
     Push-Location $frontend
     try {
+        Write-Host 'Installing locked Angular dependencies (npm ci)...'
         $log = Join-Path $State 'npm-install.log'
         & $Npm ci --no-audit --no-fund *> $log
         if ($LASTEXITCODE) { throw "npm ci failed. Check $log for locked files or registry problems." }

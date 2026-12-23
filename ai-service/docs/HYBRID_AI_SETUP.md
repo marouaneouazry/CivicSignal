@@ -1,7 +1,7 @@
 # CivicSignal Hybrid AI — Windows Configuration & Safe Verification Guide
 
 This guide covers configuring the CivicSignal hybrid AI architecture on Windows:
-1. **Local CPU EfficientNet-B0 ONNX classifier** (`D:\CivicSignal\models\classification\v1`, `CPUExecutionProvider`, `ORT_ENABLE_EXTENDED`).
+1. **Local CPU EfficientNet-B0 ONNX classifier** (portable default `%LOCALAPPDATA%\CivicSignal\models\classification\v1` or custom `AI_MODEL_DIR`, `CPUExecutionProvider`, `ORT_ENABLE_EXTENDED`).
 2. **Optional, replaceable Gemini multimodal Flash severity provider** (disabled by default; Issue #21 stays open for a future dedicated trained severity model).
 3. **Local indicative repair cost estimation in MAD** (configurable synthetic demonstration catalog; never treated as approved budgets).
 4. **Opt-in asynchronous RabbitMQ worker** (`python -m app.worker` — never auto-started by FastAPI).
@@ -40,7 +40,8 @@ To run FastAPI standalone outside `Start.ps1`, set the same environment variable
 
 ```powershell
 # 1. Verified EfficientNet-B0 ONNX classifier (required for classification)
-$env:AI_MODEL_DIR = "D:\CivicSignal\models\classification\v1"
+# Portable default: "$env:LOCALAPPDATA\CivicSignal\models\classification\v1"
+$env:AI_MODEL_DIR = "$env:LOCALAPPDATA\CivicSignal\models\classification\v1"
 $env:AI_VERIFY_CHECKSUMS = "true"
 $env:AI_FAIL_FAST_ON_MISSING_MODEL = "true"
 
@@ -104,7 +105,7 @@ $env:AI_RABBITMQ_USER = "<rabbitmq-user>"
 $env:AI_RABBITMQ_PASSWORD = "<rabbitmq-password>"
 $env:AI_WORKER_QUEUE = "civicsignal.ai-analysis.events"
 $env:AI_WORKER_RETRY_PREFIX = "ai-analysis"
-$env:AI_WORKER_STATE_DB = "D:\Dev\CivicSignal\.local-dev\ai-worker.sqlite3"
+$env:AI_WORKER_STATE_DB = (Join-Path (Resolve-Path ..).Path ".local-dev\ai-worker.sqlite3")
 
 python -m app.worker
 ```
