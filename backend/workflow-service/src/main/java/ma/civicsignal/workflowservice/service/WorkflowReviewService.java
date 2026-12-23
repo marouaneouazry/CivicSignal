@@ -287,6 +287,28 @@ public class WorkflowReviewService {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<MapScopeEntry> mapScope(Jwt jwt, MapScopeRequest request) {
+        var actor = principal(jwt, Role.ADMIN, Role.MANAGER, Role.AGENT);
+        if (request == null || request.reportIds() == null || request.reportIds().size() > 1000
+                || request.reportIds().stream().anyMatch(Objects::isNull)) throw invalid("Invalid map candidate list");
+        UUID department = request.departmentId();
+        if (department != null && !actor.admin() && !department.equals(actor.department())) throw denied();
+        if (request.reportIds().isEmpty()) return List.of();
+
+        var args = new ArrayList<Object>();
+        String where = scopedWhere(actor, args);
+        if (department != null) {
+            where += " AND a.department_id=?";
+            args.add(department);
+        }
+        String ids = String.join(",", java.util.Collections.nCopies(request.reportIds().size(), "?"));
+        args.addAll(request.reportIds());
+        return db.query("SELECT c.report_id,c.status,c.category,c.priority" + where + " AND c.report_id IN (" + ids + ")",
+                (rs, n) -> new MapScopeEntry(rs.getObject("report_id", UUID.class), Status.valueOf(rs.getString("status")),
+                        rs.getString("category"), enumValue(Priority.class, rs.getString("priority"))), args.toArray());
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page<CaseRow> cases(Jwt jwt, int page, int size, String sort, UUID reportIdFilter,
                               Status status, String categoryCode, Severity severity, Priority priority) {
         var actor = principal(jwt, Role.ADMIN, Role.MANAGER, Role.AGENT);

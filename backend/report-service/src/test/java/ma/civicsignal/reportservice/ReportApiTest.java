@@ -65,6 +65,8 @@ class ReportApiTest {
     private static final UUID PHOTO_PASSWORD = UUID.randomUUID();
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Map<String, WorkflowReply> WORKFLOW = new ConcurrentHashMap<>();
+    private static final Map<String, WorkflowReply> MAP_SCOPE = new ConcurrentHashMap<>();
+    private static final Map<String, JsonNode> MAP_REQUESTS = new ConcurrentHashMap<>();
     private static final Map<String, String> AUTH_USERS = new ConcurrentHashMap<>();
 
     @Container
@@ -131,6 +133,20 @@ class ReportApiTest {
                 exchange.getResponseBody().write(payload);
             }
         });
+        jwks.createContext("/internal/workflow/report-map-scope", exchange -> {
+            try (exchange) {
+                var body = JSON.readTree(exchange.getRequestBody());
+                String caller = exchange.getRequestHeaders().getFirst("Authorization");
+                MAP_REQUESTS.put(caller, body);
+                var reply = MAP_SCOPE.getOrDefault(caller, new WorkflowReply(403, ""));
+                if (!"POST".equals(exchange.getRequestMethod()) || !body.path("reportIds").isArray()
+                        || body.path("reportIds").size() > 1000) reply = new WorkflowReply(400, "");
+                byte[] bytes = reply.body().getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(reply.status(), bytes.length == 0 ? -1 : bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
         jwks.start();
         try (var bytes = new ByteArrayOutputStream()) {
             assertThat(ImageIO.write(new BufferedImage(3, 3, BufferedImage.TYPE_INT_RGB), "png", bytes)).isTrue();
@@ -155,6 +171,45 @@ class ReportApiTest {
         if (minioRoot != null) {
             minioRoot.close();
         }
+    }
+
+    @Test
+    void staffMapUsesIndexedBoundsAndLiveAuthorizationBeforeReturningCoordinates() throws Exception {
+        UUID permitted = UUID.randomUUID(), denied = UUID.randomUUID(), outside = UUID.randomUUID();
+        String sql = """
+                INSERT INTO report.reports (id,user_id,description,latitude,longitude,category_code,citizen_category_code,created_at)
+                VALUES (?, ?, 'Synthetic map marker', ?, ?, 'POTHOLE', 'POTHOLE', '2026-12-10T10:00:00Z')
+                """;
+        db().update(sql, permitted, UUID.randomUUID(), 31.1, -6.2);
+        db().update(sql, denied, UUID.randomUUID(), 31.12, -6.23);
+        db().update(sql, outside, UUID.randomUUID(), 30.2, -6.2);
+        var staff = token(UUID.randomUUID(), "MANAGER");
+        String path = "/reports/map?west=-6.3&south=31.0&east=-6.1&north=31.2";
+        String grant = JSON.writeValueAsString(List.of(Map.of("reportId", permitted, "status", "ASSIGNED",
+                "categoryCode", "POTHOLE", "priority", "P2")));
+        MAP_SCOPE.put("Bearer " + staff, new WorkflowReply(200, grant));
+        var result = send(request(path + "&from=2026-12-10&to=2026-12-10&status=ASSIGNED&priority=P2&categoryCode=POTHOLE", staff).GET());
+        assertThat(result.statusCode()).isEqualTo(200);
+        assertThat(result.headers().firstValue("Cache-Control")).hasValue("no-store");
+        var points = JSON.readTree(result.body());
+        assertThat(points.size()).isEqualTo(1);
+        assertThat(points.get(0).path("reportId").asText()).isEqualTo(permitted.toString());
+        assertThat(points.get(0).path("latitude").asDouble()).isEqualTo(31.1);
+        assertThat(result.body()).doesNotContain(denied.toString(), outside.toString(), "userId", "downloadUrl", "description");
+        assertThat(MAP_REQUESTS.get("Bearer " + staff).path("reportIds").toString())
+                .contains(permitted.toString(), denied.toString()).doesNotContain(outside.toString());
+        assertThat(JSON.readTree(send(request(path + "&priority=P1", staff).GET()).body()).isEmpty()).isTrue();
+        MAP_SCOPE.put("Bearer " + staff, new WorkflowReply(200, "[]"));
+        assertThat(JSON.readTree(send(request(path + "&from=2026-12-11", staff).GET()).body()).isEmpty()).isTrue();
+        assertThat(MAP_REQUESTS.get("Bearer " + staff).path("reportIds").isEmpty()).isTrue();
+        assertThat(JSON.readTree(send(request(path, staff).GET()).body()).isEmpty()).isTrue();
+        MAP_SCOPE.put("Bearer " + staff, new WorkflowReply(200, grant.replace(permitted.toString(), outside.toString())));
+        problem(send(request(path, staff).GET()), 503, "WORKFLOW_UNAVAILABLE");
+        MAP_SCOPE.put("Bearer " + staff, new WorkflowReply(503, ""));
+        problem(send(request(path, staff).GET()), 503, "WORKFLOW_UNAVAILABLE");
+        problem(send(request(path, token(UUID.randomUUID(), "CITIZEN")).GET()), 403, "FORBIDDEN");
+        problem(send(request("/reports/map?west=-100&east=5&south=30&north=35", staff).GET()), 400, "MAP_VIEW_TOO_WIDE");
+        problem(send(request("/reports/map?west=NaN&east=5&south=30&north=35", staff).GET()), 400, "INVALID_MAP_QUERY");
     }
 
     @Test

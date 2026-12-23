@@ -37,7 +37,7 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
     List<NearbyReport> findNearby(double latitude, double longitude, double radiusMeters, Instant from, Instant to,
                                   UUID excludeId, int limit);
 
-    // Internal spatial primitive. The future map API must apply caller scope in SQL before limiting results.
+    // Internal spatial primitive. This query alone grants no access to its results.
     @Query(value = """
             SELECT r.*
             FROM report.reports r
@@ -47,6 +47,27 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
             LIMIT :limit
             """, nativeQuery = true)
     List<Report> findWithinBounds(double west, double south, double east, double north, int limit);
+
+    @Query(value = """
+            SELECT r.id AS "reportId", r.latitude AS latitude, r.longitude AS longitude,
+                   r.citizen_category_code AS "categoryCode"
+            FROM report.reports r
+            WHERE public.ST_Intersects(CAST(r.location AS public.geometry),
+                                       public.ST_MakeEnvelope(:west, :south, :east, :north, 4326))
+              AND (CAST(:from AS timestamptz) IS NULL OR r.created_at >= :from)
+              AND (CAST(:until AS timestamptz) IS NULL OR r.created_at < :until)
+            ORDER BY r.created_at DESC, r.id
+            LIMIT :limit
+            """, nativeQuery = true)
+    List<MapPosition> findMapPositions(double west, double south, double east, double north,
+                                       Instant from, Instant until, int limit);
+
+    interface MapPosition {
+        UUID getReportId();
+        double getLatitude();
+        double getLongitude();
+        String getCategoryCode();
+    }
 
     // Internal duplicate candidate lookup using PostGIS GiST spatial index (reports_location_gist).
     // Excludes self, REJECTED, and ordinarily RESOLVED reports; keeps category disagreements eligible;

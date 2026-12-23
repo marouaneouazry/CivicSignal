@@ -5,6 +5,7 @@
     <nav aria-label="Navigation municipale">
       <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{exact:true}"><mat-icon fontSet="material-symbols-outlined">space_dashboard</mat-icon> Vue d’ensemble</a>
       <a routerLink="/signalements" routerLinkActive="active"><mat-icon fontSet="material-symbols-outlined">flag</mat-icon> Signalements</a>
+      <a routerLink="/carte" routerLinkActive="active"><mat-icon fontSet="material-symbols-outlined" aria-hidden="true">map</mat-icon><span i18n>Carte des signalements</span></a>
       <a routerLink="/notifications" routerLinkActive="active"><mat-icon fontSet="material-symbols-outlined">notifications</mat-icon> Notifications</a>
       @if(api.admin()){
         <a routerLink="/administration" routerLinkActive="active">

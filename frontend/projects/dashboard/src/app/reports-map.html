@@ -1,0 +1,98 @@
+<section class="stack reports-map-page">
+  <header class="section-title"><h1 i18n>Carte des signalements</h1>
+    <p class="muted" i18n>Explorez les signalements accessibles dans la zone affichée.</p>
+  </header>
+  <form class="card map-filters" (ngSubmit)="apply()" aria-label="Filtres de la carte" i18n-aria-label>
+    <label><span id="map-category-label" i18n>Catégorie</span><select name="category" aria-labelledby="map-category-label" [(ngModel)]="filters.categoryCode">
+      <option value="" i18n>Toutes</option>@for (entry of categories(); track entry.code) { <option [value]="entry.code">{{ entry.label }}</option> }
+    </select></label>
+    <label><span id="map-status-label" i18n>Statut</span><select name="status" aria-labelledby="map-status-label" [(ngModel)]="filters.status">
+      <option value="" i18n>Tous</option>@for (entry of statuses; track entry) { <option [value]="entry">{{ statusLabel[entry] }}</option> }
+    </select></label>
+    <label><span id="map-priority-label" i18n>Priorité</span><select name="priority" aria-labelledby="map-priority-label" [(ngModel)]="filters.priority">
+      <option value="" i18n>Toutes</option>@for (entry of priorities; track entry) { <option [value]="entry">{{ entry }}</option> }
+    </select></label>
+    @if (api.manager()) {
+      <label><span id="map-department-label" i18n>Service</span><select name="department" aria-labelledby="map-department-label" [(ngModel)]="filters.departmentId">
+        <option value="" i18n>Tous les services autorisés</option>@for (entry of departments(); track entry.id) { <option [value]="entry.id">{{ entry.name }}</option> }
+      </select></label>
+    }
+    <label><span i18n>Du</span><input type="date" name="from" [(ngModel)]="filters.from"></label>
+    <label><span i18n>Au</span><input type="date" name="to" [(ngModel)]="filters.to"></label>
+    <div class="map-actions"><button type="submit" i18n>Appliquer</button><button type="button" (click)="reset()" i18n>Réinitialiser</button></div>
+    @if (filterError()) { <p class="map-wide" role="alert">{{ filterError() }}</p> }
+    @if (optionsProblem()) { <p class="map-wide muted" role="status" i18n>Certains filtres sont indisponibles.</p> }
+  </form>
+
+  <div class="card stack map-panel">
+    <div class="map-search-controls">
+      @if (geocoder.available) {
+        <form (ngSubmit)="search()" class="map-search" aria-label="Recherche géographique" i18n-aria-label>
+          <label><span i18n>Rechercher un lieu</span><input type="search" name="query" maxlength="160"
+            placeholder="Rue, quartier ou ville" i18n-placeholder [ngModel]="query" (ngModelChange)="setQuery($event)"></label>
+          <button type="submit" [disabled]="query.trim().length < 3" i18n>Rechercher</button>
+        </form>
+      }
+      <button type="button" (click)="recenter()" i18n>Recentrer sur Casablanca</button>
+    </div>
+    @if (searchMessage()) { <p class="muted" role="status">{{ searchMessage() }}</p> }
+    @if (places().length) {
+      <ul class="map-results" aria-label="Lieux trouvés" i18n-aria-label>
+        @for (place of places(); track $index) { <li><button type="button" (click)="choose(place)">{{ place.label }}</button></li> }
+      </ul>
+    }
+    @if (geocoder.available) {
+      <p class="muted map-provider" i18n>La recherche utilise <a href="https://photon.komoot.io/" target="_blank" rel="noopener noreferrer">Photon</a> et les données OpenStreetMap.</p>
+    }
+    <dashboard-municipal-map [points]="points()" (viewport)="setViewport($event)" (selected)="select($event)" />
+
+    @if (loading()) { <p role="status" i18n>Chargement des signalements…</p> }
+    @else if (error()) { <div class="map-actions"><p role="alert">{{ error() }}</p><button type="button" (click)="queueLoad()" i18n>Réessayer</button></div> }
+    @else if (!points().length) { <p role="status" i18n>Aucun signalement accessible dans cette zone avec ces filtres.</p> }
+    @else {
+      <p class="muted" role="status" i18n>Signalements affichés : {{ points().length }}</p>
+      @if (points().length >= 200) { <p class="muted" i18n>Affichage limité. Zoomez ou affinez les filtres.</p> }
+    }
+
+    <div class="map-legend" aria-label="Légende de la carte" i18n-aria-label>
+      <ul aria-label="Statuts" i18n-aria-label>@for (status of statuses; track status) {
+        <li><span class="map-status-swatch" [class]="'map-status-swatch ' + statusClass(status)" aria-hidden="true"></span>{{ statusLabel[status] }}</li>
+      }</ul>
+      <ul aria-label="Catégories" i18n-aria-label>@for (category of categorySymbols; track category.code) {
+        <li><span class="material-symbols-outlined" aria-hidden="true">{{ category.icon }}</span>{{ category.label }}</li>
+      }<li><span class="material-symbols-outlined" aria-hidden="true">flag</span><span i18n>Autre catégorie</span></li></ul>
+    </div>
+  </div>
+
+  @if (group().length) {
+    <section class="card stack map-preview" aria-labelledby="cluster-title">
+      <h2 id="cluster-title" i18n>Signalements regroupés</h2>
+      <div><button type="button" (click)="zoomGroup()" i18n>Zoomer sur le groupe</button></div>
+      <ul class="map-results">@for (point of group(); track point.reportId) {
+        <li><button type="button" (click)="selectReport(point)">
+          {{ categoryLabel(point.categoryCode) }} · {{ statusLabel[point.status] }} · {{ point.priority || '—' }}
+          <small>{{ point.reportId }}</small>
+        </button></li>
+      }</ul>
+    </section>
+  }
+  @if (selection(); as point) {
+    <section class="card stack map-preview" aria-labelledby="preview-title">
+      <h2 id="preview-title" i18n>Aperçu du signalement</h2>
+      <dl>
+        <dt i18n>Catégorie</dt><dd>{{ categoryLabel(point.categoryCode) }}</dd>
+        <dt i18n>Statut</dt><dd>{{ statusLabel[point.status] }}</dd>
+        <dt i18n>Priorité</dt><dd>{{ point.priority || '—' }}</dd>
+        <dt i18n>Coordonnées</dt><dd dir="ltr">{{ point.latitude.toFixed(5) }}, {{ point.longitude.toFixed(5) }}</dd>
+        @if (address()) { <dt i18n>Adresse indicative</dt><dd>{{ address() }}</dd> }
+      </dl>
+      @if (addressMessage()) { <p class="muted" role="status">{{ addressMessage() }}</p> }
+      <div class="map-actions">
+        <a class="map-detail-link" [routerLink]="['/signalements', point.reportId]" i18n>Ouvrir le dossier</a>
+        @if (geocoder.available && !address()) {
+          <button type="button" [disabled]="addressLoading()" (click)="lookupAddress(point)" title="Transmettre uniquement les coordonnées à Photon" i18n-title i18n>Rechercher l’adresse</button>
+        }
+      </div>
+    </section>
+  }
+</section>

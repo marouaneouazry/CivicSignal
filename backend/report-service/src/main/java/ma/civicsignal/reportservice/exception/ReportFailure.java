@@ -11,6 +11,8 @@ public final class ReportFailure extends RuntimeException {
         AUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Administrator access could not be verified"),
         INVALID_MULTIPART(HttpStatus.BAD_REQUEST, "Send one JSON report part and one to five photos parts"),
         INVALID_QUERY(HttpStatus.BAD_REQUEST, "The pagination or sort parameters are invalid"),
+        INVALID_MAP_QUERY(HttpStatus.BAD_REQUEST, "Use valid map bounds, category and dates"),
+        MAP_VIEW_TOO_WIDE(HttpStatus.BAD_REQUEST, "Zoom in or narrow the map date range"),
         REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "Report was not found"),
         FORBIDDEN(HttpStatus.FORBIDDEN, "Access is forbidden"),
         WORKFLOW_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Report access could not be verified"),
