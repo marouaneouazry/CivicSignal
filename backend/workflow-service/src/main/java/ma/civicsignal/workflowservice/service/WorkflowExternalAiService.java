@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -44,20 +46,42 @@ public class WorkflowExternalAiService {
             "MANUALLY_REVIEWED_NON_SENSITIVE",
             "SYNTHETIC_FIXTURE"
     );
+    public static final String MODE_MANUAL_APPROVAL = "MANUAL_APPROVAL";
+    public static final String MODE_ACADEMIC_AUTO = "ACADEMIC_AUTO";
 
     private final JdbcTemplate db;
     private final JsonMapper json;
     private final StaffDirectory directory;
     private final EligibilityReservations eligibility;
     private final WorkflowDuplicateService duplicates;
+    private final String externalProcessingMode;
 
     public WorkflowExternalAiService(JdbcTemplate db, JsonMapper json, StaffDirectory directory,
                                      EligibilityReservations eligibility, WorkflowDuplicateService duplicates) {
+        this(db, json, directory, eligibility, duplicates, MODE_MANUAL_APPROVAL);
+    }
+
+    @Autowired
+    public WorkflowExternalAiService(JdbcTemplate db, JsonMapper json, StaffDirectory directory,
+                                     EligibilityReservations eligibility, WorkflowDuplicateService duplicates,
+                                     @Value("${AI_EXTERNAL_PROCESSING_MODE:MANUAL_APPROVAL}") String externalProcessingMode) {
         this.db = db;
         this.json = json;
         this.directory = directory;
         this.eligibility = eligibility;
         this.duplicates = duplicates;
+        this.externalProcessingMode = normalizeMode(externalProcessingMode);
+    }
+
+    public static String normalizeMode(String raw) {
+        if (raw != null && MODE_ACADEMIC_AUTO.equalsIgnoreCase(raw.trim())) {
+            return MODE_ACADEMIC_AUTO;
+        }
+        return MODE_MANUAL_APPROVAL;
+    }
+
+    public String processingMode() {
+        return externalProcessingMode;
     }
 
     private record Principal(Actor actor, UUID department) {
@@ -423,6 +447,38 @@ public class WorkflowExternalAiService {
                     || !latest.descriptionSha256().equals(hashes.descriptionSha256());
         }
 
+        if (MODE_ACADEMIC_AUTO.equals(externalProcessingMode)) {
+            boolean hasCompleted = hasCompletedAnalysis(ctx.reportId());
+            String displayState;
+            if (!hasCompleted && (ctx.status() == Status.SUBMITTED || ctx.status() == Status.UNDER_ANALYSIS)) {
+                displayState = "IN_PROGRESS";
+            } else if (assessed) {
+                displayState = "COMPLETED";
+            } else {
+                displayState = "PARTIAL";
+            }
+            return new ExternalAiApprovalView(
+                    ctx.caseId(),
+                    ctx.reportId(),
+                    displayState,
+                    false,
+                    false,
+                    hashes == null ? List.of() : hashes.photoSha256s(),
+                    hashes == null ? null : hashes.descriptionSha256(),
+                    latest == null ? null : latest.id(),
+                    latest == null ? null : latest.approvalBasis(),
+                    latest == null ? null : latest.approvedBy(),
+                    latest == null ? null : latest.approvedByRole(),
+                    latest == null ? null : latest.approvedAt(),
+                    latest == null ? null : latest.approvalReason(),
+                    latest == null ? null : latest.status(),
+                    latest == null ? null : latest.requestedAt(),
+                    latest == null ? null : latest.completedAt(),
+                    latest == null ? null : latest.lastOutcomeStatus(),
+                    MODE_ACADEMIC_AUTO
+            );
+        }
+
         String displayState;
         if (latest != null) {
             if (contentChanged || "INVALIDATED_CONTENT_CHANGED".equals(latest.status())) {
@@ -465,7 +521,8 @@ public class WorkflowExternalAiService {
                 latest == null ? null : latest.status(),
                 latest == null ? null : latest.requestedAt(),
                 latest == null ? null : latest.completedAt(),
-                latest == null ? null : latest.lastOutcomeStatus()
+                latest == null ? null : latest.lastOutcomeStatus(),
+                MODE_MANUAL_APPROVAL
         );
     }
 
@@ -495,6 +552,14 @@ public class WorkflowExternalAiService {
         } catch (RuntimeException ignored) {
             return json.writeValueAsString(incomingRoot);
         }
+    }
+
+    private boolean hasCompletedAnalysis(UUID reportId) {
+        Integer count = db.queryForObject("""
+                SELECT COUNT(*) FROM workflow.analysis_inbox
+                WHERE report_id = ? AND body::jsonb->>'eventType' = 'AIAnalysisCompleted'
+                """, Integer.class, reportId);
+        return count != null && count > 0;
     }
 
     private boolean hasAssessedAnalysis(UUID reportId) {

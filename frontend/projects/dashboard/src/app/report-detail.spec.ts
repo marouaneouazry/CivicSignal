@@ -479,4 +479,78 @@ describe('ReportDetailPage manual review', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('[data-testid="external-ai-approval-panel"]')).toBeNull();
   });
+
+  it('hides the three-checkbox approval form and displays French automatic states in ACADEMIC_AUTO mode', async () => {
+    status = 'AWAITING_VALIDATION';
+    let autoState: 'IN_PROGRESS' | 'COMPLETED' | 'PARTIAL' = 'COMPLETED';
+    let withAnalysis = true;
+    const apiMock = TestBed.inject(DashboardApi) as unknown as { cases: () => Promise<unknown> };
+    apiMock.cases = async () => ({
+      items: [{
+        detail: {
+          id: 'case-1', reportId: 'report-1', categoryCode: null, severity: null, priority: null, status,
+          analysis: withAnalysis ? {
+            predictedCategory: { code: 'POTHOLE', confidence: 0.99 },
+            predictedSeverity: autoState === 'COMPLETED' ? { level: 'HIGH', confidence: null, calibrated: false, provider: 'gemini' } : null,
+            similarReports: [],
+            modelVersion: 'efficientnet_b0_cls_v1',
+            analysisDate: '2026-12-23T14:00:00Z',
+            citizenCategoryCode: 'POTHOLE',
+            externalProcessingMode: 'ACADEMIC_AUTO',
+            severityAssessment: autoState === 'COMPLETED'
+              ? { severity: 'HIGH', status: 'ASSESSED', justification: 'Cavité profonde sur la voie.' }
+              : { severity: null, status: 'EXTERNAL_PROCESSING_NOT_APPROVED', justification: 'Analyse externe non autorisée.' },
+          } : undefined,
+          validatedBy: null, validatedAt: null,
+        },
+        createdAt: '2026-12-23',
+      }],
+    });
+    request.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path.endsWith('/external-ai-approval')) {
+        return {
+          caseId: 'case-1',
+          reportId: 'report-1',
+          processingMode: 'ACADEMIC_AUTO',
+          displayState: autoState,
+          canApprove: false,
+          canRequestReassessment: false,
+          currentPhotoSha256s: [],
+          currentDescriptionSha256: null,
+        };
+      }
+      if (method === 'GET' && path.endsWith('/duplicates')) return { caseId: 'case-1', reportId: 'report-1', candidates: [] };
+      if (method === 'GET') return { description: 'Nid-de-poule test', latitude: 33.5, longitude: -7.5, attachments: [] };
+      return {};
+    });
+
+    // 1. COMPLETED + AWAITING_VALIDATION -> "Analyse terminée" + "Validation municipale requise", 0 approval checkboxes!
+    await render(true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="external-ai-approval-panel"]')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="external-ai-auto-status"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+    expect(fixture.nativeElement.textContent).toContain('Analyse terminée');
+    expect(fixture.nativeElement.textContent).toContain('Validation municipale requise');
+
+    // 2. PARTIAL -> "Analyse partiellement disponible"
+    autoState = 'PARTIAL';
+    await render(true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="external-ai-approval-panel"]')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Analyse partiellement disponible');
+    expect(fixture.nativeElement.textContent).toContain('Validation municipale requise');
+
+    // 3. IN_PROGRESS (no analysis yet, UNDER_ANALYSIS) -> "Analyse en cours"
+    status = 'UNDER_ANALYSIS';
+    autoState = 'IN_PROGRESS';
+    withAnalysis = false;
+    await render(true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="external-ai-auto-in-progress"]')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Analyse en cours');
+  });
 });

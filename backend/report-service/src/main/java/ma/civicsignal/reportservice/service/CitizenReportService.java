@@ -4,6 +4,8 @@ import static ma.civicsignal.reportservice.exception.ReportFailure.Reason.*;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -28,6 +30,8 @@ import ma.civicsignal.reportservice.storage.ReportPhotoStorage.StoredPhoto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,6 +47,9 @@ import org.springframework.web.multipart.MultipartFile;
 public class CitizenReportService {
     private static final Logger LOG = LoggerFactory.getLogger(CitizenReportService.class);
     private static final Set<String> SORT_FIELDS = Set.of("createdAt", "updatedAt");
+    public static final String MODE_MANUAL_APPROVAL = "MANUAL_APPROVAL";
+    public static final String MODE_ACADEMIC_AUTO = "ACADEMIC_AUTO";
+    public static final String ACADEMIC_CONSENT_BASIS = "ACADEMIC_TEST_PARTICIPANT_CONSENT";
 
     private final ReportRepository reports;
     private final CategoryRepository categories;
@@ -51,10 +58,19 @@ public class CitizenReportService {
     private final ReportOutbox outbox;
     private final WorkflowReportAccess workflowAccess;
     private final JdbcTemplate db;
+    private final String externalProcessingMode;
 
     public CitizenReportService(ReportRepository reports, CategoryRepository categories,
                                 AttachmentRepository attachments, ObjectProvider<ReportPhotoStorage> photoStorage,
                                 ReportOutbox outbox, WorkflowReportAccess workflowAccess, JdbcTemplate db) {
+        this(reports, categories, attachments, photoStorage, outbox, workflowAccess, db, MODE_MANUAL_APPROVAL);
+    }
+
+    @Autowired
+    public CitizenReportService(ReportRepository reports, CategoryRepository categories,
+                                AttachmentRepository attachments, ObjectProvider<ReportPhotoStorage> photoStorage,
+                                ReportOutbox outbox, WorkflowReportAccess workflowAccess, JdbcTemplate db,
+                                @Value("${AI_EXTERNAL_PROCESSING_MODE:MANUAL_APPROVAL}") String externalProcessingMode) {
         this.reports = reports;
         this.categories = categories;
         this.attachments = attachments;
@@ -62,6 +78,23 @@ public class CitizenReportService {
         this.outbox = outbox;
         this.workflowAccess = workflowAccess;
         this.db = db;
+        this.externalProcessingMode = normalizeMode(externalProcessingMode);
+    }
+
+    public static String normalizeMode(String raw) {
+        if (raw != null && MODE_ACADEMIC_AUTO.equalsIgnoreCase(raw.trim())) {
+            return MODE_ACADEMIC_AUTO;
+        }
+        return MODE_MANUAL_APPROVAL;
+    }
+
+    public Map<String, Object> aiProcessingPolicy() {
+        boolean auto = MODE_ACADEMIC_AUTO.equals(externalProcessingMode);
+        return Map.of(
+                "mode", externalProcessingMode,
+                "academicAutoEnabled", auto,
+                "consentBasis", ACADEMIC_CONSENT_BASIS
+        );
     }
 
     @Transactional
@@ -73,8 +106,12 @@ public class CitizenReportService {
             category = categories.findById(request.categoryCode()).filter(Category::isActive)
                     .orElseThrow(() -> new ReportFailure(INVALID_CATEGORY));
         }
+        boolean academicConsentGranted = MODE_ACADEMIC_AUTO.equals(externalProcessingMode)
+                && Boolean.TRUE.equals(request.externalAiConsent());
+        String consentBasis = academicConsentGranted ? ACADEMIC_CONSENT_BASIS : null;
         var report = reports.saveAndFlush(new Report(ownerId, request.description(), category,
-                request.latitude().doubleValue(), request.longitude().doubleValue()));
+                request.latitude().doubleValue(), request.longitude().doubleValue(),
+                academicConsentGranted, consentBasis));
         UUID reportId = report.getId();
 
         var staged = storage.storeBatch(reportId, photos);

@@ -80,6 +80,8 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
                    r.category_code AS "categoryCode",
                    r.citizen_category_code AS "citizenCategoryCode",
                    r.description AS "description",
+                   r.external_ai_consent AS "externalProcessingApproved",
+                   r.external_ai_consent_basis AS "externalApprovalBasis",
                    public.ST_Distance(r.location, anchor.point) AS "distanceMeters"
             FROM report.reports r
             CROSS JOIN (
@@ -122,5 +124,9 @@ public interface ReportRepository extends JpaRepository<Report, UUID> {
         String getDescription();
 
         String getEmbeddingRef();
+
+        boolean getExternalProcessingApproved();
+
+        String getExternalApprovalBasis();
     }
 }

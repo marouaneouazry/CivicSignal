@@ -23,7 +23,10 @@ from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from .anonymizer import ALLOWED_EXTERNAL_APPROVAL_BASES, PRIVACY_LIMITATIONS_NOTICE
+from .anonymizer import (
+    PRIVACY_LIMITATIONS_NOTICE,
+    allowed_approval_bases_for_mode,
+)
 from .cost_estimation import CostCatalog, LocalCostEstimator
 from .duplicates import (
     GeminiDuplicateComparator,
@@ -249,15 +252,17 @@ def create_app(
     @application.get("/ai/models", tags=["models"])
     def models_info() -> dict[str, Any]:
         minio_ready = reader.is_configured if isinstance(reader, MinioPhotoReader) else True
+        allowed_bases = sorted(allowed_approval_bases_for_mode(cfg.external_processing_mode))
         sev_block = {
             "available": sev_provider.is_enabled,
             "provider": sev_provider.provider_name if sev_provider.is_enabled else "none",
             "model": getattr(sev_provider, "model_name", None) if sev_provider.is_enabled else None,
+            "externalProcessingMode": cfg.external_processing_mode,
             "isTemporaryAssistedProvider": True,
             "calibratedProbability": False,
             "issue21DedicatedModelPending": True,
             "externalApprovalRequired": True,
-            "allowedApprovalBases": sorted(ALLOWED_EXTERNAL_APPROVAL_BASES),
+            "allowedApprovalBases": allowed_bases,
             "privacyLimitations": PRIVACY_LIMITATIONS_NOTICE,
             "status": "ASSISTED_PROVIDER_ENABLED" if sev_provider.is_enabled else "MANUAL_REVIEW_REQUIRED",
             "reason": (
@@ -284,7 +289,8 @@ def create_app(
             "geminiComparisonEnabled": dup_comparator.is_enabled,
             "geminiModel": dup_comparator.model_name if dup_comparator.is_enabled else None,
             "dualReportApprovalRequired": True,
-            "allowedApprovalBases": sorted(ALLOWED_EXTERNAL_APPROVAL_BASES),
+            "externalProcessingMode": cfg.external_processing_mode,
+            "allowedApprovalBases": allowed_bases,
             "calibratedProbability": False,
             "requiresManualReview": True,
             "autoMergeOrReject": False,

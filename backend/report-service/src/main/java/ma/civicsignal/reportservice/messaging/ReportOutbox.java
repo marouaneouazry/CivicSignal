@@ -35,6 +35,10 @@ public class ReportOutbox {
         if (report.getCitizenCategoryCode() != null) {
             data.put("citizenCategoryCode", report.getCitizenCategoryCode());
         }
+        if (report.isExternalAiConsent() && report.getExternalAiConsentBasis() != null) {
+            data.put("externalProcessingApproved", true);
+            data.put("externalProcessingApprovalBasis", report.getExternalAiConsentBasis());
+        }
         data.put("createdAt", report.getCreatedAt().toString());
         String body = json.writeValueAsString(Map.of("eventId", eventId.toString(), "eventType", "ReportCreated",
                 "schemaVersion", 1, "occurredAt", report.getCreatedAt().toString(), "producer", "report-service",

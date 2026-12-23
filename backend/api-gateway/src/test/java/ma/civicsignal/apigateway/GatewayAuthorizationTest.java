@@ -198,7 +198,10 @@ class GatewayAuthorizationTest {
             assertThat(send(http, request(gateway, externalApproval, admin).POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
             assertThat(send(http, request(gateway, externalReassess, manager).POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(204);
 
-            assertThat(forwarded).hasValue(23);
+            assertDenied(send(http, request(gateway, "/api/reports/ai-processing-policy", null)), 401);
+            assertThat(send(http, request(gateway, "/api/reports/ai-processing-policy", citizen)).statusCode()).isEqualTo(204);
+
+            assertThat(forwarded).hasValue(24);
         } finally {
             upstream.stop(0);
         }

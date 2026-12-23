@@ -10,7 +10,9 @@ This guide covers configuring the CivicSignal hybrid AI architecture on Windows:
 >
 > **Important limitation:** `app/anonymizer.py` strips container metadata (EXIF/GPS/XMP/IPTC) and applies best-effort regex redaction (emails, phones, URLs, CIN patterns, coordinates), which is **NOT** complete image or text anonymization — it does **not** remove visible faces, license plates, personal names, or other identifying visual/textual details.
 >
-> External Gemini calls therefore **fail closed** unless the request explicitly sets `externalProcessingApproved=true` with `externalProcessingApprovalBasis=SYNTHETIC_FIXTURE` or `MANUALLY_REVIEWED_NON_SENSITIVE` (and for the async worker, `AI_WORKER_ALLOW_EXTERNAL_GEMINI=true` must also be enabled). Unapproved citizen reports always retain local EfficientNet-B0 classification and return a safe manual-review severity fallback without contacting Gemini. For the academic demo, use **only** non-sensitive synthetic or manually reviewed test fixtures.
+> External Gemini calls therefore **fail closed** unless the request explicitly sets `externalProcessingApproved=true` with an allowed approval basis for the configured `AI_EXTERNAL_PROCESSING_MODE`:
+> - **`MANUAL_APPROVAL` (safe default):** only `SYNTHETIC_FIXTURE` or `MANUALLY_REVIEWED_NON_SENSITIVE` (and for the async worker, `AI_WORKER_ALLOW_EXTERNAL_GEMINI=true`). Arbitrary citizen uploads always remain local-only until explicitly reviewed and approved by a `MANAGER`/`ADMIN`.
+> - **`ACADEMIC_AUTO` (controlled local academic testing with non-sensitive data only):** also accepts `ACADEMIC_TEST_PARTICIPANT_CONSENT` recorded when an informed test participant opts in on the citizen submission form. Declined consent remains local-only (`EXTERNAL_PROCESSING_NOT_APPROVED`), and uploaded photos are never falsely labeled as `MANUALLY_REVIEWED_NON_SENSITIVE` or `SYNTHETIC_FIXTURE`.
 
 ## 1. Install Dependencies (`ai-service/`)
 
@@ -140,3 +142,13 @@ To allow authorized municipal managers/admins to approve newly uploaded non-sens
    ```
 2. On `ai-service` (worker), set `$env:AI_WORKFLOW_URL = "http://127.0.0.1:8083"` alongside `$env:AI_WORKLOAD_PRIVATE_JWK_FILE` and `$env:AI_WORKER_ALLOW_EXTERNAL_GEMINI = "true"`.
 3. Every newly uploaded citizen report still fails closed initially (`EXTERNAL_PROCESSING_NOT_APPROVED`, local EfficientNet only). Only after a live `MANAGER` or `ADMIN` explicitly confirms full review of all photos, description, and absence of sensitive personal data (`POST /api/workflow/cases/{id}/external-ai-approval`) does `AIAnalysisWorker` re-verify live MinIO photo SHA-256 hashes and normalized description SHA-256 before calling Gemini and publishing a standard v1 `AIAnalysisCompleted` reassessment event. Any content change invalidates approval automatically (`APPROVAL_INVALIDATED_CONTENT_CHANGED`).
+
+## 8. Academic Automatic-Processing Mode (`AI_EXTERNAL_PROCESSING_MODE=ACADEMIC_AUTO`)
+
+For controlled local academic testing with non-sensitive test data only, set `AI_EXTERNAL_PROCESSING_MODE=ACADEMIC_AUTO` in root `.env` (alongside `GEMINI_ENABLED=true`, `GEMINI_API_KEY`, and `DUPLICATE_GEMINI_ENABLED=true`):
+
+1. `report-service`, `workflow-service`, `ai-service`, and `ai-worker` all receive `AI_EXTERNAL_PROCESSING_MODE=ACADEMIC_AUTO` automatically via `Start.ps1` / `Restart.ps1`.
+2. Citizen Portal queries `GET /api/reports/ai-processing-policy` and displays a concise French academic testing notice with an informed-permission checkbox.
+3. Consented test reports record `external_ai_consent=true` and `external_ai_consent_basis=ACADEMIC_TEST_PARTICIPANT_CONSENT`, emit those additive fields in `ReportCreated` and `GET /reports/nearby`, and automatically execute EfficientNet + Gemini severity + MAD cost + dual-consented Gemini duplicate comparison without requiring the three manager approval checkboxes.
+4. Declined submissions (`externalAiConsent=false`) still run local EfficientNet classification and fail closed for Gemini (`EXTERNAL_PROCESSING_NOT_APPROVED`), and the dashboard displays French automatic states (`Analyse en cours`, `Analyse terminée`, `Analyse partiellement disponible`, `Validation municipale requise`).
+5. Switching back to `AI_EXTERNAL_PROCESSING_MODE=MANUAL_APPROVAL` (the safe default) immediately rejects `ACADEMIC_TEST_PARTICIPANT_CONSENT` in both `severity.py` and `duplicates.py` and restores the three-checkbox manager approval panel.

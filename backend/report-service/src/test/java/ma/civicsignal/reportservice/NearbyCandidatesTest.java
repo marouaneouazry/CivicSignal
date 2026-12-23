@@ -94,17 +94,17 @@ class NearbyCandidatesTest {
             UUID resolvedId = UUID.randomUUID();
 
             Instant now = Instant.now();
-            insertReport(db, selfId, owner, "Current pothole", "POTHOLE", 33.5900, -7.6200, "UNDER_ANALYSIS", now);
-            insertReport(db, nearbySameCatId, owner, "Nearby pothole 25m away", "POTHOLE", 33.5902, -7.6200, "AWAITING_VALIDATION", now.minus(Duration.ofHours(2)));
-            // Different category MUST NOT be excluded
-            insertReport(db, nearbyDiffCatId, owner, "Nearby report mislabeled as waste", "WASTE", 33.5904, -7.6200, "ASSIGNED", now.minus(Duration.ofDays(2)));
+            insertReport(db, selfId, owner, "Current pothole", "POTHOLE", 33.5900, -7.6200, "UNDER_ANALYSIS", now, true, "ACADEMIC_TEST_PARTICIPANT_CONSENT");
+            insertReport(db, nearbySameCatId, owner, "Nearby pothole 25m away", "POTHOLE", 33.5902, -7.6200, "AWAITING_VALIDATION", now.minus(Duration.ofHours(2)), true, "ACADEMIC_TEST_PARTICIPANT_CONSENT");
+            // Different category MUST NOT be excluded (declined consent stays false/null)
+            insertReport(db, nearbyDiffCatId, owner, "Nearby report mislabeled as waste", "WASTE", 33.5904, -7.6200, "ASSIGNED", now.minus(Duration.ofDays(2)), false, null);
             // ~500m away -> outside 100m radius
-            insertReport(db, distantId, owner, "Distant pothole", "POTHOLE", 33.5950, -7.6200, "AWAITING_VALIDATION", now.minus(Duration.ofHours(1)));
+            insertReport(db, distantId, owner, "Distant pothole", "POTHOLE", 33.5950, -7.6200, "AWAITING_VALIDATION", now.minus(Duration.ofHours(1)), false, null);
             // 45 days old -> outside 30-day window
-            insertReport(db, oldWindowId, owner, "Old pothole", "POTHOLE", 33.5901, -7.6200, "AWAITING_VALIDATION", now.minus(Duration.ofDays(45)));
+            insertReport(db, oldWindowId, owner, "Old pothole", "POTHOLE", 33.5901, -7.6200, "AWAITING_VALIDATION", now.minus(Duration.ofDays(45)), false, null);
             // Rejected & resolved -> excluded
-            insertReport(db, rejectedId, owner, "Rejected report", "POTHOLE", 33.5901, -7.6200, "REJECTED", now.minus(Duration.ofHours(3)));
-            insertReport(db, resolvedId, owner, "Resolved report", "POTHOLE", 33.5901, -7.6200, "RESOLVED", now.minus(Duration.ofHours(4)));
+            insertReport(db, rejectedId, owner, "Rejected report", "POTHOLE", 33.5901, -7.6200, "REJECTED", now.minus(Duration.ofHours(3)), false, null);
+            insertReport(db, resolvedId, owner, "Resolved report", "POTHOLE", 33.5901, -7.6200, "RESOLVED", now.minus(Duration.ofHours(4)), false, null);
 
             db.update("""
                     INSERT INTO report.attachments (id, report_id, object_key, file_name, content_type, size_bytes)
@@ -142,8 +142,23 @@ class NearbyCandidatesTest {
             assertThat(arr.get(0).path("reportId").asText()).isEqualTo(nearbySameCatId.toString());
             assertThat(arr.get(0).path("distanceMeters").asDouble()).isBetween(15.0, 30.0);
             assertThat(arr.get(0).path("imageKeys").size()).isEqualTo(1);
+            assertThat(arr.get(0).path("externalProcessingApproved").asBoolean()).isTrue();
+            assertThat(arr.get(0).path("externalApprovalBasis").asText()).isEqualTo("ACADEMIC_TEST_PARTICIPANT_CONSENT");
             assertThat(arr.get(1).path("reportId").asText()).isEqualTo(nearbyDiffCatId.toString());
             assertThat(arr.get(1).path("categoryCode").asText()).isEqualTo("WASTE");
+            assertThat(arr.get(1).path("externalProcessingApproved").asBoolean()).isFalse();
+            assertThat(arr.get(1).path("externalApprovalBasis").asText(null)).isNull();
+
+            // 4. AI processing policy endpoint returns MANUAL_APPROVAL by default and requires auth
+            var unauthPolicy = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/reports/ai-processing-policy"))
+                    .GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(unauthPolicy.statusCode()).isEqualTo(401);
+            var authPolicy = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/reports/ai-processing-policy"))
+                    .header("Authorization", "Bearer " + adminJwt).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(authPolicy.statusCode()).isEqualTo(200);
+            var policyJson = JSON.readTree(authPolicy.body());
+            assertThat(policyJson.path("mode").asText()).isEqualTo("MANUAL_APPROVAL");
+            assertThat(policyJson.path("academicAutoEnabled").asBoolean()).isFalse();
 
             // Precise coordinates and citizen userId MUST NOT appear in nearby response
             assertThat(ok.body()).doesNotContain(owner.toString(), "\"latitude\"", "\"longitude\"", "\"userId\"");
@@ -153,13 +168,15 @@ class NearbyCandidatesTest {
     }
 
     private static void insertReport(JdbcTemplate db, UUID id, UUID owner, String desc, String cat,
-                                     double lat, double lon, String status, Instant createdAt) {
+                                     double lat, double lon, String status, Instant createdAt,
+                                     boolean externalAiConsent, String externalAiConsentBasis) {
         db.update("""
                 INSERT INTO report.reports
                     (id, user_id, description, category_code, citizen_category_code, citizen_category_provenance,
+                     external_ai_consent, external_ai_consent_basis,
                      latitude, longitude, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, 'CITIZEN_SUBMITTED', ?, ?, ?, ?::timestamptz, ?::timestamptz)
-                """, id, owner, desc, cat, cat, lat, lon, status, createdAt.toString(), createdAt.toString());
+                VALUES (?, ?, ?, ?, ?, 'CITIZEN_SUBMITTED', ?, ?, ?, ?, ?, ?::timestamptz, ?::timestamptz)
+                """, id, owner, desc, cat, cat, externalAiConsent, externalAiConsentBasis, lat, lon, status, createdAt.toString(), createdAt.toString());
     }
 
     private static String sign(RSAKey key, String iss, String aud, String sub, String scope, List<String> roles) throws Exception {

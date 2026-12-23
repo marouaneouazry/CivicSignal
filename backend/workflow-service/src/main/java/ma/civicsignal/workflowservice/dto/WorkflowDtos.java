@@ -22,11 +22,20 @@ public final class WorkflowDtos {
     public record Analysis(JsonNode predictedCategory, JsonNode predictedSeverity, JsonNode similarReports,
                            String modelVersion, String analysisDate, String citizenCategoryCode,
                            JsonNode categoryDisagreement, JsonNode severityAssessment, JsonNode costEstimate,
-                           Boolean requiresManualReview, JsonNode manualReviewReasons) {
+                           Boolean requiresManualReview, JsonNode manualReviewReasons,
+                           String externalProcessingMode) {
         public Analysis(JsonNode predictedCategory, JsonNode predictedSeverity, JsonNode similarReports,
                         String modelVersion, String analysisDate) {
             this(predictedCategory, predictedSeverity, similarReports, modelVersion, analysisDate,
-                    null, null, null, null, null, null);
+                    null, null, null, null, null, null, null);
+        }
+        public Analysis(JsonNode predictedCategory, JsonNode predictedSeverity, JsonNode similarReports,
+                        String modelVersion, String analysisDate, String citizenCategoryCode,
+                        JsonNode categoryDisagreement, JsonNode severityAssessment, JsonNode costEstimate,
+                        Boolean requiresManualReview, JsonNode manualReviewReasons) {
+            this(predictedCategory, predictedSeverity, similarReports, modelVersion, analysisDate,
+                    citizenCategoryCode, categoryDisagreement, severityAssessment, costEstimate,
+                    requiresManualReview, manualReviewReasons, null);
         }
     }
     public record Case(UUID id, UUID reportId, String categoryCode, Severity severity, Priority priority,
@@ -70,5 +79,19 @@ public final class WorkflowDtos {
                                          UUID approvalId, String approvalBasis, UUID approvedBy,
                                          String approvedByRole, OffsetDateTime approvedAt, String approvalReason,
                                          String approvalStatus, OffsetDateTime requestedAt,
-                                         OffsetDateTime completedAt, String lastOutcomeStatus) {}
+                                         OffsetDateTime completedAt, String lastOutcomeStatus,
+                                         String processingMode) {
+        public ExternalAiApprovalView(UUID caseId, UUID reportId, String displayState,
+                                      boolean canApprove, boolean canRequestReassessment,
+                                      List<String> currentPhotoSha256s, String currentDescriptionSha256,
+                                      UUID approvalId, String approvalBasis, UUID approvedBy,
+                                      String approvedByRole, OffsetDateTime approvedAt, String approvalReason,
+                                      String approvalStatus, OffsetDateTime requestedAt,
+                                      OffsetDateTime completedAt, String lastOutcomeStatus) {
+            this(caseId, reportId, displayState, canApprove, canRequestReassessment,
+                    currentPhotoSha256s, currentDescriptionSha256, approvalId, approvalBasis,
+                    approvedBy, approvedByRole, approvedAt, approvalReason, approvalStatus,
+                    requestedAt, completedAt, lastOutcomeStatus, "MANUAL_APPROVAL");
+        }
+    }
 }

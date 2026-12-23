@@ -100,7 +100,7 @@ public class GatewayAuthorizationConfiguration {
                         .pathMatchers(POST, "/api/reports").hasRole("CITIZEN")
                         .pathMatchers(GET, "/api/reports/my").hasRole("CITIZEN")
                         .pathMatchers(GET, "/api/reports", "/api/reports/map").hasAnyRole("AGENT", "MANAGER", "ADMIN")
-                        .pathMatchers(GET, "/api/reports/{id}", "/api/categories").authenticated()
+                        .pathMatchers(GET, "/api/reports/ai-processing-policy", "/api/reports/{id}", "/api/categories").authenticated()
                         .pathMatchers(GET, "/api/categories/admin").hasRole("ADMIN")
                         .pathMatchers(POST, "/api/categories", "/api/categories/import").hasRole("ADMIN")
                         .pathMatchers(PUT, "/api/categories/{id}").hasRole("ADMIN")

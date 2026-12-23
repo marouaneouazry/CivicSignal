@@ -59,6 +59,7 @@ function Get-AppEnvironment([string]$Name, $Config) {
             GEMINI_MODEL = if ($Config['GEMINI_MODEL']) { [string]$Config['GEMINI_MODEL'] } else { 'gemini-3.5-flash-lite' }
             GEMINI_TIMEOUT_SECONDS = if ($Config['GEMINI_TIMEOUT_SECONDS']) { [string]$Config['GEMINI_TIMEOUT_SECONDS'] } else { '20' }
             GEMINI_MAX_RETRIES = if ($Config['GEMINI_MAX_RETRIES']) { [string]$Config['GEMINI_MAX_RETRIES'] } else { '2' }
+            AI_EXTERNAL_PROCESSING_MODE = if ($Config['AI_EXTERNAL_PROCESSING_MODE']) { [string]$Config['AI_EXTERNAL_PROCESSING_MODE'] } else { 'MANUAL_APPROVAL' }
             AI_COST_ALLOW_DEMO_FALLBACK = if ($Config['AI_COST_ALLOW_DEMO_FALLBACK']) { [string]$Config['AI_COST_ALLOW_DEMO_FALLBACK'] } else { 'true' }
             DUPLICATE_DETECTION_ENABLED = if ($Config['DUPLICATE_DETECTION_ENABLED']) { [string]$Config['DUPLICATE_DETECTION_ENABLED'] } else { 'true' }
             DUPLICATE_GEMINI_ENABLED = if ($Config['DUPLICATE_GEMINI_ENABLED']) { [string]$Config['DUPLICATE_GEMINI_ENABLED'] } else { 'false' }
@@ -144,6 +145,7 @@ function Get-AppEnvironment([string]$Name, $Config) {
             $values['REPORT_PROJECTION_ENABLED'] = if ($Config['REPORT_PROJECTION_ENABLED']) { [string]$Config['REPORT_PROJECTION_ENABLED'] } else { 'true' }
             $values['CIVICSIGNAL_NOTIFICATION_DIRECTORY_ENABLED'] = 'true'
             $values['CIVICSIGNAL_AI_NEARBY_ENABLED'] = if ($Config['CIVICSIGNAL_AI_NEARBY_ENABLED']) { [string]$Config['CIVICSIGNAL_AI_NEARBY_ENABLED'] } else { 'true' }
+            $values['AI_EXTERNAL_PROCESSING_MODE'] = if ($Config['AI_EXTERNAL_PROCESSING_MODE']) { [string]$Config['AI_EXTERNAL_PROCESSING_MODE'] } else { 'MANUAL_APPROVAL' }
             $values['REPORT_AUTH_URL'] = 'http://127.0.0.1:8081'
             $values['REPORT_WORKFLOW_URL'] = 'http://127.0.0.1:8083'
             $names += 'REPORT_PHOTO_ENDPOINT', 'REPORT_PHOTO_BUCKET', 'REPORT_PHOTO_ACCESS_KEY',
@@ -155,6 +157,7 @@ function Get-AppEnvironment([string]$Name, $Config) {
             $values['WORKFLOW_REPORT_URL'] = 'http://127.0.0.1:8082'
             $values['WORKFLOW_ELIGIBILITY_ENABLED'] = 'true'
             $values['CIVICSIGNAL_AI_REASSESSMENT_ENABLED'] = if ($Config['CIVICSIGNAL_AI_REASSESSMENT_ENABLED']) { [string]$Config['CIVICSIGNAL_AI_REASSESSMENT_ENABLED'] } else { 'true' }
+            $values['AI_EXTERNAL_PROCESSING_MODE'] = if ($Config['AI_EXTERNAL_PROCESSING_MODE']) { [string]$Config['AI_EXTERNAL_PROCESSING_MODE'] } else { 'MANUAL_APPROVAL' }
             $names += 'WORKFLOW_DIRECTORY_PRIVATE_JWK_FILE', 'AUTH_ELIGIBILITY_PUBLIC_JWK_FILE',
                 'AI_WORKLOAD_PUBLIC_JWK_FILE'
         }
@@ -274,6 +277,7 @@ function Get-AiStatusSnapshot($Config = $null) {
     $geminiAvailable = $false
     $geminiModel = $null
     $duplicateGeminiEnabled = $false
+    $externalProcessingMode = if ($Config -and $Config['AI_EXTERNAL_PROCESSING_MODE']) { ([string]$Config['AI_EXTERNAL_PROCESSING_MODE']).Trim().ToUpperInvariant() } else { 'MANUAL_APPROVAL' }
 
     $geminiEnabledConfig = if ($Config) { Test-Truthy $Config['GEMINI_ENABLED'] $false } else { $null }
     $geminiKeySetConfig = if ($Config) {
@@ -311,6 +315,9 @@ function Get-AiStatusSnapshot($Config = $null) {
             if ($m.severity) {
                 $geminiAvailable = [bool]$m.severity.available
                 $geminiModel = if ($m.severity.model) { [string]$m.severity.model } else { $null }
+                if ($m.severity.externalProcessingMode) {
+                    $externalProcessingMode = [string]$m.severity.externalProcessingMode
+                }
             }
             if ($m.duplicateDetection) {
                 $duplicateGeminiEnabled = [bool]$m.duplicateDetection.geminiComparisonEnabled
@@ -331,6 +338,7 @@ function Get-AiStatusSnapshot($Config = $null) {
         geminiAvailable = $geminiAvailable
         geminiModel = $geminiModel
         duplicateGeminiEnabled = $duplicateGeminiEnabled
+        externalProcessingMode = $externalProcessingMode
         workerManaged = [bool]$workerProc
         workerPid = if ($workerProc) { $workerProc.Id } else { $null }
         workerQueue = if ($Config -and $Config['AI_WORKER_QUEUE']) { [string]$Config['AI_WORKER_QUEUE'] } else { 'civicsignal.ai-analysis.events' }

@@ -38,6 +38,7 @@ from .anonymizer import (
     ALLOWED_EXTERNAL_APPROVAL_BASES,
     ApprovedSyntheticFixtureRegistry,
     PRIVACY_LIMITATIONS_NOTICE,
+    allowed_approval_bases_for_mode,
     compute_description_sha256,
     sanitize_citizen_text,
     strip_image_metadata_and_resize,
@@ -310,8 +311,13 @@ class ReportNearbyClient:
                     citizen_category_code=item.get("citizenCategoryCode"),
                     description=item.get("description"),
                     image_keys=keys,
-                    external_processing_approved=False,
-                    external_approval_basis=None,
+                    external_processing_approved=bool(item.get("externalProcessingApproved")),
+                    external_approval_basis=(
+                        str(item["externalApprovalBasis"]).strip().upper()
+                        if isinstance(item.get("externalApprovalBasis"), str)
+                        and item["externalApprovalBasis"].strip()
+                        else None
+                    ),
                 )
             )
         return out
@@ -628,11 +634,12 @@ class GeminiDuplicateComparator:
                 candidate_approved=False,
             )
 
-        # Dual-report fail-closed privacy gate: BOTH reports must carry explicit non-sensitive approval.
+        # Dual-report fail-closed privacy gate: BOTH reports must carry explicit approval for the active mode.
+        allowed_bases = allowed_approval_bases_for_mode(self._settings.external_processing_mode)
         src_basis = source_approval_basis.strip().upper() if isinstance(source_approval_basis, str) and source_approval_basis.strip() else None
         cand_basis = candidate_approval_basis.strip().upper() if isinstance(candidate_approval_basis, str) and candidate_approval_basis.strip() else None
-        src_ok = (source_external_approved is True) and (src_basis in ALLOWED_EXTERNAL_APPROVAL_BASES)
-        cand_ok = (candidate_external_approved is True) and (cand_basis in ALLOWED_EXTERNAL_APPROVAL_BASES)
+        src_ok = (source_external_approved is True) and (src_basis in allowed_bases)
+        cand_ok = (candidate_external_approved is True) and (cand_basis in allowed_bases)
         if not (src_ok and cand_ok):
             return build_unavailable_duplicate_comparison(
                 status="EXTERNAL_PROCESSING_NOT_APPROVED",
@@ -916,10 +923,19 @@ class DuplicateDetectionService:
             hash_evidence = compare_exact_image_hashes(source_hashes, cand_hashes)
             text_sim = compute_text_jaccard_similarity(source_description, cand.description)
 
-            cand_approved = bool(cand.external_processing_approved)
-            cand_basis = cand.external_approval_basis
-            if not cand_approved and self._settings.worker_allow_external_gemini:
-                if self._approved_registry is not None:
+            allowed_bases = allowed_approval_bases_for_mode(self._settings.external_processing_mode)
+            raw_cand_basis = (
+                cand.external_approval_basis.strip().upper()
+                if isinstance(cand.external_approval_basis, str) and cand.external_approval_basis.strip()
+                else None
+            )
+            cand_approved = bool(cand.external_processing_approved) and (raw_cand_basis in allowed_bases)
+            cand_basis = raw_cand_basis if cand_approved else None
+            if not cand_approved and (
+                self._settings.worker_allow_external_gemini
+                or self._settings.external_processing_mode == "ACADEMIC_AUTO"
+            ):
+                if self._approved_registry is not None and self._settings.worker_allow_external_gemini:
                     cand_approved, cand_basis = self._approved_registry.match(cand_hashes, cand.description)
                 if not cand_approved and extra_approved_candidates and cand.report_id in extra_approved_candidates:
                     entry = extra_approved_candidates[cand.report_id]

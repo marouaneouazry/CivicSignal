@@ -68,6 +68,33 @@ class CitizenCategoryPreservationTest {
         verify(db).update(anyString(), any(UUID.class), any(UUID.class), anyString(), bodyCaptor.capture());
         var root = mapper.readTree(bodyCaptor.getValue());
         assertFalse(root.path("data").has("citizenCategoryCode"));
+        assertFalse(root.path("data").has("externalProcessingApproved"));
+    }
+
+    @Test
+    void emitsAcademicConsentFieldsInReportCreatedOutboxOnlyWhenConsented() throws Exception {
+        var category = new Category("POTHOLE", "Nid-de-poule", true);
+        var report = new Report(UUID.randomUUID(), "Test académique non sensible", category, 33.5731, -7.5898,
+                true, "ACADEMIC_TEST_PARTICIPANT_CONSENT");
+        setField(report, "id", UUID.randomUUID());
+        setField(report, "createdAt", Instant.parse("2026-12-23T15:00:00Z"));
+
+        assertEquals(true, report.isExternalAiConsent());
+        assertEquals("ACADEMIC_TEST_PARTICIPANT_CONSENT", report.getExternalAiConsentBasis());
+
+        var db = mock(JdbcTemplate.class);
+        var mapper = JsonMapper.builder().build();
+        var outbox = new ReportOutbox(db, mapper);
+        var photo = new Attachment(report, "reports/" + report.getId() + "/" + UUID.randomUUID() + ".jpg",
+                "photo.jpg", "image/jpeg", 1024L);
+
+        outbox.recordCreated(report, List.of(photo));
+
+        var bodyCaptor = ArgumentCaptor.forClass(String.class);
+        verify(db).update(anyString(), any(UUID.class), any(UUID.class), anyString(), bodyCaptor.capture());
+        var root = mapper.readTree(bodyCaptor.getValue());
+        assertEquals(true, root.path("data").path("externalProcessingApproved").asBoolean());
+        assertEquals("ACADEMIC_TEST_PARTICIPANT_CONSENT", root.path("data").path("externalProcessingApprovalBasis").asText());
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {

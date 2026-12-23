@@ -90,7 +90,7 @@ public class ApiAuthorizationConfiguration {
                         .requestMatchers(POST, "/reports").hasRole("CITIZEN")
                         .requestMatchers(GET, "/reports/my").hasRole("CITIZEN")
                         .requestMatchers(GET, "/reports", "/reports/map").hasAnyRole("AGENT", "MANAGER", "ADMIN")
-                        .requestMatchers(GET, "/reports/{id}", "/categories").authenticated()
+                        .requestMatchers(GET, "/reports/ai-processing-policy", "/reports/{id}", "/categories").authenticated()
                         .requestMatchers(GET, "/categories/admin").hasRole("ADMIN")
                         .requestMatchers(POST, "/categories", "/categories/import").hasRole("ADMIN")
                         .requestMatchers(PUT, "/categories/{id}").hasRole("ADMIN")
