@@ -170,6 +170,9 @@ def build_analysis_completed_envelope(
     severity_assessment: dict[str, Any] | None = None,
     cost_estimate: dict[str, Any] | None = None,
     duplicate_result: dict[str, Any] | None = None,
+    content_hashes: dict[str, Any] | None = None,
+    reassessment: bool = False,
+    approval_id: str | None = None,
 ) -> dict[str, Any]:
     """Build a validated v1 ``AIAnalysisCompleted`` event envelope without inventing severity."""
     model_version = str(classification_result["modelVersion"])
@@ -231,6 +234,12 @@ def build_analysis_completed_envelope(
         "manualReviewReasons": list(dict.fromkeys(reasons)),
         "autoRejectReport": False,
     }
+    if isinstance(content_hashes, dict):
+        data["contentHashes"] = content_hashes
+    if reassessment:
+        data["reassessment"] = True
+        if approval_id:
+            data["approvalId"] = approval_id
 
     return {
         "eventId": event_id,

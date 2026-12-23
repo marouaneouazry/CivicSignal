@@ -384,4 +384,99 @@ describe('ReportDetailPage manual review', () => {
     expect(text).toContain('L’évaluation assistée de la gravité n’est pas activée pour ce signalement');
     expect(text).toContain('L’analyse visuelle comparative externe n’est pas activée');
   });
+
+  it('requires explicit staff confirmations to approve external Gemini analysis and hides controls from agents', async () => {
+    status = 'AWAITING_VALIDATION';
+    let approvalState = 'AWAITING_APPROVAL';
+    const apiMock = TestBed.inject(DashboardApi) as unknown as { cases: () => Promise<unknown> };
+    apiMock.cases = async () => ({
+      items: [{
+        detail: {
+          id: 'case-1', reportId: 'report-1', categoryCode: null, severity: null, priority: null, status,
+          analysis: {
+            predictedCategory: { code: 'POTHOLE', confidence: 0.98 },
+            predictedSeverity: null,
+            similarReports: [],
+            modelVersion: 'efficientnet_b0_cls_v1',
+            analysisDate: '2026-12-23T12:00:00Z',
+            citizenCategoryCode: 'POTHOLE',
+            severityAssessment: {
+              severity: null,
+              status: 'EXTERNAL_PROCESSING_NOT_APPROVED',
+              justification: 'Par mesure de confidentialité, ce signalement n’est pas transmis à un service d’analyse externe.',
+              requiresManualReview: true,
+            },
+          },
+          validatedBy: null, validatedAt: null,
+        },
+        createdAt: '2026-12-23',
+      }],
+    });
+    request.mockImplementation(async (method: string, path: string) => {
+      if (method === 'GET' && path.endsWith('/external-ai-approval')) {
+        return {
+          caseId: 'case-1',
+          reportId: 'report-1',
+          displayState: approvalState,
+          canApprove: approvalState === 'AWAITING_APPROVAL',
+          canRequestReassessment: false,
+          currentPhotoSha256s: ['a'.repeat(64)],
+          currentDescriptionSha256: 'b'.repeat(64),
+        };
+      }
+      if (method === 'POST' && path.endsWith('/external-ai-approval')) {
+        approvalState = 'PENDING_ANALYSIS';
+        return {
+          caseId: 'case-1',
+          reportId: 'report-1',
+          displayState: 'PENDING_ANALYSIS',
+          canApprove: false,
+          canRequestReassessment: false,
+          currentPhotoSha256s: ['a'.repeat(64)],
+          currentDescriptionSha256: 'b'.repeat(64),
+          approvalId: 'app-1',
+        };
+      }
+      if (method === 'GET' && path.endsWith('/duplicates')) return { caseId: 'case-1', reportId: 'report-1', candidates: [] };
+      if (method === 'GET') return { description: 'Nid-de-poule', latitude: 33.5, longitude: -7.5, attachments: [] };
+      return {};
+    });
+
+    await render(true);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain('En attente d’approbation');
+    const approveBtn = button('Approuver et lancer l’analyse Gemini');
+    expect(approveBtn).toBeDefined();
+    expect(approveBtn!.disabled).toBe(true);
+
+    // Check all three required staff confirmations via actual checkbox clicks
+    const boxes = Array.from(fixture.nativeElement.querySelectorAll('[data-testid="external-ai-approval-panel"] input[type="checkbox"]')) as HTMLInputElement[];
+    expect(boxes.length).toBe(3);
+    for (const box of boxes) box.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(approveBtn!.disabled).toBe(false);
+
+    approveBtn!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(request).toHaveBeenCalledWith('POST', '/workflow/cases/case-1/external-ai-approval', expect.objectContaining({
+      approvalBasis: 'MANUALLY_REVIEWED_NON_SENSITIVE',
+      confirmedAllPhotosReviewed: true,
+      confirmedDescriptionReviewed: true,
+      confirmedNoSensitiveData: true,
+      reviewedPhotoSha256s: ['a'.repeat(64)],
+      reviewedDescriptionSha256: 'b'.repeat(64),
+      requestAnalysis: true,
+    }));
+    expect(fixture.nativeElement.textContent).toContain('Analyse Gemini en cours');
+
+    // Agents must not see the external AI approval panel
+    await render(false);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="external-ai-approval-panel"]')).toBeNull();
+  });
 });

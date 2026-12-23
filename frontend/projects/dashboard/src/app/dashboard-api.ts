@@ -150,6 +150,35 @@ export interface CaseDuplicatesResponse {
   canonicalLink?: DuplicateLinkView | null;
   candidates: DuplicateCandidate[];
 }
+export interface ExternalAiApprovalView {
+  caseId: string;
+  reportId: string;
+  displayState: 'AWAITING_APPROVAL' | 'APPROVED_READY' | 'PENDING_ANALYSIS' | 'COMPLETED' | 'UNAVAILABLE' | 'INVALIDATED_CONTENT_CHANGED' | string;
+  canApprove: boolean;
+  canRequestReassessment: boolean;
+  currentPhotoSha256s: string[];
+  currentDescriptionSha256?: string | null;
+  approvalId?: string | null;
+  approvalBasis?: string | null;
+  approvedBy?: string | null;
+  approvedByRole?: string | null;
+  approvedAt?: string | null;
+  approvalReason?: string | null;
+  approvalStatus?: string | null;
+  requestedAt?: string | null;
+  completedAt?: string | null;
+  lastOutcomeStatus?: string | null;
+}
+export interface ExternalAiApprovalInput {
+  approvalBasis: 'MANUALLY_REVIEWED_NON_SENSITIVE' | 'SYNTHETIC_FIXTURE';
+  confirmedAllPhotosReviewed: boolean;
+  confirmedDescriptionReviewed: boolean;
+  confirmedNoSensitiveData: boolean;
+  reviewedPhotoSha256s?: string[];
+  reviewedDescriptionSha256?: string | null;
+  reason?: string;
+  requestAnalysis?: boolean;
+}
 export interface DuplicateDecisionResult {
   id: string;
   decision: string;
@@ -256,6 +285,15 @@ export class DashboardApi {
   }
   dismissDuplicate(duplicateId: string, body: { reason?: string }) {
     return this.request<DuplicateDecisionResult>('POST', '/workflow/duplicates/' + encodeURIComponent(duplicateId) + '/dismiss', body);
+  }
+  externalAiApproval(caseId: string) {
+    return this.request<ExternalAiApprovalView>('GET', '/workflow/cases/' + encodeURIComponent(caseId) + '/external-ai-approval');
+  }
+  approveExternalAi(caseId: string, body: ExternalAiApprovalInput) {
+    return this.request<ExternalAiApprovalView>('POST', '/workflow/cases/' + encodeURIComponent(caseId) + '/external-ai-approval', body);
+  }
+  requestExternalAiReassessment(caseId: string) {
+    return this.request<ExternalAiApprovalView>('POST', '/workflow/cases/' + encodeURIComponent(caseId) + '/external-ai-reassessment');
   }
   private commentPath(caseId: string) { return '/workflow/cases/' + encodeURIComponent(caseId) + '/comments'; }
   async notificationStream(cursor: string | undefined, signal: AbortSignal): Promise<Response> {

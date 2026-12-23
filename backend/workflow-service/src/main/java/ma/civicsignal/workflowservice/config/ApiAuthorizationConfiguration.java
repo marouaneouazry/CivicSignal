@@ -90,6 +90,8 @@ public class ApiAuthorizationConfiguration {
                         .requestMatchers(GET, "/workflow/cases").hasAnyRole("MANAGER", "ADMIN", "AGENT")
                         .requestMatchers(POST, "/internal/workflow/report-map-scope").hasAnyRole("MANAGER", "ADMIN", "AGENT")
                         .requestMatchers(GET, "/workflow/cases/{id}/duplicates").hasAnyRole("MANAGER", "ADMIN")
+                        .requestMatchers(GET, "/workflow/cases/{id}/external-ai-approval").hasAnyRole("MANAGER", "ADMIN")
+                        .requestMatchers(POST, "/workflow/cases/{id}/external-ai-approval", "/workflow/cases/{id}/external-ai-reassessment").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(PUT, "/workflow/cases/{id}/validate").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(POST, "/workflow/cases/{id}/manual-review").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers(POST, "/workflow/cases/{id}/assign", "/workflow/duplicates/{id}/merge", "/workflow/duplicates/{id}/dismiss").hasAnyRole("MANAGER", "ADMIN")

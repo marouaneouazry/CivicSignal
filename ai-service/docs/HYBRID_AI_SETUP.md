@@ -102,6 +102,7 @@ python -m app.worker
 ```powershell
 python -m unittest discover -s tests -p test_hybrid_ai.py -v
 python -m unittest discover -s tests -p test_duplicates.py -v
+python -m unittest discover -s tests -p test_external_ai_approval.py -v
 ```
 
 ## 6. Issue #22 Duplicate Detection Configuration (Report Service + AI Worker)
@@ -117,3 +118,15 @@ To enable PostGIS candidate querying between `ai-service` and `report-service` l
 3. On `ai-service`, point `AI_REPORT_URL` at `report-service` (`http://127.0.0.1:8082`) and set `AI_WORKLOAD_PRIVATE_JWK_FILE`.
 4. Keep `DUPLICATE_GEMINI_ENABLED=false` unless testing approved non-sensitive fixtures where **both** source and candidate reports explicitly carry external-processing approval (`SYNTHETIC_FIXTURE` or `MANUALLY_REVIEWED_NON_SENSITIVE`). For isolated academic demonstrations, operators may supply an ignored JSON manifest via `AI_APPROVED_SYNTHETIC_MANIFEST_FILE` (requiring exact photo SHA-256 and exact normalized description SHA-256 matches) alongside `AI_WORKER_ALLOW_EXTERNAL_GEMINI=true`; ordinary citizen submissions still fail closed and never leave the local host.
 5. Test direct synchronous duplicate comparison via `POST /ai/similarity` (requires explicit approval flags for both reports when `DUPLICATE_GEMINI_ENABLED=true`; otherwise retains local SHA-256 and text-similarity evidence for manual municipal review).
+
+## 7. Operator-Controlled Approval for Newly Uploaded Non-Sensitive Reports
+
+To allow authorized municipal managers/admins to approve newly uploaded non-sensitive test reports for asynchronous Gemini analysis after manual review of all photos and description:
+
+1. On `workflow-service`, enable internal AI reassessment polling using the same RS256 public JWK:
+   ```powershell
+   $env:CIVICSIGNAL_AI_REASSESSMENT_ENABLED = "true"
+   $env:AI_WORKLOAD_PUBLIC_JWK_FILE = "D:\CivicSignal\secrets\ai-workload-public.jwk.json"
+   ```
+2. On `ai-service` (worker), set `$env:AI_WORKFLOW_URL = "http://127.0.0.1:8083"` alongside `$env:AI_WORKLOAD_PRIVATE_JWK_FILE` and `$env:AI_WORKER_ALLOW_EXTERNAL_GEMINI = "true"`.
+3. Every newly uploaded citizen report still fails closed initially (`EXTERNAL_PROCESSING_NOT_APPROVED`, local EfficientNet only). Only after a live `MANAGER` or `ADMIN` explicitly confirms full review of all photos, description, and absence of sensitive personal data (`POST /api/workflow/cases/{id}/external-ai-approval`) does `AIAnalysisWorker` re-verify live MinIO photo SHA-256 hashes and normalized description SHA-256 before calling Gemini and publishing a standard v1 `AIAnalysisCompleted` reassessment event. Any content change invalidates approval automatically (`APPROVAL_INVALIDATED_CONTENT_CHANGED`).

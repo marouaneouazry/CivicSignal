@@ -39,6 +39,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_hybrid_ai.py -v
       - name: Duplicate detection unit tests
         run: python -m unittest discover -s tests -p test_duplicates.py -v
+      - name: Operator-approved external AI reassessment unit tests
+        run: python -m unittest discover -s tests -p test_external_ai_approval.py -v
       - name: HTTP smoke test with Uvicorn
         env:
           AI_TEST_URL: http://127.0.0.1:18087
