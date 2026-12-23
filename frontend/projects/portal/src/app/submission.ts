@@ -145,6 +145,7 @@ export class SubmissionPage {
           }
           if (event.type === HttpEventType.Response && event.body) {
             this.submitted.set(event.body);
+            this.externalAiConsent.set(false);
             this.description.set('');
             this.category.set('');
             this.location.set(null);

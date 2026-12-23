@@ -1,3 +1,5 @@
+import { unitName } from './report-detail-text';
+import { categoryName } from 'shared';
 import { Component,inject,signal,DestroyRef } from '@angular/core';
 import { ActivatedRoute,RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -12,6 +14,23 @@ import { EligibleAgentPicker } from './eligible-agent-picker';
 import { ReportLocationMap } from './report-location-map';
 @Component({imports:[RouterLink,FormsModule,DatePipe,DecimalPipe,ReportComments,ReportDuplicates,ReportPhotoGallery,EligibleAgentPicker,ReportLocationMap],templateUrl:'./report-detail.html'})
 export class ReportDetailPage {
+  private readonly money = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  readonly unitName = unitName;
+
+  jumpTo(section: string) {
+    const target = document.getElementById(section);
+    if (!target) return;
+    target.tabIndex = -1;
+    target.focus({preventScroll: true});
+    target.scrollIntoView({block: 'start'});
+  }
+
+  amount(value?: string | number | null) {
+    return value != null && Number.isFinite(Number(value)) ? this.money.format(Number(value)) : '—';
+  }
+
+  readonly categoryName = categoryName;
+
   readonly api=inject(DashboardApi);private route=inject(ActivatedRoute);private destroy=inject(DestroyRef);
   row=signal<CaseRow|null>(null);report=signal<ReportDetail|null>(null);categories=signal<Category[]>([]);departments=signal<Department[]>([]);
   error=signal('');reportError=signal('');optionsError=signal('');feedback=signal('');actionError=signal('');busy=signal(false);loading=signal(true);

@@ -1,5 +1,13 @@
 <section class="card stack" aria-labelledby="location-title">
   <h2 id="location-title">Localiser le problème</h2>
+  @if (!confirmed()) {
+    <button mat-stroked-button type="button" [disabled]="locked() || locating()" (click)="locate()">Ma position</button>
+  }
+  @if (locating()) { <p class="muted" role="status">Recherche de votre position…</p> }
+  @if (locateMessage()) { <p class="muted" role="status">{{ locateMessage() }}</p> }
+  @if (devicePoint() && !confirmed()) {
+    <button mat-stroked-button type="button" [disabled]="locked()" (click)="useDevicePoint()">Déplacer le point vers ma position</button>
+  }
   @if (geocoder.available && !confirmed()) {
     <div class="lookup">
       <label for="location-query">Rechercher un lieu</label>
@@ -30,20 +38,16 @@
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>.
     </p>
   }
-  <p id="location-map-help" class="muted">Touchez la carte ou faites glisser le repère. Au clavier, déplacez la carte avec les flèches et sélectionnez son centre.</p>
+  <p [hidden]="confirmed()" id="location-map-help" class="muted">Touchez la carte ou faites glisser le repère. Au clavier, déplacez la carte avec les flèches et sélectionnez son centre.</p>
   <div class="location-map" #mapHost role="region" aria-label="Carte de sélection de l’emplacement" aria-describedby="location-map-help"></div>
   @if (mapStatus() === 'loading') { <p class="muted status-line" role="status">Chargement du fond de carte…</p> }
   @if (mapStatus() === 'error') { <p class="muted status-line" role="status">Fond de carte indisponible. La sélection du point reste possible.</p> }
   <div class="map-actions">
-    <button mat-stroked-button type="button" [disabled]="locked() || confirmed() || locating()" (click)="locate()">Ma position</button>
     <button mat-button type="button" [disabled]="locked()" (click)="recenter()">Recentrer la carte</button>
-    <button mat-button type="button" [disabled]="locked() || confirmed()" (click)="selectCenter()">Sélectionner le centre de la carte</button>
+    @if (!confirmed()) {
+      <button mat-button type="button" [disabled]="locked()" (click)="selectCenter()">Sélectionner le centre de la carte</button>
+    }
   </div>
-  @if (locating()) { <p class="muted" role="status">Recherche de votre position…</p> }
-  @if (locateMessage()) { <p class="muted" role="status">{{ locateMessage() }}</p> }
-  @if (devicePoint() && !confirmed()) {
-    <button mat-stroked-button type="button" [disabled]="locked()" (click)="useDevicePoint()">Déplacer le point vers ma position</button>
-  }
   @if (location(); as point) {
     <div class="location-details">
       <p class="coordinates" role="status"><strong>{{ confirmed() ? 'Emplacement confirmé' : 'Point sélectionné' }}</strong>

@@ -1,3 +1,4 @@
+import { categoryName } from 'shared';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -11,6 +12,8 @@ import { PortalReportsApi, ReportDetail, reportDate, reportError, reportStatuses
   templateUrl: './citizen-report-detail.html',
 })
 export class CitizenReportDetailPage {
+  readonly categoryName = categoryName;
+
   private readonly api = inject(PortalReportsApi);
   private readonly route = inject(ActivatedRoute);
   private readonly destroy = inject(DestroyRef);

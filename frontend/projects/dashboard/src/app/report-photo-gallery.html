@@ -1,5 +1,5 @@
-<section class="stack" aria-labelledby="report-photos-title">
-  <h3 id="report-photos-title">{{ copy.heading }}</h3>
+<section class="stack" [attr.aria-label]="copy.heading">
+  <h3>{{ copy.heading }}</h3>
   @if (!photos().length) {
     <p>{{ copy.empty }}</p>
   } @else {
@@ -36,9 +36,9 @@
   }
 </section>
 
-<dialog #preview aria-labelledby="report-photo-preview-title" (close)="onClose()">
+<dialog #preview [attr.aria-label]="selected()?.fileName || copy.heading" (close)="onClose()">
   <div class="dialog-header">
-    <h3 id="report-photo-preview-title">{{ selected()?.fileName || copy.heading }}</h3>
+    <h3>{{ selected()?.fileName || copy.heading }}</h3>
     <button type="button" autofocus (click)="close()">{{ copy.close }}</button>
   </div>
   @if (selected(); as selection) {

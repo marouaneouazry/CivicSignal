@@ -9,13 +9,14 @@ import { coordinate, itinerary, ReportMapPoint } from './municipal-map-data';
     <section class="stack report-location-map" aria-labelledby="report-location-title">
       <h3 id="report-location-title" i18n>Emplacement</h3>
       @if (point(); as location) {
+        @if (agent()) {
+          <a [href]="directions()" target="_blank" rel="noopener noreferrer" i18n>Ouvrir l’itinéraire (Google Maps)</a>
+        }
         <dashboard-municipal-map [compact]="true" [center]="location" [points]="marker()" />
         <p class="muted" dir="ltr">{{ location.lat.toFixed(5) }}, {{ location.lng.toFixed(5) }}</p>
         <div class="row actions">
           <button type="button" (click)="recenter()" i18n>Recentrer sur le signalement</button>
-          @if (agent()) {
-            <a [href]="directions()" target="_blank" rel="noopener noreferrer" i18n>Ouvrir l’itinéraire (Google Maps)</a>
-          }
+
         </div>
       } @else {
         <p class="muted" i18n>Coordonnées indisponibles pour ce signalement.</p>

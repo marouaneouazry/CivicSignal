@@ -49,3 +49,11 @@
   .location-map { height: 280px; }
   .search-controls > button { flex: 1 0 auto; }
 }
+
+section > button { min-height: 46px; }
+.search-controls input { border-color: var(--control); }
+@media (max-width: 740px) {
+  section.card { padding-inline: 0; border: 0; background: transparent; }
+  .location-map { margin-inline: -14px; border-radius: 0; }
+  .map-actions button, .location-details > button { width: 100%; }
+}

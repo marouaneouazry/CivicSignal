@@ -1,43 +1,96 @@
 <section class="stack"><a routerLink="/signalements">← Retour aux signalements</a>
 @if(loading()){<p role="status">Chargement…</p>}@else if(error()){<p role="alert">{{error()}}</p><button (click)="load()">Réessayer</button>}
-@if(row();as r){<div class="section-title"><h1>Dossier</h1><p>{{r.detail.reportId}}</p><p class="muted">Reçu le {{r.createdAt|date:'dd/MM/yyyy HH:mm'}}</p></div>
+@if(row();as r){<header class="case-header">
+  <div>
+    <h1>{{api.agent() ? 'Intervention' : 'Dossier'}} · {{labels[r.detail.status]}}</h1>
+    <p class="muted">{{r.detail.reportId}}</p>
+  </div>
+  <p>Reçu le {{r.createdAt|date:'dd/MM/yyyy HH:mm'}}</p>
+  @if (api.manager()) {
+    <div class="actions">
+      @if (r.detail.status === 'UNDER_ANALYSIS') { <button type="button" (click)="jumpTo('review')">Revue manuelle</button> }
+      @if (r.detail.status === 'AWAITING_VALIDATION') { <button type="button" (click)="jumpTo('validation')">Validation</button> }
+      @if (r.detail.validatedAt && (r.detail.status === 'AWAITING_VALIDATION' || r.detail.status === 'ASSIGNED')) {
+        <button type="button" (click)="jumpTo('assignment')">Affectation</button>
+      }
+      <button type="button" (click)="jumpTo('duplicates')">Doublons</button>
+    </div>
+  }
+</header>
+@if (api.agent()) {
+  @if (report(); as item) {
+      <dashboard-report-location [reportId]="r.detail.reportId" [latitude]="item.latitude" [longitude]="item.longitude"
+    [status]="r.detail.status" [category]="r.detail.categoryCode || item.categoryCode" [agent]="api.agent()" />
+  }
+}
+@if(api.agent()&&(r.detail.status==='ASSIGNED'||r.detail.status==='IN_PROGRESS')){
+  <article class="card stack"><h2>Intervention</h2>
+    <label>{{ copy.publicStatusNote }}<textarea [(ngModel)]="statusNote" maxlength="1000"></textarea></label>
+    <div class="row actions">
+      @if(r.detail.status==='ASSIGNED'){<button class="primary" [disabled]="busy()" (click)="status('IN_PROGRESS')">Commencer</button>}
+      @else{<button class="primary" [disabled]="busy()" (click)="status('RESOLVED')">Résoudre</button>}
+    </div>
+  </article>
+}
 <div class="detail-grid"><article class="card stack"><h2>Signalement citoyen</h2>
 @if(report();as item){
   <p>{{item.description}}</p>
-  <dashboard-report-photos [photos]="item.attachments" [renewing]="reportLoading()" (renew)="refreshReportPhotos()"/>
-  <dashboard-report-location [reportId]="r.detail.reportId" [latitude]="item.latitude" [longitude]="item.longitude"
+  @if (!api.agent()) {
+      <dashboard-report-location [reportId]="r.detail.reportId" [latitude]="item.latitude" [longitude]="item.longitude"
     [status]="r.detail.status" [category]="r.detail.categoryCode || item.categoryCode" [agent]="api.agent()" />
+  }
+  <dashboard-report-photos [photos]="item.attachments" [renewing]="reportLoading()" (renew)="refreshReportPhotos()"/>
+
 }
 @else if(reportError()){
   <p role="alert">Contenu citoyen indisponible : {{reportError()}}</p>
   <button type="button" (click)="refreshReportPhotos()">{{ copy.photos.retryReport }}</button>
 }@else{<p role="status">Chargement du contenu citoyen…</p>}
-<dl><dt>Statut</dt><dd>{{labels[r.detail.status]}}</dd><dt i18n>{{copy.analysis.citizenCategory}}</dt><dd>{{citizenCategoryCode()||'—'}}</dd><dt i18n>{{copy.analysis.validatedCategory}}</dt><dd>{{r.detail.categoryCode||'—'}}</dd><dt>Gravité</dt><dd>{{severityLabels[r.detail.severity||'']||'—'}}</dd><dt>Priorité</dt><dd>{{r.detail.priority||'—'}}</dd></dl>
+<dl><dt i18n>{{copy.analysis.citizenCategory}}</dt><dd>{{categoryName(citizenCategoryCode(), categories())}}</dd><dt i18n>{{copy.analysis.validatedCategory}}</dt><dd>{{r.detail.validatedAt ? categoryName(r.detail.categoryCode, categories()) : 'En attente'}}</dd><dt>Gravité</dt><dd>{{severityLabels[r.detail.severity||'']||'—'}}</dd><dt>Priorité</dt><dd>{{r.detail.priority||'—'}}</dd></dl>
 @if(r.assignment;as a){<h2>Affectation actuelle</h2><dl><dt>Agent</dt><dd>{{a.agentId}}</dd><dt>Service</dt><dd>{{a.departmentId}}</dd><dt>Échéance</dt><dd>{{a.dueDate||'—'}}</dd></dl>}</article>
 <article class="card stack"><h2 i18n>Analyse assistée</h2>@if(r.detail.analysis;as a){
   @if(hasCategoryDisagreement()){<p role="status" class="alert-disagreement" i18n>{{copy.analysis.disagreementAlert}}</p>}
   <dl>
-    <dt i18n>{{copy.analysis.citizenCategory}}</dt><dd>{{citizenCategoryCode()||'—'}}</dd>
+    <dt i18n>{{copy.analysis.citizenCategory}}</dt><dd>{{categoryName(citizenCategoryCode(), categories())}}</dd>
     <dt i18n>{{copy.analysis.aiCategory}}</dt>
-    <dd>{{a.predictedCategory.code}} ({{a.predictedCategory.confidence * 100 | number:'1.0-0'}} %)@if(a.predictedCategory.code==='OTHER'){ · <span i18n>{{copy.analysis.otherModelOnly}}</span>}</dd>
+    <dd>{{categoryName(a.predictedCategory.code, categories())}} ({{a.predictedCategory.confidence * 100 | number:'1.0-0'}} %)@if(a.predictedCategory.code==='OTHER'){ · <span i18n>{{copy.analysis.otherModelOnly}}</span>}</dd>
     <dt i18n>{{copy.analysis.severityHeading}}</dt>
     <dd>
       @if(a.predictedSeverity;as sev){
-        {{severityLabels[sev.level]||sev.level}}@if(sev.confidence!==null && sev.confidence!==undefined){ ({{sev.confidence * 100 | number:'1.0-0'}} %)}@else{ · <span i18n>{{copy.analysis.severityUncalibrated}}</span>}
+        {{severityLabels[sev.level]||sev.level}} · <span i18n>{{copy.analysis.severityUncalibrated}}</span>
       }@else{
         <span i18n>{{copy.analysis.severityUnavailable}}</span>
       }
     </dd>
+  </dl>
+  @if(a.costEstimate;as cost){
+    <div class="estimate">
+      <h3 i18n>{{copy.analysis.costHeading}}</h3>
+      @if(cost.available){
+        <p><strong>{{amount(cost.minimum)}} – {{amount(cost.maximum)}} {{cost.currency}}</strong></p>
+        @if(cost.isDemonstrationEstimate || !cost.approvedBudget){<p class="muted" i18n>{{copy.analysis.costDemoNotice}}</p>}
+        @if(cost.itemizedBreakdown?.length){
+          <details><summary>Détail des coûts</summary><ul>@for(line of cost.itemizedBreakdown;track line.itemCode){<li>{{line.label}} ({{line.quantityMin}}–{{line.quantityMax}} {{unitName(line.unit, line.quantityMax)}}) : {{amount(line.subtotalMin)}}–{{amount(line.subtotalMax)}} {{cost.currency}}</li>}</ul></details>
+        }
+      }@else{
+        <p class="muted" i18n>{{copy.analysis.costUnavailable}}</p>
+      }
+      @if(costConfirmationItems(cost).length){
+        <details><summary i18n>{{copy.analysis.costAssumptions}}</summary>
+        <ul>@for(info of costConfirmationItems(cost);track info){<li>{{info}}</li>}</ul></details>
+      }
+    </div>
+  }
+  <dl class="analysis-notes">
     @if(a.severityAssessment;as sa){
       @if(sa.observableDamage){<dt i18n>{{copy.analysis.observableDamage}}</dt><dd>{{sa.observableDamage}}</dd>}
-      @if(severityJustification(sa);as justif){<dt i18n>{{copy.analysis.justification}}</dt><dd>{{justif}}</dd>}
+      @if(severityJustification(sa);as justif){<dt i18n>{{copy.analysis.justification}}</dt><dd><details><summary>Consulter la justification</summary>{{justif}}</details></dd>}
       @if(sa.recommendedIntervention){<dt i18n>{{copy.analysis.intervention}}</dt><dd>{{sa.recommendedIntervention}}</dd>}
       @if(severityUncertainty(sa) || severityMissingInfo(sa).length){
         <dt i18n>{{copy.analysis.uncertainty}}</dt>
         <dd>@if(severityUncertainty(sa);as unc){<p>{{unc}}</p>}@if(severityMissingInfo(sa).length){<ul>@for(m of severityMissingInfo(sa);track m){<li>{{m}}</li>}</ul>}</dd>
       }
     }
-    <dt>Modèle</dt><dd>{{a.modelVersion}}</dd>
     <dt>Doublons possibles</dt><dd>{{a.similarReports.length}}</dd>
     <dt i18n>{{isAcademicAutoMode() ? copy.analysis.externalAi.autoStatusLabel : copy.analysis.externalAi.statusLabel}}</dt>
     <dd><strong>{{externalAiStateLabel()}}</strong>@if(r.detail.status==='AWAITING_VALIDATION'){ · <span data-testid="manual-validation-required">{{copy.analysis.externalAi.validationRequired}}</span>}</dd>
@@ -81,24 +134,7 @@
       }
     </section>
   }
-  @if(a.costEstimate;as cost){
-    <div class="stack">
-      <h3 i18n>{{copy.analysis.costHeading}}</h3>
-      @if(cost.available){
-        <p><strong>{{cost.minimum}} – {{cost.maximum}} {{cost.currency}}</strong>@if(cost.catalogVersion){ ({{cost.catalogVersion}})}</p>
-        @if(cost.isDemonstrationEstimate || !cost.approvedBudget){<p class="muted" i18n>{{copy.analysis.costDemoNotice}}</p>}
-        @if(cost.itemizedBreakdown?.length){
-          <ul>@for(line of cost.itemizedBreakdown;track line.itemCode){<li>{{line.label}} ({{line.quantityMin}}–{{line.quantityMax}} {{line.unit}}) : {{line.subtotalMin}}–{{line.subtotalMax}} {{cost.currency}}</li>}</ul>
-        }
-      }@else{
-        <p class="muted" i18n>{{copy.analysis.costUnavailable}}</p>
-      }
-      @if(costConfirmationItems(cost).length){
-        <p class="muted" i18n>{{copy.analysis.costAssumptions}}</p>
-        <ul>@for(info of costConfirmationItems(cost);track info){<li>{{info}}</li>}</ul>
-      }
-    </div>
-  }
+
 }@else{
   @if(isAcademicAutoMode() && (externalAiState()==='IN_PROGRESS' || r.detail.status==='SUBMITTED' || r.detail.status==='UNDER_ANALYSIS')){
     <section class="stack" data-testid="external-ai-auto-in-progress">
@@ -113,32 +149,23 @@
 @if(optionsError()){<p role="alert">{{optionsError()}}</p>}
 @if(api.manager()&&r.detail.status==='UNDER_ANALYSIS'){
   <article class="card stack">
-    <h2>Revue manuelle</h2>
+    <h2 id="review">Revue manuelle</h2>
     <p>Si le délai d’analyse est écoulé, ouvrez la revue pour choisir la catégorie et la gravité du signalement.</p>
     <button type="button" [disabled]="busy()" (click)="requestManualReview()">Ouvrir la revue manuelle</button>
   </article>
 }
-@if(api.manager()&&r.detail.status==='AWAITING_VALIDATION'){<article class="card stack"><h2>Validation</h2>
+@if(api.manager()&&r.detail.status==='AWAITING_VALIDATION'){<article class="card stack"><h2 id="validation">Validation</h2>
 <label>Catégorie<select [(ngModel)]="category"><option value="">Choisir</option>@for(c of categories();track c.code){<option [value]="c.code">{{c.label}}</option>}</select></label>
 <label>Gravité<select [(ngModel)]="severity"><option value="">Choisir</option>@for(s of severities;track s){<option [value]="s">{{severityLabels[s]}}</option>}</select></label>
 <label>Priorité<select [(ngModel)]="priority"><option value="">Règle automatique</option>@for(p of priorities;track p){<option [value]="p">{{p}}</option>}</select></label>
 <label>Motif (obligatoire pour rejet ou priorité dérogatoire)<textarea [(ngModel)]="reason" maxlength="1000"></textarea></label>
-<div class="row actions"><button [disabled]="busy()||!category||!severity" (click)="validate('APPROVE')">Valider</button><button [disabled]="busy()||!category||!severity" (click)="validate('CORRECT')">Corriger</button><button [disabled]="busy()||!reason.trim()" (click)="validate('REJECT')">Rejeter</button></div></article>}
-@if(api.manager()&&r.detail.validatedAt&&(r.detail.status==='AWAITING_VALIDATION'||r.detail.status==='ASSIGNED')){<article class="card stack"><h2>Affecter un agent</h2>
+<div class="row actions"><button class="primary" [disabled]="busy()||!category||!severity" (click)="validate('APPROVE')">Valider</button><button [disabled]="busy()||!category||!severity" (click)="validate('CORRECT')">Corriger</button><button class="destructive" [disabled]="busy()||!reason.trim()" (click)="validate('REJECT')">Rejeter</button></div></article>}
+@if(api.manager()&&r.detail.validatedAt&&(r.detail.status==='AWAITING_VALIDATION'||r.detail.status==='ASSIGNED')){<article class="card stack"><h2 id="assignment">Affecter un agent</h2>
 <label><span i18n>Service</span><select [ngModel]="department" (ngModelChange)="selectDepartment($event)">
   <option value="" i18n>Choisir</option>@for(d of departments();track d.id){<option [value]="d.id">{{d.name}}</option>}</select></label>
 <dashboard-eligible-agent-picker [department]="department" [disabled]="busy()" (selected)="agent=$event" />
 <label><span i18n>Échéance</span><input type="date" [(ngModel)]="dueDate"></label>
 <button [disabled]="busy()||!department||!agent" (click)="assign()" i18n>Enregistrer l’affectation</button></article>}
-@if(api.agent()&&(r.detail.status==='ASSIGNED'||r.detail.status==='IN_PROGRESS')){
-  <article class="card stack"><h2>Intervention</h2>
-    <label>{{ copy.publicStatusNote }}<textarea [(ngModel)]="statusNote" maxlength="1000"></textarea></label>
-    <div class="row actions">
-      @if(r.detail.status==='ASSIGNED'){<button [disabled]="busy()" (click)="status('IN_PROGRESS')">Commencer</button>}
-      @else{<button [disabled]="busy()" (click)="status('RESOLVED')">Résoudre</button>}
-    </div>
-  </article>
-}
-@if(api.manager()){<dashboard-report-duplicates [caseId]="r.detail.id" [reportId]="r.detail.reportId"/>}
+@if(api.manager()){<dashboard-report-duplicates id="duplicates" [current]="report()" [prediction]="r.detail.analysis?.predictedCategory?.code" (renew)="refreshReportPhotos()" [caseId]="r.detail.id" [reportId]="r.detail.reportId"/>}
 <dashboard-report-comments [caseId]="r.detail.id"/>
 }</section>

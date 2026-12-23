@@ -1,8 +1,8 @@
 <section class="container block">
-  <div class="section-title"><p class="eyebrow">Portail citoyen</p><h1>Nouveau signalement</h1><p class="muted">Décrivez le problème observé et indiquez son emplacement.</p></div>
-  <form class="submission-grid" (ngSubmit)="submit()" [attr.aria-busy]="uploading() || preparing()">
+  <div class="section-title"><h1>Nouveau signalement</h1></div>
+  <form #form="ngForm" class="submission-grid" (ngSubmit)="submit()" [attr.aria-busy]="uploading() || preparing()">
     <div class="card stack">
-      <h2>Décrire le problème</h2>
+      <h2>Le problème observé</h2>
       <mat-form-field appearance="outline">
         <mat-label>Catégorie indicative</mat-label>
         <mat-select name="category" [ngModel]="category()" (ngModelChange)="category.set($event)" [disabled]="uploading()">
@@ -11,16 +11,20 @@
         </mat-select>
       </mat-form-field>
       @if (categoryUnavailable()) { <p class="muted" role="status">Les catégories sont indisponibles. Vous pouvez envoyer le signalement sans catégorie.</p> }
-      <mat-form-field appearance="outline">
-        <mat-label>Description</mat-label>
-        <textarea matInput rows="5" name="description" required maxlength="1000" placeholder="Que se passe-t-il ?"
-          [ngModel]="description()" (ngModelChange)="description.set($event)" [disabled]="uploading()"></textarea>
-      </mat-form-field>
       <div class="upload stack">
-        <label for="photos"><strong>Ajouter des photos</strong><br><small>1 à 5 images · JPG, PNG ou WebP · 5 Mio par image après préparation</small></label>
-        <input id="photos" type="file" multiple accept="image/jpeg,image/png,image/webp"
+        <div><strong>Ajouter des photos</strong><br><small>1 à 5 images · JPG, PNG ou WebP · 5 Mio par image après préparation</small></div>
+        <div class="photo-actions">
+          <button mat-stroked-button type="button" [disabled]="preparing() || uploading()" (click)="camera.click()">Prendre une photo</button>
+          <button mat-stroked-button type="button" [disabled]="preparing() || uploading()" (click)="gallery.click()">Galerie</button>
+        </div>
+        <input hidden #camera type="file" capture="environment" accept="image/jpeg,image/png,image/webp"
+          (change)="selectImages($event)">
+        <input hidden #gallery id="photos" type="file" multiple accept="image/jpeg,image/png,image/webp"
           [disabled]="preparing() || uploading()" (change)="selectImages($event)">
         @if (preparing()) { <p role="status">Préparation des photos…</p> }
+        @if (form.submitted && !submitted() && !previews().length && !preparing() && !fileMessage()) {
+          <p role="alert">Ajoutez au moins une photo.</p>
+        }
         @if (fileMessage()) { <p role="alert">{{ fileMessage() }}</p> }
         @if (previews().length) { <p class="muted">{{ previews().length }} / 5 photos</p> }
         <div class="previews">@for (photo of previews(); track photo.url) {
@@ -32,6 +36,12 @@
           </div>
         }</div>
       </div>
+      <mat-form-field appearance="outline">
+        <mat-label>Description</mat-label>
+        <textarea matInput rows="3" name="description" required maxlength="1000" placeholder="Que se passe-t-il ?"
+          [ngModel]="description()" (ngModelChange)="description.set($event)" [disabled]="uploading()"></textarea>
+        @if (form.submitted && !submitted() && !description().trim()) { <mat-error role="alert">Décrivez le problème.</mat-error> }
+      </mat-form-field>
     </div>
     <portal-incident-location [(location)]="location" [confirmed]="locationConfirmed()"
       (confirmedChange)="confirmLocation($event)" [locked]="uploading()" />

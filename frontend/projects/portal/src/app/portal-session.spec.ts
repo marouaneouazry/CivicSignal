@@ -5,6 +5,7 @@ import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { firstValueFrom } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CitizenInbox } from './citizen-inbox';
 import { AccountPage } from './account';
 import { citizenInterceptor } from './portal-auth';
 import { PORTAL_API, PortalSession } from './portal-session';
@@ -52,6 +53,24 @@ describe('Citizen portal identity', () => {
     await issue('/auth/login');
     await result;
   }
+
+  it('loads the citizen unread indicator only during an authenticated session', async () => {
+    const inbox = TestBed.inject(CitizenInbox);
+    TestBed.tick();
+    http.expectNone(req => req.url === api + '/notifications');
+    await login();
+    TestBed.tick();
+    const pending = http.expectOne(req => req.url === api + '/notifications');
+    expect(pending.request.params.get('read')).toBe('false');
+    expect(pending.request.headers.get('Authorization')).toBe('Bearer fixture-token');
+    pending.flush({items: [{id: 'notice'}]});
+    expect(inbox.unread()).toBe(true);
+    const logout = session.logout();
+    (await request('/auth/logout')).flush(null);
+    await logout;
+    TestBed.tick();
+    expect(inbox.unread()).toBe(false);
+  });
 
   it('validates registration locally, maps server fields and navigates after creating the account', async () => {
     const harness = await RouterTestingHarness.create();
