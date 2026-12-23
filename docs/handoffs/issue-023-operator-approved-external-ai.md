@@ -1,10 +1,10 @@
 # Issue 023 — Operator-controlled external Gemini approval and reassessment workflow
 
 - Issue URL: https://github.com/marouaneouazry/CivicSignal/issues/23
-- PR URL: `feature/operator-approved-external-ai` (pending PR creation; to be updated with PR URL and hosted CI evidence)
+- PR URL: https://github.com/marouaneouazry/CivicSignal/pull/76
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`) / Yazid (`@yazidixon`)
 - Branch and base develop SHA: `feature/operator-approved-external-ai` based on `origin/develop` (`85a1764`)
-- Status and date (verify live): Implementation complete, local automated tests and real isolated academic-demo end-to-end verification passed (2026-12-23)
+- Status and date (verify live): PR #76 open for review, 10/10 hosted CI checks passed on `872c50b` (2026-12-23)
 
 ## Implementation and decisions
 
@@ -100,8 +100,17 @@ Executed against the retained isolated academic demo (`cs-projection-f0cddae112a
 4. **Preservation checks**:
    - Existing synthetic Gemini reports (`883073ff-...`, etc.), unapproved control (`61578cf9-...`), legacy report (`82155693-...`), preserved `RESOLVED` report (`3b61bb81-d4b3-47ef-930d-0804a5e7e2b6`), and Windows DPAPI key (`gemini.dpapi`) all remained intact (`dashboardRendered: true`, `forbiddenTokensExposed: 0`).
 
-### Hosted CI
-- Pending PR creation and workflow runs (will be updated with exact run URLs and conclusions).
+### Hosted CI (PR #76, commit `872c50b` — 10/10 passed)
+- `Angular build and unit tests`: pass (42s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51350684679/job/158645232308
+- `FastAPI checks and HTTP smoke test`: pass (21s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51350684732/job/158645231990
+- `GitGuardian Security Checks`: pass (1s)
+- `Maven / api-gateway`: pass (26s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51350684700/job/158645233156
+- `Maven / auth-service`: pass (1m16s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51350684700/job/158645233370
+- `Maven / eureka-server`: pass (12s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51350684700/job/158645233506
+- `Maven / notification-service`: pass (1m10s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51350684700/job/158645233294
+- `Maven / report-service`: pass (1m22s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51350684700/job/158645232709
+- `Maven / workflow-service`: pass (1m54s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51350684700/job/158645233317
+- `contracts-and-broker`: pass (1m6s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51350684596/job/158645232125
 
 ## Security and privacy
 
