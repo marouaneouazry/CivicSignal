@@ -1,10 +1,10 @@
 # Chore — Unified local development environment
 
 - Issue URL (or reason none): Chore (unifies local development across Issues #17, #20, #22, #23, and #46; no separate feature issue)
-- PR URL (branch/compare until opened; update afterward): `chore/unified-local-development` (PR opening now; will update with PR URL and hosted CI)
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/77
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`) / Yazid (`@yazidixon`)
 - Branch and base develop SHA: `chore/unified-local-development` based on `origin/develop` (`66b1f91`, including merged PRs #75 and #76)
-- Status and date (verify live): Persistent activation completed and verified on standard ports (`4200`, `4201`, `8080`–`8084`, `8761`, `8002`); legacy academic demo stopped (retained intact as recovery backup) (2026-12-23)
+- Status and date (verify live): PR #77 open for review, 10/10 hosted CI checks passed on `ab7bf78`, persistent unified environment running HEALTHY on standard ports (2026-12-23)
 
 ## Implementation and decisions
 
@@ -68,6 +68,18 @@ Unifies CivicSignal's standard local development workflow under `infrastructure/
   - Registered fresh citizen account (`verify-unified-22aca025@civicsignal-local.test`) through `http://localhost:4200/inscription`, logged in at `/connexion`, submitted fresh pothole report `b5a92f83-7646-41ff-8b08-c2f1616988ba` via `/signaler` -> `ai-worker` consumed from `civicsignal.ai-analysis.events`, read private photo via read-only MinIO user, classified `POTHOLE` (`0.997014`), ran RS256 PostGIS nearby lookup, failed closed on external Gemini (`EXTERNAL_PROCESSING_NOT_APPROVED`), transitioned case `8db8f090-6a73-4af4-9681-23900f16dc70` to `AWAITING_VALIDATION`, and synced `report.reports` via `civicsignal.report-projection.events`.
   - Verified live `gemini-3.5-flash-lite` loaded from root `.env` on `http://localhost:8002/ai/classify/upload` with an approved synthetic fixture: `POTHOLE` (`0.995561`, `42.2 ms`), severity **`MEDIUM`**, French justification, recommended intervention, and indicative **`515.00 – 1730.00 MAD`** repair cost (`ma-demo-synthetic-2026.1`, `approvedBudget: false`).
   - Note: Steps requiring Marouane's existing staff credentials (`manager@civicsignal.test` / `test@gmail.com`) in `http://localhost:4201/signalements/b5a92f83-7646-41ff-8b08-c2f1616988ba` remain available for Marouane's direct interactive verification without altering any existing account passwords.
+
+### Hosted CI (PR #77, commit `ab7bf78` — 10/10 passed)
+- `Angular build and unit tests`: pass (43s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51370297191/job/158713094906
+- `FastAPI checks and HTTP smoke test`: pass (28s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51370297197/job/158713095739
+- `GitGuardian Security Checks`: pass (0s)
+- `Maven / api-gateway`: pass (25s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51370297086/job/158713096230
+- `Maven / auth-service`: pass (1m3s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51370297086/job/158713096147
+- `Maven / eureka-server`: pass (15s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51370297086/job/158713096162
+- `Maven / notification-service`: pass (1m9s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51370297086/job/158713095695
+- `Maven / report-service`: pass (1m23s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51370297086/job/158713096228
+- `Maven / workflow-service`: pass (1m43s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51370297086/job/158713096146
+- `contracts-and-broker`: pass (1m8s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51370297058/job/158713095039
 
 ## Security and privacy
 
