@@ -1,10 +1,10 @@
 # Issue #23 — Automatic hybrid AI analysis in local academic mode (`ACADEMIC_AUTO`)
 
 - Issue URL (or reason none): https://github.com/marouaneouazry/CivicSignal/issues/23 (follow-up extending asynchronous hybrid AI integration for controlled local academic testing)
-- PR URL (branch/compare until opened; update afterward): `https://github.com/marouaneouazry/CivicSignal/compare/develop...feature/automatic-ai-analysis`
+- PR URL (branch/compare until opened; update afterward): https://github.com/marouaneouazry/CivicSignal/pull/78
 - Responsible developer / reviewer: Marouane (`@marouaneouazry`) / Yazid (`@yazidixon`)
 - Branch and base develop SHA: `feature/automatic-ai-analysis` based on `origin/develop` (`9975e41`, including merged PRs #75, #76, and #77)
-- Status and date (verify live): Implemented, locally tested across Python/Java/Angular/RabbitMQ, live E2E verified on standard local stack, PR ready for review (2026-12-23)
+- Status and date (verify live): PR #78 open for `@yazidixon` review, 10/10 hosted CI checks passed on `ea317c6`, live E2E verified on standard local stack (2026-12-23)
 
 ## Implementation and decisions
 
@@ -91,8 +91,17 @@ Introduces an explicit opt-in **`AI_EXTERNAL_PROCESSING_MODE`** configuration (`
 - **Legacy RabbitMQ queues**: Verified untouched (`civicsignal.ai.events`, `civicsignal.report.events`, `civicsignal.notification.dlq` all at `0` consumers).
 - **Dashboard interactive manager inspection**: Login page verified on `http://localhost:4201/connexion` with 0 errors; existing staff credentials were not modified, so Marouane can directly inspect `/signalements/2f99e0cb-67b3-4cbc-bd1f-fa97f1ebf739`, `/signalements/17330953-af5b-4757-ac0c-5edbe7c67a69`, and `/signalements/68faa06f-14e8-4f66-ba9b-1e9d791d93e9` with his manager account.
 
-### Hosted CI
-- Pending PR creation (will update with live check URLs once CI completes).
+### Hosted CI (PR #78, commit `ea317c6` — 10/10 passed)
+- `Angular build and unit tests`: pass (41s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51379108645/job/158743865484
+- `FastAPI checks and HTTP smoke test`: pass (31s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51379108402/job/158743864656
+- `GitGuardian Security Checks`: pass (1s)
+- `Maven / api-gateway`: pass (31s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51379108714/job/158743867493
+- `Maven / auth-service`: pass (1m5s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51379108714/job/158743867078
+- `Maven / eureka-server`: pass (12s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51379108714/job/158743867372
+- `Maven / notification-service`: pass (1m19s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51379108714/job/158743867462
+- `Maven / report-service`: pass (1m57s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51379108714/job/158743867587
+- `Maven / workflow-service`: pass (1m44s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51379108714/job/158743866501
+- `contracts-and-broker`: pass (1m3s) — https://github.com/marouaneouazry/CivicSignal/actions/runs/51379108761/job/158743865143
 
 ## Security, privacy and limitations
 
